@@ -103,12 +103,12 @@ lint:
     - git-diff-check
     - pyright@1.1.414
     # The format command of ruff is disabled in the plugin by default
-    - ruff@0.17.5:
+    - ruff@0.17.6:
         commands:
           - lint
           - format
-    - shellcheck@0.11.0
-    - shfmt@3.14.1
+    - shellcheck@0.12.0
+    - shfmt@3.15.0
     - taplo@0.10.0
     # yamllint checks what Biome does not, as the duplicated keys and the
     # values that YAML 1.1 reads otherwise
