@@ -75,8 +75,9 @@ ok "certificates of the system"
 
 # Pyjoyment of the layer, in the site-packages of the Python of the layer
 site=/opt/python/lib/${interpreter##*/}/site-packages
-docker exec "${name}" "${interpreter}" -c 'import Pyjoyment; print(Pyjoyment.__file__)' |
-  grep -qx "${site}/Pyjoyment/__init__.py" || fail "Pyjoyment of the layer"
+file=$(docker exec "${name}" "${interpreter}" -c 'import Pyjoyment; print(Pyjoyment.__file__)') ||
+  fail "Pyjoyment of the layer"
+grep -qx "${site}/Pyjoyment/__init__.py" <<<"${file}" || fail "Pyjoyment of the layer"
 ok "Pyjoyment of the layer"
 
 # The runtime of Python, with the handler of the script and the layer of
