@@ -705,6 +705,62 @@ with subtest('Parse HTTP 1.1 gzip compressed SSE response'):
     is_ok(events[40]['text'], '39 ' + 'x' * 50, 'right event')
     is_ok(res.body, b'', 'no content')
 
+# Unlike Mojolicious: the events of a chunked stream of events, as uvicorn and Pyjo.App.ASGI send it, which Mojo does not
+# parse
+with subtest('Parse HTTP 1.1 chunked SSE response'):
+
+    def chunk(data):
+        return b'%x\x0d\x0a%s\x0d\x0a' % (len(data), data)
+
+    res = Pyjo.Message.Response.new()
+    events = []
+    res.content.on('sse', lambda content, event: events.append(event))
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0aContent-Type: text/event-stream\x0d\x0aConnection: keep-alive\x0d\x0a')
+    res.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    ok(res.content.is_sse, 'content is SSE')
+    ok(res.content.is_chunked, 'content is chunked')
+    is_deeply_ok(events, [None], 'connection established')
+    res.parse(chunk(b'data: event 0\x0a\x0a'))
+    is_deeply_ok(events[1:], [{'type': 'message', 'text': 'event 0', 'id': None}], 'event of one chunk')
+    # An event in two chunks, the second of them split, and three events in one chunk
+    stream = chunk(b'data: ') + chunk(b'event 1\x0a\x0a') + chunk(b'event: foo\x0adata: event 2\x0a\x0aid: 3\x0a\x0a')
+    split = stream.index(b'nt 1')
+    res.parse(stream[:split])
+    is_ok(len(events), 2, 'no event of a part')
+    res.parse(stream[split:])
+    is_deeply_ok(
+        events[2:],
+        [
+            {'type': 'message', 'text': 'event 1', 'id': None},
+            {'type': 'foo', 'text': 'event 2', 'id': None},
+            {'type': 'message', 'text': '', 'id': '3'},
+        ],
+        'events of parts of chunks',
+    )
+    ok(not res.is_finished, 'response is not finished')
+    res.parse(b'0\x0d\x0a\x0d\x0aHTTP/1.0 200 OK\x0d\x0a\x0d\x0a')
+    ok(res.is_finished, 'response is finished')
+    ok(not res.error, 'no error')
+    is_ok(len(events), 5, 'no more events')
+    is_ok(res.body, b'', 'no content')
+    is_ok(res.content.leftovers(), b'HTTP/1.0 200 OK\x0d\x0a\x0d\x0a', 'next response in leftovers')
+
+    # Compressed
+    uncompressed = b''.join(b'data: %d %s\x0a\x0a' % (i, b'x' * 50) for i in range(40))
+    compressed = gzip(uncompressed)
+    res = Pyjo.Message.Response.new()
+    events = []
+    res.content.on('sse', lambda content, event: events.append(event))
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0aContent-Type: text/event-stream\x0d\x0aContent-Encoding: gzip\x0d\x0a')
+    res.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    for i in range(0, len(compressed), 50):
+        res.parse(chunk(compressed[i : i + 50]))
+    res.parse(b'0\x0d\x0a\x0d\x0a')
+    ok(res.is_finished, 'compressed response is finished')
+    ok(not res.error, 'no error')
+    is_ok(len(events), 41, 'right number of events')
+    is_ok(events[40]['text'], '39 ' + 'x' * 50, 'right event')
+
 # Unlike Mojolicious: one byte order mark at the start of a stream of events, which HTML ignores, where Mojo makes it a
 # part of the name of the first field
 with subtest('Parse HTTP 1.1 SSE response with a byte order mark'):
