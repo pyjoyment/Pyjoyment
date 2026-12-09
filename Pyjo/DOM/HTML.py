@@ -28,8 +28,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::DOM::HTML <https://github.com/mojolicious/mojo/blob/v9.53/lib/Mojo/DOM/HTML.pm>`_
-of Mojolicious 9.53.
+Ported from `Mojo::DOM::HTML <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/DOM/HTML.pm>`_
+of Mojolicious 9.55.
 
 Functions
 ---------
@@ -150,6 +150,9 @@ BLOCK = set(
     ).split()
 )
 
+# Deeper elements are added as siblings (like in browsers), so deeply nested markup cannot make parsing quadratic
+_MAX_DEPTH = 512
+
 
 class Pyjo_DOM_HTML(Pyjo.Base.object):
     """
@@ -211,6 +214,7 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
         tree: Tree = ['root']
         current = [tree]
         unclosed: set[str] = set()
+        depth: dict[int, int] = {}
         pos = 0
         while (offset := pos) < len(string):
             # Text
@@ -301,7 +305,12 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
                     # "image" is an alias for "img"
                     if not xml and tag == 'image':
                         tag = 'img'
+
+                    # Elements nested too deeply become siblings
+                    if depth.get(id(current[0]), 0) >= _MAX_DEPTH:
+                        current[0] = current[0][3]
                     _start(tag, attrs, xml, current)
+                    depth[id(current[0])] = depth.get(id(current[0][3]), 0) + 1
 
                     # Element without end tag (self-closing)
                     if not xml and tag in EMPTY or (xml or tag not in BLOCK) and closing:

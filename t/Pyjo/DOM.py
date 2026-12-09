@@ -3309,6 +3309,17 @@ with subtest('Unknown CSS selector'):
     throws_ok(lambda: dom.at('div['), re.compile(r'Unknown CSS selector: div\['), 'right error')
     throws_ok(lambda: dom.find('p['), re.compile(r'Unknown CSS selector: p\['), 'right error')
 
+with subtest('Depth limit'):
+    dom = Pyjo.DOM.new('<div>' * 600 + 'x' + '</div>' * 600)
+    depths = dom.find('div').map(lambda e: e.ancestors().size).sort(reverse=True)
+    is_ok(dom.find('div').size, 600, 'right number of elements')
+    is_ok(depths.first(), 511, 'deepest element is at the limit')
+    is_ok(dom.find('div').grep(lambda e: e.text == 'x').size, 1, 'text has been preserved')
+    is_ok(dom.children().size, 1, 'one root element')
+
+    html = '<b>' * 5000 + '</i>' * 5000
+    is_ok(Pyjo.DOM.new(html).find('b').size, 5000, 'right number of elements')
+
 # Not in Mojolicious: the matches one by one, which are the ones of find, from a scope too
 with subtest('Lazy selection'):
     dom = Pyjo.DOM.new(
