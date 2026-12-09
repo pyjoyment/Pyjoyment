@@ -366,9 +366,11 @@ specific exception helpers.
 reply.file ::
 
     c.reply.file('/etc/passwd')
+    c.reply.file('foo/bar.txt', directory='/home/sri/files')
 
-Reply with a static file from an absolute path anywhere on the file system
-using :attr:`Pyjoyment.Pyjoyment_App.static`. ::
+Reply with a static file from an absolute path anywhere on the file system, or
+a relative path inside a directory, using
+:attr:`Pyjoyment.Pyjoyment_App.static`. ::
 
     # Longer version
     c.reply.asset(Pyjo.Asset.File.new(path='/etc/passwd'))
@@ -379,6 +381,27 @@ using :attr:`Pyjoyment.Pyjoyment_App.static`. ::
 
     # Serve file from a secret application directory
     c.reply.file(c.app.home.child('secret', 'file.txt'))
+
+    # Safely serve file with a relative path from user input as a download
+    c.reply.file(c.param('file'), directory='/home/sri/uploads', download='report.pdf')
+
+These options are currently available:
+
+directory ::
+
+    directory='/home/sri/uploads'
+
+Directory the file path is relative to, paths that would leave the directory
+or point to files that do not exist get rendered with ``reply.not_found``.
+Note that this option is **EXPERIMENTAL** and might change without warning!
+
+download ::
+
+    download='report.pdf'
+
+Filename for a ``Content-Disposition`` header that makes the browser download
+the file. Note that this option is **EXPERIMENTAL** and might change without
+warning!
 
 reply.html_exception ::
 
@@ -626,13 +649,14 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Plugin::DefaultHelpers
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.49.
+<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.55.
 """
 
 import Pyjo.Asset
 import Pyjo.Asset.File
 import Pyjo.Collection
 import Pyjo.Exception
+import Pyjo.File
 import Pyjo.IOLoop
 import Pyjo.Log
 import Pyjo.Promise
@@ -643,10 +667,12 @@ import Pyjo.URL
 import Pyjo.UserAgent
 import Pyjoyment.Plugin
 
-from Pyjo.Util import dumper, random_bytes
+from Pyjo.Util import dumper, encode, random_bytes, url_escape
 from Pyjoyment.Controller import Helper
 
 import functools
+import os
+import re
 import time
 import weakref
 
@@ -880,7 +906,25 @@ def _fallbacks(c: 'Controller', options: dict[str, Any], template: str, bundled:
     return bool(c.render_maybe(bundled, **{**options, 'handler': 'ep'}))
 
 
-def _file(c: 'Controller', path: Any) -> 'Controller':
+def _file(c: 'Controller', path: Any, *, directory: Any = None, download: str | None = None) -> 'Controller':
+
+    # Relative path inside a directory (prevent path traversal)
+    if directory is not None:
+        parts = [p for p in re.split(r'[/\\]', str(path) if path is not None else '') if len(p) and p != '.']
+        if not len(parts) or any(p == '..' or '\0' in p for p in parts):
+            return c.helpers.reply.not_found()
+        path = Pyjo.File.path(directory, *parts)
+        if not (path.is_file and os.access(path.to_str(), os.R_OK)):
+            return c.helpers.reply.not_found()
+
+    # Download (with ASCII fallback for older clients)
+    if download is not None:
+        ascii = re.sub(r'[^\x20-\x7e]|["\\]', '_', download)
+        value = f'attachment; filename="{ascii}"'
+        if ascii != download:
+            value += "; filename*=UTF-8''" + url_escape(encode('UTF-8', download)).decode()
+        c.res.headers.content_disposition = value
+
     return _asset(c, Pyjo.Asset.File.new(path=str(path)))
 
 

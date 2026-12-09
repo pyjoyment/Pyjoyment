@@ -65,7 +65,39 @@ def asset(c):
 
 get('/file', lambda c: c.reply.file(curfile().sibling('templates2', '42.html.ep')))
 
+
+@get('/download/*name')
+def download(c):
+    c.reply.file(c.param('name'), directory=curfile().sibling('templates2'), download=c.param('as'))
+
+
 t = Pyjo.Test.Pyjo.new()
+
+with subtest('File from directory'):
+    t.get_ok('/download/42.html.ep').status_is(200).content_like(r'The answer is')
+    ok(not t.tx.res.headers.content_disposition, 'no "Content-Disposition" value')
+    t.get_ok('/download/foo/yada.html.epl').status_is(200)
+    t.get_ok('/download/foo/../42.html.ep').status_is(404)
+    t.get_ok('/download/../templates2/42.html.ep').status_is(404)
+    t.get_ok('/download/..%2Fstatic_lite_app.py').status_is(404)
+    t.get_ok('/download/foo%5C..%5C..%5Cstatic_lite_app.py').status_is(404)
+    t.get_ok('/download/42.html.ep%00').status_is(404)
+    t.get_ok('/download/foo').status_is(404)
+    t.get_ok('/download/missing.txt').status_is(404)
+    t.get_ok('/download/%2Fetc%2Fpasswd').status_is(404)
+
+with subtest('File download'):
+    (
+        t.get_ok('/download/42.html.ep?as=answer.txt')
+        .status_is(200)
+        .header_is('Content-Disposition', 'attachment; filename="answer.txt"')
+        .content_like(r'The answer is')
+    )
+    (
+        t.get_ok('/download/42.html.ep?as=ä "x".txt')
+        .status_is(200)
+        .header_is('Content-Disposition', """attachment; filename="_ _x_.txt"; filename*=UTF-8''%C3%A4%20%22x%22.txt""")
+    )
 
 with subtest('Freshness (Etag)'):
     c = t.app.build_controller()

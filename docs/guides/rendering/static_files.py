@@ -17,4 +17,9 @@ def leak(c):
     c.reply.file('/etc/passwd')
 
 
+@get('/uploads/*file')
+def uploads(c):
+    c.reply.file(c.param('file'), directory='/home/sri/uploads', download='report.pdf')
+
+
 app.start()
