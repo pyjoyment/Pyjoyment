@@ -154,6 +154,19 @@ with subtest('What does the error "Maximum buffer size exceeded" mean?'):
         req.parse(b'a' * 1000)
     is_ok(req.error['message'], 'Maximum buffer size exceeded', 'right error')
 
+with subtest('What does the error "Maximum number of parts exceeded" mean?'):
+    import Pyjo.Content.MultiPart
+
+    is_ok(Pyjo.Content.MultiPart.new().max_parts, 1000, '1000 by default')
+    body = b'--x\x0d\x0a\x0d\x0a1\x0d\x0a' * 3 + b'--x--\x0d\x0a'
+    with patch.dict(os.environ, PYJO_MAX_PARTS='2'):
+        req = Pyjo.Message.Request.new().parse(
+            b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/form-data; boundary=x\x0d\x0a'
+            + f'Content-Length: {len(body)}\x0d\x0a\x0d\x0a'.encode()
+            + body
+        )
+    is_ok(req.error['message'], 'Maximum number of parts exceeded', 'right error')
+
 with subtest('What does "Your secret passphrase needs to be changed" mean?'):
     app = Pyjoyment.new()
     is_deeply_ok(app.secrets, [app.moniker], 'moniker')

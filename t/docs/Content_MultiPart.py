@@ -4,6 +4,7 @@ from Pyjo.Test import *
 
 import contextlib
 import io
+import os
 import re
 
 
@@ -58,6 +59,13 @@ with subtest('new'):
     is_ok(multi.parts, [], 'no parts')
     multi = Pyjo.Content.MultiPart.new(parts=[Pyjo.Content.Single.new()])
     is_ok(len(multi.parts), 1, 'one part')
+
+with subtest('max_parts'):
+    multi = Pyjo.Content.MultiPart.new()
+    max = multi.max_parts
+    is_ok(max, int(os.environ.get('PYJO_MAX_PARTS') or 1000), 'default')
+    multi.max_parts = 1024
+    is_ok(multi.max_parts, 1024, 'set')
 
 with subtest('parts'):
     multi = Pyjo.Content.MultiPart.new()

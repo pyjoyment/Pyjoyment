@@ -42,8 +42,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Routes <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojolicious/Routes.pm>`_
-of Mojolicious 9.52.
+Ported from `Mojolicious::Routes <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Routes.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.App
@@ -148,7 +148,6 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         """
 
         self._loaded: dict[str, type] = {}
-        self._reverse: dict[str, Pyjoyment.Routes.Route.object] | None = None
 
     def add_condition(self, name: str, cb: Condition) -> Self:
         """::
@@ -246,7 +245,8 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
 
         Find route by name with
         :meth:`~Pyjoyment.Routes.Route.Pyjoyment_Routes_Route.find` and cache
-        all results for future lookups.
+        all results for future lookups, until routes get added, removed or
+        renamed.
         """
         if self._reverse is None:
             self._reverse = self._index()
@@ -275,13 +275,14 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         if method == 'HEAD':
             method = 'GET'
 
-        # Check cache
+        # Check cache (method can come from the query and contain ":")
         tx: Any = c.tx
         ws = 1 if tx.is_websocket else 0
+        key = f'{ws}:{len(method)}:{method}:{path}'
         match = c.match
         match.root = self
         cache = self.cache
-        if result := cache.get(f'{method}:{path}:{ws}'):
+        if result := cache.get(key):
             match.endpoint, match.stack = result['endpoint'], result['stack']
             return
 
@@ -289,7 +290,7 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         match.find(c, method=method, path=path, websocket=bool(ws))
         if (route := match.endpoint) is None:
             return
-        cache.set(f'{method}:{path}:{ws}', {'endpoint': route, 'stack': match.stack})
+        cache.set(key, {'endpoint': route, 'stack': match.stack})
 
     def _callback(self, c: 'Pyjoyment.Controller.object', cb: Callable[..., Any], last: bool) -> Any:
         if last:

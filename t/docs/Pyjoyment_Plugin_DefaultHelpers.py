@@ -459,6 +459,27 @@ with subtest('reply.file'):
     c.reply.file(c.app.home.child('secret', 'file.txt'))
     is_ok(c.res.content.asset.slurp(), b'secret', 'served')
 
+    c = controller()
+    tmp.child('foo').make_path().child('bar.txt').spew(b'bar')
+    c.reply.file('foo/bar.txt', directory=tmp.to_str())
+    is_ok(c.res.content.asset.slurp(), b'bar', 'relative path inside a directory')
+
+    # Safely serve file with a relative path from user input as a download
+    c = controller()
+    tmp.child('uploads').make_path().child('report.pdf').spew(b'%PDF')
+    c.req.url.parse('/?file=report.pdf')
+    c.reply.file(c.param('file'), directory=tmp.child('uploads').to_str(), download='report.pdf')
+    is_ok(c.res.content.asset.slurp(), b'%PDF', 'served')
+    is_ok(c.res.headers.content_disposition, 'attachment; filename="report.pdf"', 'download')
+
+    # directory
+    c = controller()
+    c.reply.file('../passwd', directory=tmp.child('uploads').to_str())
+    is_ok(c.res.code, 404, 'path that would leave the directory')
+    c = controller()
+    c.reply.file('missing.pdf', directory=tmp.child('uploads').to_str())
+    is_ok(c.res.code, 404, 'file that does not exist')
+
 with subtest('reply.html_exception'):
     c = controller()
     c.reply.html_exception('Oops!')

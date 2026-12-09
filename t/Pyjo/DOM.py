@@ -3089,6 +3089,13 @@ with subtest('Generate tags'):
     is_ok(dom, '<div>Test<br><br></div>', 'right result')
     is_ok(tag_to_html('div', 'bar', id='foo'), '<div id="foo">bar</div>', 'right result')
 
+with subtest('Generated tags with sibling selectors'):
+    dom = Pyjo.DOM.object.new_tag('i')
+    is_ok(dom.find('i:only-child').size, 1, 'right number of elements')
+    is_ok(dom.find('i:nth-child(1)').size, 1, 'right number of elements')
+    is_ok(dom.find('i:last-of-type').size, 1, 'right number of elements')
+    is_ok(dom.find('i + i, i ~ i').size, 0, 'no elements')
+
 with subtest('Generate selector'):
     dom = Pyjo.DOM.new("""\
 <html>
@@ -3308,6 +3315,17 @@ with subtest('Unknown CSS selector'):
     dom = Pyjo.DOM.new('<html><head></head><body><div><div>x</div></div></body></html>')
     throws_ok(lambda: dom.at('div['), re.compile(r'Unknown CSS selector: div\['), 'right error')
     throws_ok(lambda: dom.find('p['), re.compile(r'Unknown CSS selector: p\['), 'right error')
+
+with subtest('Depth limit'):
+    dom = Pyjo.DOM.new('<div>' * 600 + 'x' + '</div>' * 600)
+    depths = dom.find('div').map(lambda e: e.ancestors().size).sort(reverse=True)
+    is_ok(dom.find('div').size, 600, 'right number of elements')
+    is_ok(depths.first(), 511, 'deepest element is at the limit')
+    is_ok(dom.find('div').grep(lambda e: e.text == 'x').size, 1, 'text has been preserved')
+    is_ok(dom.children().size, 1, 'one root element')
+
+    html = '<b>' * 5000 + '</i>' * 5000
+    is_ok(Pyjo.DOM.new(html).find('b').size, 5000, 'right number of elements')
 
 # Not in Mojolicious: the matches one by one, which are the ones of find, from a scope too
 with subtest('Lazy selection'):

@@ -58,8 +58,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Types <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Types.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojolicious::Types <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Types.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.Base
@@ -190,7 +190,7 @@ class Pyjoyment_Types(Pyjo.Base.object):
         for part in (accept or '').split(','):
             if m := _ACCEPT_RE.match(part):
                 types[m[1].lower()] = float(m[2]) if m[2] is not None else 1
-        detected = sorted(sorted(types), key=lambda type: types[type], reverse=True)
+        detected = sorted((t for t in sorted(types) if types[t] > 0), key=lambda type: types[type], reverse=True)
 
         # Detect extensions from MIME types
         reverse: dict[str, list[str]] = {}

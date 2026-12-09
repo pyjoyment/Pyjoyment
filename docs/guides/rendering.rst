@@ -1374,5 +1374,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Rendering
-<https://github.com/mojolicious/mojo/blob/v9.53/lib/Mojolicious/Guides/Rendering.pod>`_
-of Mojolicious 9.53.
+<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Guides/Rendering.pod>`_
+of Mojolicious 9.55.

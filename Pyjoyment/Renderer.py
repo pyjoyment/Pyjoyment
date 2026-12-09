@@ -24,8 +24,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Renderer <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Renderer.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojolicious::Renderer <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Renderer.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.Base
@@ -59,6 +59,9 @@ type Handler = Callable[[Pyjoyment_Renderer, Any, io.StringIO, dict[str, Any]], 
 
 # Bundled templates
 _TEMPLATES = Pyjo.File.path(__file__).sibling('resources', 'templates')
+
+# An acceptable gzip of Accept-Encoding, with a quality value above 0
+_GZIP_RE = re.compile(r'\s*gzip\s*(?:;\s*q\s*=\s*(\d+(?:\.\d+)?))?\s*\Z', re.I)
 
 
 class Pyjoyment_Renderer(Pyjo.Base.object):
@@ -455,8 +458,9 @@ class Pyjoyment_Renderer(Pyjo.Base.object):
         if self.compress and len(output) >= self.min_compress_size:
             headers = res.headers
             headers.append('Vary', 'Accept-Encoding')
-            accept = re.search(r'gzip', c.req.headers.accept_encoding or '', re.IGNORECASE)
-            if accept and not headers.content_encoding:
+            accept = c.req.headers.accept_encoding or ''
+            accepted = any((m := _GZIP_RE.match(e)) and float(m[1] or 1) > 0 for e in accept.split(','))
+            if accepted and not headers.content_encoding:
                 headers.content_encoding = 'gzip'
                 output = gzip(output if isinstance(output, bytes) else output.encode())
 

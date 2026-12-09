@@ -70,8 +70,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Message <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojo/Message.pm>`_
-of Mojolicious 9.52.
+Ported from `Mojo::Message <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Message.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.Asset.Memory
@@ -213,7 +213,8 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         Maximum message size in bytes, defaults to the value of the
         ``PYJO_MAX_MESSAGE_SIZE`` environment variable or ``16777216``
         (16MiB). Setting the value to ``0`` will allow messages of indefinite
-        size.
+        size. Note that this limit also applies to the decompressed size of
+        compressed content.
         """
         if self._max_message_size is None:
             self._max_message_size = (
@@ -583,7 +584,8 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
         Check if message has exceeded :attr:`max_line_size`,
         :attr:`max_message_size`,
-        :attr:`Pyjo.Content.Pyjo_Content.max_buffer_size` or
+        :attr:`Pyjo.Content.Pyjo_Content.max_buffer_size`,
+        :attr:`Pyjo.Content.MultiPart.Pyjo_Content_MultiPart.max_parts` or
         :attr:`Pyjo.Headers.Pyjo_Headers.max_line_size`.
         """
         return self._limit
@@ -644,17 +646,23 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
             buffer, self._buffer = bytes(self._buffer), bytearray()
             self.content = self.content.parse(buffer)
 
-        # Check message size
+        # Check message size (including decompressed content)
         max = self.max_message_size
-        if max and max < self._raw_size:
+        content = self.content
+        gz = content._gz is not None  # pyright: ignore[reportPrivateUsage]
+        if max and (max < self._raw_size or gz and max < content._gz_total):  # pyright: ignore[reportPrivateUsage]
             return self._limit_exceeded('Maximum message size exceeded')
 
         # Check header size
         if self.headers.is_limit_exceeded:
             return self._limit_exceeded('Maximum header size exceeded')
 
+        # Check number of parts
+        if content._too_many_parts:  # pyright: ignore[reportPrivateUsage]
+            return self._limit_exceeded('Maximum number of parts exceeded')
+
         # Check buffer size
-        if self.content.is_limit_exceeded:
+        if content.is_limit_exceeded:
             return self._limit_exceeded('Maximum buffer size exceeded')
 
         return self.finish() if self.emit('progress').content.is_finished else self

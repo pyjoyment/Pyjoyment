@@ -87,8 +87,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Content <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Content.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Content <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Content.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.EventEmitter
@@ -102,7 +102,7 @@ import os
 import re
 import zlib
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Self
 
 
@@ -197,6 +197,8 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._header_buffer: bytes | None = None
         self._header_size: int | None = None
         self._limit = False
+        # The count of the parts that nested multipart content shares, as a reference to a scalar in Mojo
+        self._part_count: list[int] | None = None
         self._post_buffer = b''
         self._pre_buffer = bytearray()
         self._raw_size = 0
@@ -207,6 +209,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._sse_chunks = bytearray()
         self._sse_start = True
         self._state: str | None = None
+        self._too_many_parts = False
 
     @property
     def max_buffer_size(self) -> int:
@@ -665,9 +668,9 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             self.emit('read', chunk)
             return
 
-        # Decompress
-        out = self._inflate(chunk)
-        self.emit('read', out)
+        # Decompress (in small pieces to limit memory usage)
+        for out in self._inflate(chunk):
+            self.emit('read', out)
 
         # Replace Content-Encoding with Content-Length
         if self._gz.eof:
@@ -751,19 +754,22 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._pre_buffer = bytearray(leftovers)
         self._header_size = self._raw_size - len(leftovers)
 
-    def _inflate(self, chunk: bytes) -> bytes:
-        # Decompress, as Compress::Raw::Zlib does with WANT_GZIP
+    def _inflate(self, chunk: bytes) -> Iterator[bytes]:
+        # Decompress in pieces of 128KiB, as Compress::Raw::Zlib does with WANT_GZIP, LimitOutput and Bufsize
         self._post_buffer += chunk
         if self._gz is None:
             self._gz = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
         gz = self._gz
-        try:
-            out = gz.decompress(self._post_buffer)
-            self._post_buffer = gz.unused_data
-        except zlib.error:
-            out = b''
-        self._gz_total += len(out)
-        return out
+        while len(self._post_buffer) and not gz.eof:
+            try:
+                out = gz.decompress(self._post_buffer, 131072)
+            except zlib.error:
+                return
+            self._post_buffer = gz.unused_data if gz.eof else gz.unconsumed_tail
+            if not len(out):
+                return
+            self._gz_total += len(out)
+            yield out
 
     def _parse_sse(self, buffer: bytearray) -> None:
         # Connection established, with None for the event that Mojo leaves out
@@ -772,12 +778,19 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._sse = True
 
         # Unlike Mojolicious: the events of a compressed stream are parsed from the decompressed bytes, where Mojo parses
-        # the compressed ones and finds no event
-        if self.auto_decompress and self.is_compressed:
-            self._sse_buffer += self._inflate(bytes(buffer))
-            del buffer[:]
-            buffer = self._sse_buffer
+        # the compressed ones and finds no event, each piece before the next one, so that the buffer keeps its limit
+        if not (self.auto_decompress and self.is_compressed):
+            return self._parse_sse_events(buffer)
+        chunk = bytes(buffer)
+        del buffer[:]
+        for out in self._inflate(chunk):
+            self._sse_buffer += out
+            self._parse_sse_events(self._sse_buffer)
+            if self._limit:
+                return
+        self._parse_sse_events(self._sse_buffer)
 
+    def _parse_sse_events(self, buffer: bytearray) -> None:
         # Unlike Mojolicious: one byte order mark at the start of the stream, which HTML ignores, decided once with the
         # first bytes of the stream, which is UTF-8, where Mojo makes it a part of the name of the first field
         if self._sse_start:

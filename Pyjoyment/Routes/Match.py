@@ -49,10 +49,11 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Routes::Match
-<https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojolicious/Routes/Match.pm>`_ of Mojolicious 9.52.
+<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Routes/Match.pm>`_ of Mojolicious 9.55.
 """
 
 import Pyjo.Base
+import Pyjo.Exception
 import Pyjo.Util
 import Pyjoyment.Routes.Route
 
@@ -202,7 +203,7 @@ class Pyjoyment_Routes_Match(Pyjo.Base.object):
                     conditions = self._conditions = self.root.conditions
                 for name, value in over:
                     if not (condition := conditions.get(name)):
-                        return False
+                        raise Pyjo.Exception.new(f'Condition "{name}" does not exist')
                     if not condition(r, c, captures, value):
                         return False
 

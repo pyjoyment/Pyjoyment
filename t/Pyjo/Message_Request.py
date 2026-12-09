@@ -200,6 +200,47 @@ with subtest('Parse pipelined HTTP 1.1 messages exceeding leftover limit (chunke
     is_ok(req.url, '/one', 'right URL')
     is_ok(req.body, b'a' * 120000, 'right content')
 
+with subtest('Parse HTTP 1.1 multipart request exceeding part limit'):
+    os.environ['PYJO_MAX_PARTS'] = '3'
+    try:
+
+        def part(name):
+            return f'--x\x0d\x0aContent-Disposition: form-data; name="{name}"\x0d\x0a\x0d\x0a{name}\x0d\x0a'.encode()
+
+        with subtest('Within limit'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/form-data; boundary=x\x0d\x0a')
+            body = b''.join(part(n) for n in ('a', 'b', 'c')) + b'--x--\x0d\x0a'
+            req.parse(f'Content-Length: {len(body)}\x0d\x0a\x0d\x0a'.encode() + body)
+            ok(req.is_finished, 'request is finished')
+            is_ok(req.error, None, 'no error')
+            is_deeply_ok(req.body_params.names(), ['a', 'b', 'c'], 'right names')
+
+        with subtest('Exceeding limit'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/form-data; boundary=x\x0d\x0a')
+            body = b''.join(part(n) for n in ('a', 'b', 'c', 'd', 'e')) + b'--x--\x0d\x0a'
+            req.parse(f'Content-Length: {len(body)}\x0d\x0a\x0d\x0a'.encode() + body)
+            ok(req.is_finished, 'request is finished')
+            ok(req.is_limit_exceeded, 'limit is exceeded')
+            is_ok(req.error['message'], 'Maximum number of parts exceeded', 'right error')
+
+        with subtest('Nested multipart content shares the limit'):
+            req = Pyjo.Message.Request.new()
+            nested = b'--y\x0d\x0a\x0d\x0a1\x0d\x0a' * 3 + b'--y--\x0d\x0a'
+            body = (
+                b'--x\x0d\x0aContent-Type: multipart/mixed; boundary=y\x0d\x0a\x0d\x0a'
+                + nested
+                + b'\x0d\x0a--x--\x0d\x0a'
+            )
+            req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/form-data; boundary=x\x0d\x0a')
+            req.parse(f'Content-Length: {len(body)}\x0d\x0a\x0d\x0a'.encode() + body)
+            ok(req.is_finished, 'request is finished')
+            ok(req.is_limit_exceeded, 'limit is exceeded')
+            is_ok(req.error['message'], 'Maximum number of parts exceeded', 'right error')
+    finally:
+        del os.environ['PYJO_MAX_PARTS']
+
 with subtest('Parse HTTP 1.1 start-line, no headers and body'):
     req = Pyjo.Message.Request.new()
     req.parse(b'GET / HTTP/1.1\x0d\x0a\x0d\x0a')
@@ -1113,6 +1154,18 @@ with subtest('Parse full HTTP 1.1 proxy connect request with basic authenticatio
     is_ok(req.url.host, '127.0.0.1', 'right host')
     is_ok(req.url.port, 3000, 'right port')
     is_ok(req.proxy.userinfo, 'Aladdin:open sesame', 'right proxy userinfo')
+
+with subtest('Parse HTTP 1.1 request with unusual authentication'):
+
+    def parse(value):
+        req = Pyjo.Message.Request.new()
+        req.parse(f'GET / HTTP/1.1\x0d\x0aAuthorization: {value}\x0d\x0aContent-Length: 0\x0d\x0a\x0d\x0a'.encode())
+        return req.url.to_abs().userinfo
+
+    is_ok(parse('basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), 'Aladdin:open sesame', 'case-insensitive scheme')
+    is_ok(parse('BASIC  QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), 'Aladdin:open sesame', 'case-insensitive scheme')
+    is_ok(parse('Bearer xBasic QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), None, 'different scheme')
+    is_ok(parse('Bearer Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), None, 'different scheme')
 
 with subtest('Build minimal HTTP 1.1 request'):
     req = Pyjo.Message.Request.new()
