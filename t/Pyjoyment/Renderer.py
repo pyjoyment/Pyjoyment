@@ -108,6 +108,19 @@ is_ok(c.res.headers.content_encoding, 'gzip', 'right "Content-Encoding" value')
 isnt_ok(c.res.body, output, 'different string')
 is_ok(gunzip(c.res.body), output, 'same string')
 
+# Compression (quality values)
+for accept in ('deflate, GZIP;q=0.5', 'br,gzip ; q=1.0', ' gzip '):
+    c = app.build_controller()
+    c.req.headers.accept_encoding = accept
+    renderer.respond(c, output, 'html')
+    is_ok(c.res.headers.content_encoding, 'gzip', f'compressed for {accept}')
+for accept in ('gzip;q=0', 'gzip; q=0.000', 'x-gzip', 'gzip;q=abc', 'deflate'):
+    c = app.build_controller()
+    c.req.headers.accept_encoding = accept
+    renderer.respond(c, output, 'html')
+    ok(not c.res.headers.content_encoding, f'not compressed for {accept}')
+    is_ok(c.res.body, output, 'same string')
+
 # Compression (disabled)
 renderer.compress = False
 c = app.build_controller()

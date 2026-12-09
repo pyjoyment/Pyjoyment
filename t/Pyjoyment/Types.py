@@ -90,6 +90,8 @@ with subtest('Prioritize'):
     is_deeply_ok(t.detect(' TEXT/HTML , text/plain;Q=0.9'), ['htm', 'html', 'txt'], 'right formats')
     is_deeply_ok(t.detect('text/plain;q=0.5, text/xml, application/xml;q=0.1'), ['xml', 'txt', 'xml'], 'right formats')
     is_deeply_ok(t.detect('application/json, text/javascript, */*; q=0.01'), ['json'], 'right formats')
+    is_deeply_ok(t.detect('application/json;q=0, text/plain'), ['txt'], 'right formats')
+    is_deeply_ok(t.detect('text/plain; q=0.0'), [], 'no formats')
 
 with subtest('File types'):
     is_ok(t.file_type('foo/bar.png'), 'image/png', 'right type')
