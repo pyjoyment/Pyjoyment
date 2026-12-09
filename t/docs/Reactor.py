@@ -140,6 +140,22 @@ with subtest('awaitable and coroutine'):
     cancel()
     is_ok(len(got), 1, 'once')
 
+    # Pyjo.Reactor.Poll runs no event loop of asyncio, which the coroutine needs (no running event loop): ...
+    import Pyjo.Reactor.Poll
+
+    import asyncio
+
+    async def main():
+        await asyncio.sleep(0.01)
+
+    got = []
+    Pyjo.Reactor.Poll.new().run_coroutine(main(), got.append, got.append)
+    like_ok(
+        str(got[0]),
+        r'^Pyjo\.Reactor\.Poll runs no event loop of asyncio, which the coroutine needs \(no running event loop\): ',
+        'coroutine that needs asyncio',
+    )
+
 with subtest('future'):
     import concurrent.futures
 

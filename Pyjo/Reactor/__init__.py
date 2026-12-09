@@ -288,6 +288,21 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
         event loop runs it as a task of its loop, where it can await anything
         of that loop.
 
+        A coroutine that the base class runs and that needs the event loop of
+        :mod:`asyncio`, as one that calls :func:`asyncio.sleep` or
+        :func:`asyncio.create_task`, or an application of Starlette that runs a
+        synchronous endpoint with anyio, is rejected with a
+        :class:`RuntimeError`, or a :class:`TypeError` for what it waits for,
+        that names the module of the reactor, as ``PYJO_REACTOR`` takes it,
+        and points to :mod:`Pyjo.Reactor.Asyncio`, with the error of asyncio
+        as its cause. ::
+
+            # Pyjo.Reactor.Poll runs no event loop of asyncio, which the coroutine needs (no running event loop): ...
+            async def main():
+                await asyncio.sleep(0.01)
+
+            Pyjo.Reactor.Poll.new().run_coroutine(main(), print, print)
+
         It returns a function that cancels the coroutine, which gets the
         exception of the cancellation of the reactor where it waits, as
         :class:`CancelledError` of the base class, and cancels the promise
@@ -314,13 +329,31 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
                 return
             except (Exception, CancelledError) as e:
                 coroutines.discard(coro)
-                reject(e)
+                if _needs_asyncio(e):
+                    # The frames of the error of asyncio, as Pyjo.Exception takes those of the exception itself
+                    hint = RuntimeError(
+                        f'{type(self).__module__} runs no event loop of asyncio, which the coroutine needs ({e}): '
+                        + _ASYNCIO_HINT
+                    ).with_traceback(e.__traceback__)
+                    hint.__cause__ = e
+                    reject(hint)
+                else:
+                    reject(e)
                 return
             then = getattr(waiting, 'then', None)
             if not callable(then):
                 coroutines.discard(coro)
                 coro.close()
-                reject(TypeError(f'{_name(type(self))} cannot wait for {waiting!r}'))
+                # None is the bare yield of asyncio.sleep(0), and a future of asyncio has _asyncio_future_blocking
+                if waiting is None or hasattr(waiting, '_asyncio_future_blocking'):
+                    reject(
+                        TypeError(
+                            f'{type(self).__module__} cannot wait for {waiting!r}, as the coroutine waits in the '
+                            + f'event loop of asyncio: {_ASYNCIO_HINT}'
+                        )
+                    )
+                else:
+                    reject(TypeError(f'{type(self).__module__} cannot wait for {waiting!r}'))
                 return
             current[0] = waiting
 
@@ -607,8 +640,31 @@ class _Awaitable:
         yield self.promise
 
 
-def _name(cls: type) -> str:
-    return f'{cls.__module__}.{cls.__qualname__}'
+_ASYNCIO_HINT = (
+    'run the coroutine on Pyjo.Reactor.Asyncio, the default reactor, which PYJO_REACTOR selects, or let it await '
+    + 'only the promises of Pyjoyment, as Pyjo.Promise.timer in place of asyncio.sleep'
+)
+
+# The packages whose errors of a missing event loop of asyncio get the hint, as anyio, which Starlette runs a
+# synchronous endpoint with, and sniffio, which anyio used before
+_ASYNCIO_PACKAGES = frozenset(('asyncio', 'anyio', 'sniffio'))
+
+
+# Not in Mojolicious: Perl has no event loop of the language that its libraries could need
+def _needs_asyncio(error: BaseException) -> bool:
+    # A RuntimeError of no running loop, or the AttributeError of the primitives of asyncio.locks and asyncio.Queue
+    # on the loop that is None, raised in a frame of these packages while no loop of asyncio runs, so that an error of
+    # the application, or asyncio.QueueEmpty, is left as it is; get_running_loop and current_task of asyncio, which
+    # are of C, raise it in the frame of their caller
+    if not isinstance(error, (RuntimeError, AttributeError)) or (tb := error.__traceback__) is None:
+        return False
+    if (asyncio := sys.modules.get('asyncio')) is not None and asyncio.events._get_running_loop() is not None:
+        return False
+    if type(error) is RuntimeError and str(error) == 'no running event loop':
+        return True
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    return str(tb.tb_frame.f_globals.get('__name__', '')).partition('.')[0] in _ASYNCIO_PACKAGES
 
 
 detect = Pyjo_Reactor.detect
