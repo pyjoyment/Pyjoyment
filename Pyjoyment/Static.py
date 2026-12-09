@@ -33,8 +33,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Static <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Static.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojolicious::Static <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Static.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.Asset
@@ -375,16 +375,15 @@ class Pyjoyment_Static(Pyjo.Base.object):
         if not (since := req_headers.if_modified_since) and not match:
             return False
 
-        # If-None-Match
-        if etag is None:
-            etag = res_headers.etag or ''
-        if match and not any(e == etag or f'W/{e}' == etag for e in (trim(m) for m in match.split(','))):
-            return False
+        # If-None-Match (weak comparison, If-Modified-Since gets ignored)
+        if match:
+            weak = (etag if etag is not None else res_headers.etag or '').removeprefix('W/')
+            return any(e == '*' or e.removeprefix('W/') == weak for e in (trim(m) for m in match.split(',')))
 
         # If-Modified-Since
         last = last_modified if last_modified else res_headers.last_modified
         if not last or not since:
-            return bool(match)
+            return False
         return (_epoch(last) or 0) <= (_epoch(since) or 0)
 
     def serve(self, c: 'Pyjoyment.Controller.object', rel: str) -> bool | None:
@@ -457,22 +456,21 @@ class Pyjoyment_Static(Pyjo.Base.object):
             res.code = 304
             return res
 
-        # Range
+        # Range (ignored if it cannot be parsed)
         content: Any = res.content
-        if not (range := c.req.headers.range):
+        range = c.req.headers.range or ''
+        if not (m := re.match(r'bytes=(?:(\d+)-(\d*)|-(\d+))', range)):
             content.asset = asset
             return content
+        size = asset.size
+        start, last = (
+            (int(m[1]), m[2]) if (suffix := m[3]) is None else (size - int(suffix) if int(suffix) < size else 0, '')
+        )
+        end = size - 1 if not last or int(last) >= size else int(last)
 
         # Not satisfiable
-        if not (size := asset.size):
-            res.code = 416
-            return res
-        if not (m := re.match(r'^bytes=(\d+)?-(\d+)?', range)):
-            res.code = 416
-            return res
-        start = int(m[1]) if m[1] is not None else 0
-        end = int(m[2]) if m[2] is not None and int(m[2]) < size else size - 1
         if start > end:
+            res.headers.content_range = f'bytes */{size}'
             res.code = 416
             return res
 

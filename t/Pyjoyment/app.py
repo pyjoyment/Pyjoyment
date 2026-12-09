@@ -709,10 +709,10 @@ etag = t.tx.res.headers.etag
 
 # Check weak If-None-Match against strong ETag
 (
-    t.get_ok('/hello.txt', {'If-None-Match': f'W/"{etag}"'})
-    .status_is(200)
+    t.get_ok('/hello.txt', {'If-None-Match': f'W/{etag}'})
+    .status_is(304)
     .header_is('Server', 'Pyjoyment (Python)')
-    .content_like(r'Hello Mojo from a development static file!')
+    .content_is('')
 )
 
 # Check If-None-Match and If-Last-Modified
@@ -731,12 +731,12 @@ etag = t.tx.res.headers.etag
     .content_like(r'Hello Mojo from a development static file!')
 )
 
-# Bad If-Modified-Since with correct If-None-Match
+# Bad If-Modified-Since with correct If-None-Match (If-Modified-Since gets ignored)
 (
     t.get_ok('/hello.txt', {'If-Modified-Since': Pyjo.Date.new(23), 'If-None-Match': etag})
-    .status_is(200)
+    .status_is(304)
     .header_is('Server', 'Pyjoyment (Python)')
-    .content_like(r'Hello Mojo from a development static file!')
+    .content_is('')
 )
 
 # Embedded development static file

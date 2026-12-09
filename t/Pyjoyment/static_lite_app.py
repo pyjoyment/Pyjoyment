@@ -78,13 +78,18 @@ with subtest('Freshness (Etag)'):
     c.req.headers.if_none_match = 'W/"abc"'
     ok(c.is_fresh(), 'content is fresh (weak If-None-Match + weak ETag)')
     c.res.headers.etag = '"abc"'
-    ok(not c.is_fresh(), 'content is not fresh (weak If-None-Match + strong ETag)')
-    c.res.headers.etag = '"abc"'
-    c.req.headers.if_none_match = ('"fooie"', 'W/"abc"')
-    ok(not c.is_fresh(), 'content is not fresh (multiple If-None-Match + strong ETag)')
+    ok(c.is_fresh(), 'content is fresh (weak If-None-Match + strong ETag)')
+    c.req.headers.if_none_match = 'W/"abcd"'
+    ok(not c.is_fresh(), 'content is not fresh (weak If-None-Match + different strong ETag)')
+    c.req.headers.if_none_match = '"fooie", W/"abc"'
+    ok(c.is_fresh(), 'content is fresh (multiple If-None-Match + strong ETag)')
     c.res.headers.etag = 'W/"abc"'
-    c.req.headers.if_none_match = ('W/"fooie"', '"abc"')
+    c.req.headers.if_none_match = 'W/"fooie", "abc"'
     ok(c.is_fresh(), 'content is fresh (multiple If-None-Match + weak ETag)')
+    c.req.headers.if_none_match = 'W/"fooie", "bar"'
+    ok(not c.is_fresh(), 'content is not fresh (multiple If-None-Match + weak ETag)')
+    c.req.headers.if_none_match = '*'
+    ok(c.is_fresh(), 'content is fresh (wildcard If-None-Match)')
 
 with subtest('Freshness (Last-Modified)'):
     c = t.app.build_controller()
@@ -106,6 +111,15 @@ with subtest('Freshness (Etag and Last-Modified)'):
     ok(not c.is_fresh(last_modified=date.epoch), 'content is stale')
     is_ok(c.res.headers.etag, None, 'no "ETag" value')
     is_ok(c.res.headers.last_modified, str(date), 'right "Last-Modified" value')
+
+    c = t.app.build_controller()
+    c.req.headers.if_none_match = '"abc"'
+    c.req.headers.if_modified_since = Pyjo.Date.new(22)
+    ok(c.is_fresh(etag='abc', last_modified=date.epoch), 'If-Modified-Since is ignored')
+    c = t.app.build_controller()
+    c.req.headers.if_none_match = '"cba"'
+    c.req.headers.if_modified_since = date
+    ok(not c.is_fresh(etag='abc', last_modified=date.epoch), 'If-Modified-Since is ignored')
 
 with subtest('Freshness (multiple Etag values)'):
     c = t.app.build_controller()
@@ -186,9 +200,18 @@ with subtest('Partial static file, no start'):
         .status_is(206)
         .header_is('Server', 'Pyjoyment (Python)')
         .header_is('Accept-Ranges', 'bytes')
-        .header_is('Content-Length', '9')
-        .header_is('Content-Range', 'bytes 0-8/31')
-        .content_is('Hello Moj')
+        .header_is('Content-Length', '8')
+        .header_is('Content-Range', 'bytes 23-30/31')
+        .content_is('c file!\n')
+    )
+
+with subtest('Partial static file, suffix bigger than file'):
+    (
+        t.get_ok('/hello.txt', {'Range': 'bytes=-300'})
+        .status_is(206)
+        .header_is('Content-Length', '31')
+        .header_is('Content-Range', 'bytes 0-30/31')
+        .content_is('Hello Mojo from a static file!\n')
     )
 
 with subtest('Partial static file, starting at first byte'):
@@ -208,8 +231,20 @@ with subtest('Partial static file, invalid range'):
         .status_is(416)
         .header_is('Server', 'Pyjoyment (Python)')
         .header_is('Accept-Ranges', 'bytes')
+        .header_is('Content-Range', 'bytes */31')
         .content_is('')
     )
+    t.get_ok('/hello.txt', {'Range': 'bytes=31-'}).status_is(416).header_is('Content-Range', 'bytes */31')
+
+with subtest('Partial static file, ranges that cannot be parsed are ignored'):
+    (
+        t.get_ok('/hello.txt', {'Range': 'bytes=-'})
+        .status_is(200)
+        .header_is('Content-Length', '31')
+        .header_exists_not('Content-Range')
+        .content_is('Hello Mojo from a static file!\n')
+    )
+    t.get_ok('/hello.txt', {'Range': 'foo'}).status_is(200).content_is('Hello Mojo from a static file!\n')
 
 with subtest('Partial static file, first byte'):
     (
@@ -300,7 +335,7 @@ with subtest('Fresh content'):
         .content_is('I ♥ Mojolicious!')
     )
     (
-        t.get_ok('/etag', {'If-None-Match': 'W/"abc"'})
+        t.get_ok('/etag', {'If-None-Match': 'W/"abcd"'})
         .status_is(200)
         .header_is('Server', 'Pyjoyment (Python)')
         .header_is('ETag', '"abc"')
@@ -327,6 +362,13 @@ with subtest('Stale content'):
         .status_is(304)
         .header_is('Server', 'Pyjoyment (Python)')
         .header_is('ETag', 'W/"abc"')
+        .content_is('')
+    )
+    (
+        t.get_ok('/etag', {'If-None-Match': 'W/"abc"'})
+        .status_is(304)
+        .header_is('Server', 'Pyjoyment (Python)')
+        .header_is('ETag', '"abc"')
         .content_is('')
     )
 
@@ -364,6 +406,7 @@ with subtest('Partial empty file'):
         .status_is(416)
         .header_is('Server', 'Pyjoyment (Python)')
         .header_is('Accept-Ranges', 'bytes')
+        .header_is('Content-Range', 'bytes */0')
         .content_is('')
     )
 
