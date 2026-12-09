@@ -486,4 +486,93 @@ with subtest('Blocking code'):
 
     is_deeply_ok(asyncio.run(main()), (True, None, True, ZeroDivisionError), 'loop of asyncio')
 
+# Not in Mojolicious: a coroutine that needs the event loop of asyncio, which the reactor without it does not run, is
+# rejected with an error that names the reactor and points to the one of asyncio, with the error of asyncio as its
+# cause, and the other errors of a coroutine are left as they are
+with subtest('Coroutine that needs the event loop of asyncio'):
+    reactor = Pyjo.Reactor.Poll.new()
+
+    def run(coro):
+        got = []
+        reactor.run_coroutine(coro, got.append, got.append)
+        return got[0]
+
+    async def sleep():
+        await asyncio.sleep(0.01)
+
+    error = run(sleep())
+    isa_ok(error, RuntimeError, 'sleep')
+    like_ok(str(error), r'^Pyjo\.Reactor\.Poll runs no event loop of asyncio, .*\(no running event loop\)', 'message')
+    like_ok(str(error), r'Pyjo\.Reactor\.Asyncio.*PYJO_REACTOR.*Pyjo\.Promise\.timer', 'hint')
+    isa_ok(error.__cause__, RuntimeError, 'error of asyncio as cause')
+    is_ok(error.__traceback__, error.__cause__.__traceback__, 'its frames')
+
+    # get_running_loop of C raises in the frame of its caller
+    async def running():
+        return asyncio.get_running_loop()
+
+    like_ok(str(run(running())), r'runs no event loop of asyncio, .*\(no running event loop\)', 'running loop')
+
+    async def empty_queue():
+        return await asyncio.Queue().get()
+
+    error = run(empty_queue())
+    like_ok(str(error), r'runs no event loop of asyncio, .*create_future', 'empty queue')
+    isa_ok(error.__cause__, AttributeError, 'error of asyncio as cause')
+
+    async def event():
+        return await asyncio.Event().wait()
+
+    like_ok(str(run(event())), r'runs no event loop of asyncio', 'event')
+
+    # NoEventLoopError of anyio, which Starlette runs a synchronous endpoint with, is a RuntimeError in a frame of anyio
+    namespace = {'__name__': 'anyio._core._eventloop'}
+    exec(
+        'def get_async_backend():\n    raise RuntimeError("Not currently running on any asynchronous event loop")',
+        namespace,
+    )
+
+    async def anyio():
+        namespace['get_async_backend']()
+
+    like_ok(str(run(anyio())), r'runs no event loop of asyncio, .*\(Not currently running', 'anyio')
+
+    async def sleep0():
+        await asyncio.sleep(0)
+
+    error = run(sleep0())
+    isa_ok(error, TypeError, 'bare yield')
+    like_ok(str(error), r'^Pyjo\.Reactor\.Poll cannot wait for None, .*asyncio: .*Pyjo\.Reactor\.Asyncio', 'message')
+
+    class Other:
+        def __await__(self):
+            yield 'other'
+
+    async def other():
+        await Other()
+
+    is_ok(str(run(other())), "Pyjo.Reactor.Poll cannot wait for 'other'", 'no hint for another library')
+
+    async def application():
+        raise RuntimeError('no running event loop of the application')
+
+    is_ok(str(run(application())), 'no running event loop of the application', 'error of the application')
+
+    async def queue_empty():
+        return asyncio.Queue().get_nowait()
+
+    isa_ok(run(queue_empty()), asyncio.QueueEmpty, 'other error of asyncio')
+
+    # A loop of asyncio that runs in the thread gives the coroutine its futures, which the reactor cannot wait for, and
+    # an error raised there is not of a missing loop
+    async def main():
+        async def raises():
+            raise RuntimeError('no running event loop')
+
+        return run(sleep()), run(raises())
+
+    future, error = asyncio.run(main())
+    like_ok(str(future), r'^Pyjo\.Reactor\.Poll cannot wait for <Future .*asyncio: .*Pyjo\.Reactor\.Asyncio', 'future')
+    is_ok(error.__cause__, None, 'error in a loop of asyncio')
+
 done_testing()

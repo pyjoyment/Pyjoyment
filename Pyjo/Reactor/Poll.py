@@ -49,6 +49,12 @@ not pipes or files, up to 512 of them. ``PYJO_REACTOR`` selects it for
 
     PYJO_REACTOR=Pyjo.Reactor.Poll
 
+A coroutine runs on it as :meth:`Pyjo.Reactor.Pyjo_Reactor.run_coroutine`
+of the base class runs it, without asyncio, and awaits only the promises of
+Pyjoyment, so that one that needs the event loop of :mod:`asyncio`, as an
+``async def`` action that calls :func:`asyncio.sleep`, fails with an error
+that says so.
+
 Events
 ------
 

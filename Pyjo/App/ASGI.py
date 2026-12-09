@@ -44,7 +44,8 @@ The application runs as a coroutine of the reactor, as
 :mod:`Pyjo.Reactor.Asyncio`, a task of the event loop of :mod:`asyncio`,
 where it can await anything of the loop, and with another reactor, as
 :mod:`Pyjo.Reactor.Poll`, a coroutine that awaits only ``receive`` and
-``send``, so that an application that awaits anything else fails there. A
+``send``, so that an application that awaits anything else fails there,
+with an error that names the reactor and points to the one of asyncio. A
 response that the application gives in one message ``http.response.body`` is
 written with its ``Content-Length``. Another one is written as the application
 sends it, with the chunked transfer encoding when the application does not
