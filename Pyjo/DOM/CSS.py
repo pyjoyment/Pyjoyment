@@ -405,8 +405,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::DOM::CSS <https://github.com/mojolicious/mojo/blob/v9.53/lib/Mojo/DOM/CSS.pm>`_
-of Mojolicious 9.53.
+Ported from `Mojo::DOM::CSS <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/DOM/CSS.pm>`_
+of Mojolicious 9.55.
 
 Classes
 -------
@@ -418,6 +418,7 @@ from Pyjo.Util import getenv, trim, warn
 
 import builtins
 import collections
+import contextvars
 import pprint
 import re
 
@@ -435,6 +436,13 @@ type Tree = list[Any]
 type Selector = list[Any]
 
 DEBUG = bool(getenv('PYJO_DOM_CSS_DEBUG'))
+
+# Sibling positions, collected once per parent for the duration of a selection, so selectors like "p + p" or
+# ":nth-child()" do not have to collect them again for every element (which would be quadratic), in a context variable
+# for Mojo's local $SIBLINGS, as the threads share the module
+_SIBLINGS: contextvars.ContextVar[dict[tuple[int, str | None], tuple[Tree, list[Tree], dict[int, int]]] | None] = (
+    contextvars.ContextVar('_SIBLINGS', default=None)
+)
 
 _ESCAPE = r'\\[^0-9a-fA-F]|\\[0-9a-fA-F]{1,6}'
 _ATTR_RE = re.compile(
@@ -487,7 +495,11 @@ class Pyjo_DOM_CSS(Pyjo.Base.object):
         tree = self._tree()
         if tree[0] != 'tag':
             return None
-        return _match(_compile(css, **ns), tree, tree, _root(tree))
+        token = _SIBLINGS.set(_SIBLINGS.get() or {})
+        try:
+            return _match(_compile(css, **ns), tree, tree, _root(tree))
+        finally:
+            _SIBLINGS.reset(token)
 
     def select(self, css: Anything, **ns: str) -> list[Tree]:
         """::
@@ -645,6 +657,18 @@ def _compile(css: Anything, **ns: str) -> list[Selector]:
     return group
 
 
+def _earliest(nodes: list[Tree]) -> list[Tree]:
+    earliest: dict[int, tuple[Tree, int]] = {}
+    for node in nodes:
+        if node[0] == 'root' or node[3] is None:
+            continue
+        _, index = _position(node)
+        first = earliest.get(id(node[3]))
+        if first is None or index < first[1]:
+            earliest[id(node[3])] = (node, index)
+    return [e[0] for e in earliest.values()]
+
+
 def _equation(equation: str | None) -> list[int]:
     if not equation:
         return [0, 0]
@@ -696,9 +720,11 @@ def _evaluate_one(selector: Selector, tree: Tree, scope: Tree, pool: list[Tree])
         if not isinstance(next, list):
             return []
 
+        # The following siblings of a node include those of all later siblings, so for "~" only the earliest node of
+        # every parent needs to be expanded, otherwise "p ~ p" would be quadratic
         seen: set[int] = set()
         new: list[Tree] = []
-        for node in candidates:
+        for node in _earliest(candidates) if combinator == '~' else candidates:
             for cand in _step_forward(combinator, node):
                 if id(cand) in seen:
                     continue
@@ -826,14 +852,13 @@ def _pc(name: str, args: Any, current: Tree, tree: Tree, scope: Tree) -> bool:
 
     # ":only-child" or ":only-of-type"
     if name in ('only-child', 'only-of-type'):
-        type = current[1] if name == 'only-of-type' else None
-        return all(s is current for s in _siblings(current, type))
+        siblings, _ = _position(current, current[1] if name == 'only-of-type' else None)
+        return len(siblings) == 1
 
     # ":nth-child", ":nth-last-child", ":nth-of-type" or ":nth-last-of-type"
     if isinstance(args, list):
         type = current[1] if name in ('nth-of-type', 'nth-last-of-type') else None
-        siblings = _siblings(current, type)
-        index = next(i for i, s in enumerate(siblings) if s is current)
+        siblings, index = _position(current, type)
         if name in ('nth-last-child', 'nth-last-of-type'):
             index = len(siblings) - 1 - index
         index += 1
@@ -849,6 +874,29 @@ def _pc(name: str, args: Any, current: Tree, tree: Tree, scope: Tree) -> bool:
     return False
 
 
+def _position(current: Tree, type: str | None = None) -> tuple[list[Tree], int]:
+
+    # Generated tags have no parent
+    if (parent := current[3]) is None:
+        return [current], 0
+
+    # Not in Mojolicious: anew for an element that is not in them, as one added to the tree during a lazy selection, or
+    # as a generated tag for one that is not in the tree any more, and with the parent, whose id no other object gets
+    # while they are kept
+    if (cache := _SIBLINGS.get()) is None:
+        cache = {}
+    group = cache.get(key := (id(parent), type))
+    if group is None or (index := group[2].get(id(current))) is None:
+        siblings = [n for n in parent[1 if parent[0] == 'root' else 4 :] if n[0] == 'tag']
+        if type is not None:
+            siblings = [n for n in siblings if n[1] == type]
+        group = cache[key] = (parent, siblings, {id(n): i for i, n in enumerate(siblings)})
+        if (index := group[2].get(id(current))) is None:
+            return [current], 0
+
+    return group[1], index
+
+
 def _root(tree: Tree) -> Tree:
     while tree[0] != 'root':
         tree = tree[3]
@@ -856,17 +904,20 @@ def _root(tree: Tree) -> Tree:
 
 
 def _select(scope: Tree, group: list[Selector]) -> list[Tree]:
+    token = _SIBLINGS.set(_SIBLINGS.get() or {})
+    try:
+        # Scoped selectors require the whole tree to be searched
+        tree = scope
+        if any(_is_scoped(s) for s in group):
+            group, tree = _absolutize(group), _root(scope)
 
-    # Scoped selectors require the whole tree to be searched
-    tree = scope
-    if any(_is_scoped(s) for s in group):
-        group, tree = _absolutize(group), _root(scope)
+        # Pool includes $tree so ":scope" can match it, but results exclude it
+        tags = _all_tags(tree)
+        match = {id(n) for n in _evaluate(group, tree, scope, [tree, *tags])}
 
-    # Pool includes $tree so ":scope" can match it, but results exclude it
-    tags = _all_tags(tree)
-    match = {id(n) for n in _evaluate(group, tree, scope, [tree, *tags])}
-
-    return [n for n in tags if id(n) in match]
+        return [n for n in tags if id(n) in match]
+    finally:
+        _SIBLINGS.reset(token)
 
 
 # Mojo's _select with $one false
@@ -876,6 +927,15 @@ def _select_all(scope: Tree, group: list[Selector]) -> list[Tree]:
 
 # Mojo's _select with $one true
 def _select_one(scope: Tree, group: list[Selector]) -> Tree | None:
+    token = _SIBLINGS.set(_SIBLINGS.get() or {})
+    try:
+        return _select_first(scope, group)
+    finally:
+        _SIBLINGS.reset(token)
+
+
+# The body of _select_one, within the sibling positions of its selection
+def _select_first(scope: Tree, group: list[Selector]) -> Tree | None:
 
     # Scoped selectors require the whole tree to be searched
     selectors, tree = group, scope
@@ -907,13 +967,21 @@ def _select_iter(scope: Tree, group: list[Selector]) -> Iterator[Tree]:
     if any(_is_scoped(s) for s in group):
         group, tree = _absolutize(group), _root(scope)
 
+    # The sibling positions of the whole selection, as the queue keeps the children of an element from the time that it
+    # is taken, set for each element, as the code between the results runs in the context of the caller
+    siblings: dict[tuple[int, str | None], tuple[Tree, list[Tree], dict[int, int]]] = {}
     queue: collections.deque[Tree] = collections.deque(tree[1 if tree[0] == 'root' else 4 :])
     while queue:
         current = queue.popleft()
         if current[0] != 'tag':
             continue
         queue.extendleft(reversed(current[4:]))
-        if any(_match_one(s, current, tree, scope, tree) for s in group):
+        token = _SIBLINGS.set(siblings)
+        try:
+            matched = any(_match_one(s, current, tree, scope, tree) for s in group)
+        finally:
+            _SIBLINGS.reset(token)
+        if matched:
             yield current
 
 
@@ -948,14 +1016,6 @@ def _selector(selector: list[Any], current: Tree, tree: Tree, scope: Tree) -> bo
     return True
 
 
-def _siblings(current: Tree, type: str | None = None) -> list[Tree]:
-    parent = current[3]
-    siblings = [n for n in parent[1 if parent[0] == 'root' else 4 :] if n[0] == 'tag']
-    if type is not None:
-        siblings = [n for n in siblings if n[1] == type]
-    return siblings
-
-
 def _step_back(combinator: str, node: Tree, scope: Tree) -> list[Tree]:
 
     # " " (ancestors) and ">" (parent only)
@@ -970,12 +1030,8 @@ def _step_back(combinator: str, node: Tree, scope: Tree) -> list[Tree]:
     # "~" (preceding siblings) and "+" (immediately preceding)
     if node[0] == 'root':
         return []
-    prev: list[Tree] = []
-    for sib in _siblings(node):
-        if sib is node:
-            break
-        prev.append(sib)
-    return prev[-1:] if combinator == '+' else prev
+    siblings, index = _position(node)
+    return ([siblings[index - 1]] if index else []) if combinator == '+' else siblings[:index]
 
 
 # Not in Mojolicious: _step_back within a tree and its descendants, the pool of _select, whose siblings are outside
@@ -1005,14 +1061,8 @@ def _step_forward(combinator: str, node: Tree) -> list[Tree]:
     # "~" (following siblings) and "+" (immediately following)
     if node[0] == 'root':
         return []
-    following: list[Tree] = []
-    found = False
-    for sib in _siblings(node):
-        if found:
-            following.append(sib)
-        if sib is node:
-            found = True
-    return following[:1] if combinator == '+' else following
+    siblings, index = _position(node)
+    return siblings[index + 1 : index + 2] if combinator == '+' else siblings[index + 1 :]
 
 
 def _unescape(value: str | None) -> str | None:

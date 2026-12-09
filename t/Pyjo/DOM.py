@@ -3089,6 +3089,13 @@ with subtest('Generate tags'):
     is_ok(dom, '<div>Test<br><br></div>', 'right result')
     is_ok(tag_to_html('div', 'bar', id='foo'), '<div id="foo">bar</div>', 'right result')
 
+with subtest('Generated tags with sibling selectors'):
+    dom = Pyjo.DOM.object.new_tag('i')
+    is_ok(dom.find('i:only-child').size, 1, 'right number of elements')
+    is_ok(dom.find('i:nth-child(1)').size, 1, 'right number of elements')
+    is_ok(dom.find('i:last-of-type').size, 1, 'right number of elements')
+    is_ok(dom.find('i + i, i ~ i').size, 0, 'no elements')
+
 with subtest('Generate selector'):
     dom = Pyjo.DOM.new("""\
 <html>
