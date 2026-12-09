@@ -36,7 +36,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Routes::Route
-<https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojolicious/Routes/Route.pm>`_ of Mojolicious 9.52.
+<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Routes/Route.pm>`_ of Mojolicious 9.55.
 """
 
 import Pyjo.Base
@@ -124,6 +124,8 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
         self._parent: weakref.ref[Pyjoyment_Routes_Route] | None = None
         self._prefix_index: _PrefixIndex | None = None
         self._requires: list[tuple[str, Any]] | None = None
+        # The routes by name of lookup of the root, Mojo's key reverse of its hash
+        self._reverse: dict[str, Pyjoyment_Routes_Route] | None = None
         self._websocket = False
 
     # Not in Mojolicious: a route is a decorator of its callback, as the functions of Pyjoyment.Lite and the methods of
@@ -391,6 +393,7 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
 
     @name.setter
     def name(self, value: str) -> None:
+        _invalidate(self)
         self._name, self._custom = value, True
 
     def options(self, *args: Any, **constraints: 'Pyjoyment.Routes.Pattern.Constraint') -> 'Pyjoyment_Routes_Route':
@@ -819,7 +822,7 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
 
 def _invalidate(route: Pyjoyment_Routes_Route | None) -> None:
     while route is not None:
-        route._prefix_index = None  # pyright: ignore[reportPrivateUsage]
+        route._prefix_index = route._reverse = None  # pyright: ignore[reportPrivateUsage]
         route = route.parent
 
 

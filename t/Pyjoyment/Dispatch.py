@@ -133,7 +133,7 @@ with subtest('Cache'):
     is_ok(c.match.stack[0]['controller'], 'foo', 'right value')
     is_ok(c.match.stack[0]['action'], 'home', 'right value')
     ok(c.render_called, 'rendered')
-    cache = d.cache.get('GET:/:0')
+    cache = d.cache.get('0:3:GET:/')
     ok(cache, 'route has been cached')
     c = app.build_controller()
     c.req.method = 'GET'
@@ -153,7 +153,22 @@ with subtest('Cache'):
     is_ok(c.match.stack[0]['controller'], 'foo', 'right value')
     is_ok(c.match.stack[0]['action'], 'home', 'right value')
     ok(c.render_called, 'rendered')
-    is_deeply_ok(d.cache.get('GET:/:0'), cache, 'cached route has been reused')
+    is_deeply_ok(d.cache.get('0:3:GET:/'), cache, 'cached route has been reused')
+
+with subtest('Cache with method override'):
+    r = Pyjoyment.new().routes
+    r.any('/y').to(x='y')
+    r.get('/*all').to(x='all')
+    c = app.build_controller()
+    c.req.method = 'POST'
+    c.req.url.parse('/y?_method=GET:/X')
+    r.match(c)
+    is_ok(c.match.endpoint.to()['x'], 'y', 'right route')
+    c = app.build_controller()
+    c.req.method = 'GET'
+    c.req.url.parse('/X:/y')
+    r.match(c)
+    is_ok(c.match.endpoint.to()['x'], 'all', 'right route')
 
 with subtest('404 clean stash'):
     c = app.build_controller()
