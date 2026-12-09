@@ -1155,6 +1155,18 @@ with subtest('Parse full HTTP 1.1 proxy connect request with basic authenticatio
     is_ok(req.url.port, 3000, 'right port')
     is_ok(req.proxy.userinfo, 'Aladdin:open sesame', 'right proxy userinfo')
 
+with subtest('Parse HTTP 1.1 request with unusual authentication'):
+
+    def parse(value):
+        req = Pyjo.Message.Request.new()
+        req.parse(f'GET / HTTP/1.1\x0d\x0aAuthorization: {value}\x0d\x0aContent-Length: 0\x0d\x0a\x0d\x0a'.encode())
+        return req.url.to_abs().userinfo
+
+    is_ok(parse('basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), 'Aladdin:open sesame', 'case-insensitive scheme')
+    is_ok(parse('BASIC  QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), 'Aladdin:open sesame', 'case-insensitive scheme')
+    is_ok(parse('Bearer xBasic QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), None, 'different scheme')
+    is_ok(parse('Bearer Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), None, 'different scheme')
+
 with subtest('Build minimal HTTP 1.1 request'):
     req = Pyjo.Message.Request.new()
     req.method = 'GET'

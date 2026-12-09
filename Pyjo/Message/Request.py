@@ -51,8 +51,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Message::Request <https://github.com/mojolicious/mojo/blob/v9.54/lib/Mojo/Message/Request.pm>`_
-of Mojolicious 9.54.
+Ported from `Mojo::Message::Request <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Message/Request.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.Cookie.Request
@@ -691,7 +691,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
 
 
 def _basic(header: str | None) -> str | None:
-    if not header or not (m := re.search(r'Basic (.+)$', header)):
+    if not header or not (m := re.match(r'\s*Basic\s+(\S+)\s*\Z', header, re.I)):
         return None
     # Unlike Mojolicious: the userinfo is decoded from UTF-8 where it can be, as the URL decodes it; Mojo keeps the bytes
     info = b64_decode(m[1])
