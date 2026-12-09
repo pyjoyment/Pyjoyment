@@ -504,7 +504,11 @@ pattern.match_partial(path)`.
   and written with `os.O_BINARY` there, as `sysread` and `syswrite` pass the
   bytes as they are, where the text mode of Windows writes `\n` as CRLF.
 - `local` on an attribute, as `local $self->{running}`, is the value saved
-  before and set back in a `finally`.
+  before and set back in a `finally`. `local` on a package variable, as
+  `local $SIBLINGS` of `Mojo::DOM::CSS`, is a `contextvars.ContextVar`, set
+  and reset with its token in a `finally`, as the threads share the module,
+  where each thread of Perl has a copy of it; a generator sets it only between
+  its `yield`s, as the code between them runs in the context of the caller.
 - `__del__`, the counterpart of `DESTROY`, does nothing when
   `sys.is_finalizing()`, as Mojo checks `${^GLOBAL_PHASE}`, and keeps its
   whole body in a `try`: at the end of the interpreter the globals of the
