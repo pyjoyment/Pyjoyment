@@ -198,6 +198,15 @@ is around 256KiB by default, you can use the attribute
 :attr:`~Pyjo.Content.Pyjo_Content.max_buffer_size` or
 ``PYJO_MAX_BUFFER_SIZE`` environment variable to change this value.
 
+What does the error "Maximum number of parts exceeded" mean?
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This protection mechanism limits how many parts the HTTP parser is allowed
+to parse for multipart messages, since every part uses a lot more memory than
+its size on the wire. The limit is 1000 by default, you can use the attribute
+:attr:`~Pyjo.Content.MultiPart.Pyjo_Content_MultiPart.max_parts` or
+``PYJO_MAX_PARTS`` environment variable to change this value.
+
 What does "Your secret passphrase needs to be changed" mean?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -344,5 +353,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::FAQ
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Guides/FAQ.pod>`_
-of Mojolicious 9.49.
+<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Guides/FAQ.pod>`_
+of Mojolicious 9.55.

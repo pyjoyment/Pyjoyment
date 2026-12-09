@@ -448,6 +448,19 @@ with subtest('Parse HTTP 1.1 gzip compressed response (garbage bytes exceeding l
     finally:
         del os.environ['PYJO_MAX_BUFFER_SIZE']
 
+with subtest('Parse HTTP 1.1 gzip compressed response (decompressed content exceeding limit)'):
+    compressed = gzip(b'a' * 100000)
+    res = Pyjo.Message.Response.new()
+    res.max_message_size = 50000
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(f'Content-Length: {len(compressed)}\x0d\x0a'.encode())
+    res.parse(b'Content-Encoding: gzip\x0d\x0a\x0d\x0a')
+    ok(not res.is_limit_exceeded, 'limit is not exceeded')
+    res.parse(compressed)
+    ok(res.is_limit_exceeded, 'limit is exceeded')
+    ok(res.is_finished, 'response is finished')
+    is_ok(res.error['message'], 'Maximum message size exceeded', 'right error')
+
 with subtest('Parse HTTP 1.1 chunked response'):
     res = Pyjo.Message.Response.new()
     res.parse(b'HTTP/1.1 500 Internal Server Error\x0d\x0a')

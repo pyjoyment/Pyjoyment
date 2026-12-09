@@ -49,8 +49,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Content::MultiPart <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Content/MultiPart.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Content::MultiPart <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Content/MultiPart.pm>`_
+of Mojolicious 9.55.
 """
 
 import Pyjo.Content
@@ -58,6 +58,7 @@ import Pyjo.Content.Single
 
 from Pyjo.Util import b64_encode
 
+import os
 import random
 import re
 
@@ -70,7 +71,9 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
     :mod:`Pyjo.Content` and implements the following new ones.
     """
 
-    def __init__(self, *, parts: list[Pyjo.Content.object] | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self, *, max_parts: int | None = None, parts: list[Pyjo.Content.object] | None = None, **kwargs: Any
+    ) -> None:
         """::
 
             multi = Pyjo.Content.MultiPart.new()
@@ -80,6 +83,8 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
         event ``read`` with default content parser.
         """
         super().__init__(**kwargs)
+
+        self._max_parts: int | None = max_parts
 
         self.parts: list[Pyjo.Content.object] = parts if parts is not None else []
         """::
@@ -98,6 +103,26 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
         self._multipart = bytearray()
         self._offset: int | None = None
         self.on('read', Pyjo_Content_MultiPart._read)
+
+    @property
+    def max_parts(self) -> int:
+        """::
+
+            max = multi.max_parts
+            multi.max_parts = 1024
+
+        Maximum number of content parts to parse, including those of nested
+        multipart content, defaults to the value of the ``PYJO_MAX_PARTS``
+        environment variable or ``1000``. Note that this attribute is
+        **EXPERIMENTAL** and might change without warning!
+        """
+        if self._max_parts is None:
+            self._max_parts = int(os.environ.get('PYJO_MAX_PARTS') or 1000)
+        return self._max_parts
+
+    @max_parts.setter
+    def max_parts(self, value: int) -> None:
+        self._max_parts = value
 
     def body_contains(self, chunk: bytes) -> bool:
         """::
@@ -266,6 +291,10 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
         if len(multi._multipart) > multi.max_buffer_size:
             multi._state, multi._limit = 'finished', True
 
+        # Check number of parts
+        if multi._part_count is not None and multi._part_count[0] > multi.max_parts:
+            multi._state, multi._limit, multi._too_many_parts = 'finished', True, True
+
     def _parse_multipart_body(self, boundary: bytes) -> bool:
         # Whole part in buffer
         pos = self._multipart.find(b'\x0d\x0a--' + boundary)
@@ -292,8 +321,12 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
         if self._multipart.startswith(b'\x0d\x0a--' + boundary + b'\x0d\x0a'):
             del self._multipart[: len(boundary) + 6]
 
-            # New part
+            # New part (nested multipart content shares the count)
+            if self._part_count is None:
+                self._part_count = [0]
+            self._part_count[0] += 1
             part = Pyjo.Content.Single.new(relaxed=True)
+            part._part_count = self._part_count
             self.emit('part', part)
             self.parts.append(part)
             self._multi_state = 'multipart_body'
