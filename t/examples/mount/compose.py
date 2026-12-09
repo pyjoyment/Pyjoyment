@@ -24,8 +24,8 @@ with subtest('WSGI'):
 
 with subtest('ASGI'):
     t.get_ok('/asgi/foo').status_is(200).content_type_is('text/plain').content_is('Hello ASGI at /asgi for /asgi/foo!')
-    t.get_ok('/asgi/events').status_is(200).content_type_is('text/event-stream')
-    t.content_is('data: 0\n\ndata: 1\n\ndata: 2\n\n')
+    t.get_sse_ok('/asgi/events').status_is(200).content_type_is('text/event-stream')
+    t.sse_ok().sse_text_is('0').sse_ok().sse_text_is('1').sse_ok().sse_text_is('2').sse_finished_ok()
 
 with subtest('Lambda'):
     t.get_ok('/lambda/foo').status_is(200).content_type_is('text/plain')

@@ -204,6 +204,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._size = 0
         self._sse = False
         self._sse_buffer = bytearray()
+        self._sse_chunks = bytearray()
         self._sse_start = True
         self._state: str | None = None
 
@@ -488,12 +489,17 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             self._real_size = 0
         if self.is_chunked:
             self._parse_chunked()
+            # Unlike Mojolicious: the events of a chunked stream are parsed from its payload, where Mojo parses only
+            # the events of a stream that is not chunked, and a server of HTTP/1.1 other than Mojolicious, as uvicorn
+            # or one of Pyjo.App.ASGI, sends a stream of events in chunks
+            if self.is_sse:
+                self._parse_sse(self._sse_chunks)
             if self._chunk_state == 'finished':
                 self._state = 'finished'
 
         # SSE
         elif self.is_sse:
-            self._parse_sse()
+            self._parse_sse(self._pre_buffer)
 
         # Not chunked, pass through to second buffer
         else:
@@ -701,7 +707,13 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             # Remove as much as possible from payload
             if self._chunk_len < length:
                 length = self._chunk_len
-            self._buffer += self._pre_buffer[:length]
+            # Not in Mojolicious: the payload of a stream of events goes to its events, and counts as the body that is
+            # read, so that what follows the last chunk stays in the leftovers
+            if self.is_sse:
+                self._sse_chunks += self._pre_buffer[:length]
+                self._size += length
+            else:
+                self._buffer += self._pre_buffer[:length]
             del self._pre_buffer[:length]
             self._real_size = (self._real_size or 0) + length
             self._chunk_len -= length
@@ -753,7 +765,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._gz_total += len(out)
         return out
 
-    def _parse_sse(self) -> None:
+    def _parse_sse(self, buffer: bytearray) -> None:
         # Connection established, with None for the event that Mojo leaves out
         if not self._sse:
             self.emit('sse', None)
@@ -761,10 +773,9 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
 
         # Unlike Mojolicious: the events of a compressed stream are parsed from the decompressed bytes, where Mojo parses
         # the compressed ones and finds no event
-        buffer = self._pre_buffer
         if self.auto_decompress and self.is_compressed:
-            self._sse_buffer += self._inflate(bytes(self._pre_buffer))
-            self._pre_buffer = bytearray()
+            self._sse_buffer += self._inflate(bytes(buffer))
+            del buffer[:]
             buffer = self._sse_buffer
 
         # Unlike Mojolicious: one byte order mark at the start of the stream, which HTML ignores, decided once with the

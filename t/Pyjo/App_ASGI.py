@@ -365,6 +365,44 @@ with subtest('Disconnect after the response'):
             Pyjo.IOLoop.one_tick()
         is_deeply_ok(events, ['http.disconnect'], 'disconnect')
 
+with subtest('Server-Sent Events'):
+    events = []
+
+    # A stream of events in later ticks of the event loop, which starts with an empty body, and which ends or stays open
+    # until the client disconnects
+    async def stream(scope, receive, send):
+        await receive()
+        headers = [(b'content-type', b'text/event-stream'), (b'cache-control', b'no-cache')]
+        await send({'type': 'http.response.start', 'status': 200, 'headers': headers})
+        await send({'type': 'http.response.body', 'body': b'', 'more_body': True})
+        for i in range(2):
+            await Pyjo.Promise.timer(0.01)
+            await send(
+                {'type': 'http.response.body', 'body': b'event: tick\ndata: event %d\n\n' % i, 'more_body': True}
+            )
+        if scope['path'].endswith('/open'):
+            events.append((await receive())['type'])
+        await send({'type': 'http.response.body', 'body': b''})
+
+    with Pyjo.App.ASGI.new(app=stream) as app:
+        for t, prefix in ((Pyjo.Test.Pyjo.new(app), ''), (Pyjo.Test.Pyjo.new(application(app)), '/prefix')):
+            (
+                t.get_sse_ok(f'{prefix}/')
+                .status_is(200)
+                .header_is('Transfer-Encoding', 'chunked')
+                .sse_ok()
+                .sse_type_is('tick')
+                .sse_text_is('event 0')
+                .sse_ok()
+                .sse_text_is('event 1')
+                .sse_finished_ok()
+            )
+            t.get_sse_ok(f'{prefix}/open').status_is(200).sse_ok().sse_text_is('event 0').sse_finish_ok()
+            while not events:
+                Pyjo.IOLoop.one_tick()
+            is_deeply_ok(events, ['http.disconnect'], 'disconnect of the open stream')
+            events.clear()
+
 
 # A WebSocket that echoes its messages, closes as the client asks and keeps the messages that it receives
 async def chat(scope, receive, send):

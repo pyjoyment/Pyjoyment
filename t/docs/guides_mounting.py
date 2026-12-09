@@ -25,8 +25,8 @@ with subtest('Python frameworks'):
         t.get_ok('/').status_is(200).content_is('Hello from Pyjoyment!')
         t.get_ok('/legacy/foo').status_is(200).content_is('Hello from WSGI at /legacy for /foo!')
         t.get_ok('/api/foo').status_is(200).json_is({'root_path': '/api', 'path': '/api/foo'})
-        t.get_ok('/api/events').status_is(200).content_type_is('text/event-stream')
-        t.content_is('data: 0\n\ndata: 1\n\ndata: 2\n\n')
+        t.get_sse_ok('/api/events').status_is(200).content_type_is('text/event-stream')
+        t.sse_ok().sse_text_is('0').sse_ok().sse_text_is('1').sse_ok().sse_text_is('2').sse_finished_ok()
         t.websocket_ok('/api/echo').send_ok('hi').message_ok().message_is('echo: hi').finish_ok()
 
 
