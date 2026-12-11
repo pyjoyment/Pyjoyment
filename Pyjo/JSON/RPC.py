@@ -605,8 +605,8 @@ class Client(Pyjo.Base.object):
 
         The function of the transport, which gets a request or a notification,
         and returns the response, as :meth:`receive` takes it, or a
-        :mod:`Pyjo.Promise` of it, or anything else, as ``None``, when the
-        response comes back to :meth:`receive`.
+        :mod:`Pyjo.Promise` of it, as a coroutine function does, or anything
+        else, as ``None``, when the response comes back to :meth:`receive`.
         """
 
         self._id = 0
@@ -705,7 +705,8 @@ class Client(Pyjo.Base.object):
     def _send(self, request: dict[str, Any]) -> Any:
         if self.send is None:
             raise Pyjo.Exception.new('No function to send the request')
-        return self.send(request)
+        # The coroutine of a coroutine function, which runs as the promise of the response
+        return Pyjo.Promise._returned(self.send(request))  # pyright: ignore[reportPrivateUsage]
 
 
 def _internal_errors(message: Anything) -> Any:

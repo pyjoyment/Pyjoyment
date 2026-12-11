@@ -392,6 +392,20 @@ with subtest('Client and server'):
     client.call_p('anything').catch(lambda e: results.append(e.message)).wait()
     like_ok(results[-1], r'Connection refused', 'transport rejected')
 
+    # A coroutine function, whose coroutine runs as a promise of the response
+    async def send(request):
+        return await rpc.dispatch_p(request)
+
+    client = Pyjo.JSON.RPC.Client.new(send)
+    client.call_p('subtract', 42, 23).then(results.append).wait()
+    is_ok(results[-1], 19, 'coroutine of the response')
+
+    async def refuse(request):
+        raise Pyjo.Exception.new('Connection refused')
+
+    Pyjo.JSON.RPC.Client.new(refuse).call_p('anything').catch(lambda e: results.append(e.message)).wait()
+    like_ok(results[-1], r'Connection refused', 'coroutine rejected')
+
 with subtest('to_action'):
     app = Pyjoyment.new()
     app.log.level = 'error'
