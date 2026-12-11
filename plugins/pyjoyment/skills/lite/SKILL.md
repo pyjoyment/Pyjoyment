@@ -165,6 +165,8 @@ app.start()
 
 - `@under` lets the routes after it in its group, or in the script, run when
   it returns a true value, and renders the response itself otherwise.
+- An `async def` of `@under` can await what it checks: the routes after it
+  wait for its coroutine, and run when it returns a true value.
 - The session is a signed cookie: `c.session('name')`, `c.session({'name': value})`,
   and `c.flash(...)` for the next request only.
 
