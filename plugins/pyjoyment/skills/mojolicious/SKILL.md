@@ -124,6 +124,7 @@ done_testing()
 | `$c->ua->get($url => {Accept => '*/*'} => form => {a => 1})` | `c.ua().get(url, {'Accept': '*/*'}, form={'a': 1})`                |
 | `$c->on(message => sub ($c, $msg) {...})`                    | `@c.on('message')` over `def message(c, msg): ...`                 |
 | `async sub ($c) { my $tx = await $c->ua->get_p($url) }`      | `async def action(c): tx = await c.ua().get_p(url)`                |
+| `$c->on(message => async sub ($c, $msg) {...})`              | `@c.on('message')` over `async def message(c, msg): ...`           |
 | `Mojo::IOLoop->timer(2 => sub ($loop) {...})`                | `Pyjo.IOLoop.timer(2, lambda loop: ...)`                           |
 | `$promise->then(sub ($v) {...})->catch(...)->finally(...)`   | `promise.then(lambda v: ...).catch(...).lastly(...)`               |
 | `$dom->find('a')->map(attr => 'href')->join("\n")`           | `dom.find('a').map('attr', 'href').join('\n')`                     |

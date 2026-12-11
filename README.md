@@ -296,8 +296,9 @@ def index(c):
 @websocket('/title')
 def title(c):
     @c.on('message')
-    def message(c, msg):
-        c.ua().get_p(msg).then(lambda tx: c.send(tx.result.dom().at('title').text))
+    async def message(c, msg):
+        tx = await c.ua().get_p(msg)
+        c.send(tx.result.dom().at('title').text)
 
 
 app.start()
