@@ -121,14 +121,11 @@ async def calculate(c):
     a, b, method = c.param('a') or '', c.param('b') or '', c.param('method')
     exchange = {}
 
-    def send(request):
+    async def send(request):
         exchange['request'] = Pyjo.JSON.to_json(request)
-
-        def received(tx):
-            exchange['response'] = tx.res.text
-            return tx.res.json()
-
-        return c.ua().post_p('/rpc', json=request).then(received)
+        tx = await c.ua().post_p('/rpc', json=request)
+        exchange['response'] = tx.res.text
+        return tx.res.json()
 
     result = error = None
     try:

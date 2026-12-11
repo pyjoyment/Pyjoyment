@@ -216,9 +216,9 @@ app.start()
   the emitter first, `lambda c, msg: ...`; a promise of the callback style
   reports its error with `.catch(lambda err: c.reply.exception(err))`.
 - Any callback can be an `async def`: of a timer, of an event, as
-  `c.on('message')`, of a hook, of `then`, `catch` and `finally_`, and a
-  helper. Its coroutine runs as a promise, which `then` waits for and a helper
-  returns; nothing else waits for it, so a hook that awaits does not hold back
+  `c.on('message')`, of a hook, of `then`, `catch` and `lastly`, of `under`,
+  and a helper. Its coroutine runs as a promise, which `then` and `under` wait
+  for and a helper returns; nothing else waits for it, so a hook that awaits does not hold back
   the request, and a rejection that nothing handles is only a warning,
   `Unhandled rejected promise`.
 

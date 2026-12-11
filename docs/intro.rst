@@ -222,7 +222,7 @@ serves its requests, without blocking it:
 A page of the application opens a WebSocket to it and sends it a URL, which
 the application requests with its user agent, without blocking the other
 connections, and sends back the title of the page. The template of the page is
-in the docstring of the script, after the line ``_DATA__``:
+in the docstring of the script, after the line ``__DATA__``:
 
     .. include:: ../examples/pyjoyment/title.py
        :code: python

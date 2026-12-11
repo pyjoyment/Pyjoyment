@@ -1734,8 +1734,9 @@ A coroutine function is any other callback too, as an ``async sub`` is in
 Mojolicious: of a timer, of an event, as the messages of a WebSocket, of a
 hook, of :meth:`~Pyjo.Promise.Pyjo_Promise.then`,
 :meth:`~Pyjo.Promise.Pyjo_Promise.catch` and
-:meth:`~Pyjo.Promise.Pyjo_Promise.finally_`, and a helper. Its coroutine runs
-as a promise, which :meth:`~Pyjo.Promise.Pyjo_Promise.then` waits for and a
+:meth:`~Pyjo.Promise.Pyjo_Promise.lastly`, of a nested route, and a helper.
+Its coroutine runs as a promise, which
+:meth:`~Pyjo.Promise.Pyjo_Promise.then` and a nested route wait for and a
 helper returns, and which nothing waits for anywhere else: a hook that awaits
 does not hold back the request, and a rejection that nothing handles is
 reported as an ``Unhandled rejected promise``.
