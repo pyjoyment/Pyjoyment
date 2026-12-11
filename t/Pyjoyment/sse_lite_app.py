@@ -130,5 +130,6 @@ with subtest('Finish without events'):
     started = time.monotonic()
     t.get_sse_ok('/quiet').status_is(200).sse_ok().sse_text_is('One').sse_finish_ok()
     ok(time.monotonic() - started < 5, 'closed at once')
+    is_ok(t.tx.error['message'], 'Interrupted by Pyjo.Test.Pyjo', 'right error')
 
 done_testing()
