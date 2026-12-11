@@ -736,6 +736,24 @@ cycle.
 
     maybe.get('/').to('maybe#winner')
 
+An action that is a coroutine function is waited for, and continues the dispatch
+chain when it returns a true value, so that it can await what it checks.
+
+.. code-block:: python
+
+    @r.under('/')
+    async def auth(c):
+
+        # Authenticated
+        if await c.users.check_p(c.session('user')):
+            return True
+
+        # Not authenticated
+        c.render(text="You're not Bender.", status=401)
+        return None
+
+    auth.get('/blackjack').to('hideout#blackjack')
+
 Every destination is just a snapshot of the stash at the time the route
 matched, and only the ``format`` value is shared by all of them. For a little
 more power you can introspect the preceding and succeeding destinations with

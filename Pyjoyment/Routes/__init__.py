@@ -50,6 +50,7 @@ import Pyjo.App
 import Pyjo.Cache
 import Pyjo.Exception
 import Pyjo.Loader
+import Pyjo.Promise
 import Pyjoyment.Routes.Pattern
 import Pyjoyment.Routes.Route
 
@@ -219,6 +220,13 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         else:
             proceed = self._controller(c, field, last)
         match.position = position
+
+        # Unlike Mojolicious: a nested route whose callback is a coroutine function waits for it, and continues when it
+        # returns a true value, as mojo.js does, where Mojo goes on at once, as its promise is true, so that every
+        # request would pass the check that it awaits
+        if not last and isinstance(proceed, Pyjo.Promise.object):
+            return _wait(self, c, proceed)
+
         if last or proceed:
             self.proceed(c)
 
@@ -335,7 +343,7 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
             raise Pyjo.Exception.new(f'Controller "{classes[-1]}" does not exist')
         return False
 
-    def _controller(self, old: 'Pyjoyment.Controller.object', field: dict[str, Any], last: bool) -> bool:
+    def _controller(self, old: 'Pyjoyment.Controller.object', field: dict[str, Any], last: bool) -> Any:
         # Load and instantiate controller/application
         new: Any = self._class(old, field)
         if not new:
@@ -363,8 +371,9 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
             if callable(sub := getattr(controller, method, None)):
                 if last:
                     old.stash()['mojo.routed'] = True
-                if _action(old.app, new, sub, last):
-                    return True
+                # Unlike Mojolicious: the value of the action, as a promise, which proceed waits for
+                if proceed := _action(old.app, new, sub, last):
+                    return proceed
 
             else:
                 log.trace('Action not found in controller')
@@ -397,6 +406,19 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
 
 def _action(app: Any, *args: Any) -> Any:
     return app.plugins.emit_chain('around_action', *args)
+
+
+# The rejection of the promise is the exception of the action, which its catch renders already, and an exception of the
+# routes that come after it, which nothing else would catch now
+def _wait(routes: Pyjoyment_Routes, c: 'Pyjoyment.Controller.object', promise: Pyjo.Promise.object) -> None:
+    def resume(*values: Any) -> None:
+        if values and values[0]:
+            routes.proceed(c)
+
+    def failed(err: Any) -> None:
+        c.helpers.reply.exception(err)
+
+    promise.then(resume, lambda *reason: None).catch(failed)
 
 
 def _render(c: 'Pyjoyment.Controller.object') -> None:
