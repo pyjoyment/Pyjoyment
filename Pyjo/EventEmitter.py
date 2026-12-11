@@ -84,6 +84,7 @@ import Pyjo.Exception
 from Pyjo.Util import _call_hint, warn  # pyright: ignore[reportPrivateUsage]
 
 import collections
+import inspect
 import os
 import weakref
 
@@ -92,6 +93,7 @@ from typing import TYPE_CHECKING, Any, Self, cast, overload
 
 
 if TYPE_CHECKING:
+    import Pyjo.IOLoop
     import Pyjo.Iterator
     import Pyjo.Promise
 
@@ -144,11 +146,13 @@ class Pyjo_EventEmitter(Pyjo.Base.object):
                 warn(f'-- Emit {name} in {_name(type(self))} ({len(s)})')
             for cb in s:
                 try:
-                    cb(self, *args)
+                    res = cb(self, *args)
                 except TypeError as e:
                     # Not in Mojolicious: the arguments of a callback, which Perl does not check
                     _call_hint(e, f'the callbacks of the event "{name}" get the emitter first')
                     raise
+                if res is not None:
+                    _returned(res)
         else:
             if DEBUG:
                 warn(f'-- Emit {name} in {_name(type(self))} (0)')
@@ -522,6 +526,14 @@ class _Iterator:
 # The name of a class, as Perl's blessed gives the name of a package
 def _name(cls: type) -> str:
     return f'{cls.__module__}.{cls.__qualname__}'
+
+
+# Not in Mojolicious: the coroutine of a callback, which runs as a promise that nothing waits for, as an async sub of Mojo
+def _returned(value: Any, loop: 'Pyjo.IOLoop.object | None' = None) -> None:
+    if inspect.iscoroutine(value):
+        import Pyjo.Promise
+
+        Pyjo.Promise._returned(value, loop)  # pyright: ignore[reportPrivateUsage]
 
 
 new = Pyjo_EventEmitter.new

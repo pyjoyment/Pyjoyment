@@ -162,6 +162,7 @@ import builtins
 import collections
 import concurrent.futures
 import functools
+import inspect
 import os
 import socket
 import warnings
@@ -277,12 +278,7 @@ class Pyjo_Promise(Pyjo.Base.object):
 
         # Not in Mojolicious: a coroutine, or another awaitable in one, as a future of asyncio
         elif isinstance(cb, Awaitable):
-            coro = cast(Coroutine[Any, Any, Any], cb) if isinstance(cb, Coroutine) else _await(cast(Awaitable[Any], cb))
-
-            def resolve(value: Any) -> None:
-                self.resolve() if value is None else self.resolve(value)
-
-            self._cancel = self.ioloop.reactor.run_coroutine(coro, resolve, lambda e: self.reject(e))
+            self._run(cast(Awaitable[Any], cb))
 
         elif cb is not None:
             cb(lambda *values: self.resolve(*values), lambda *values: self.reject(*values))
@@ -738,6 +734,14 @@ class Pyjo_Promise(Pyjo.Base.object):
 
         return promise
 
+    def _run(self, cb: Awaitable[Any]) -> None:
+        coro = cast(Coroutine[Any, Any, Any], cb) if isinstance(cb, Coroutine) else _await(cb)
+
+        def resolve(value: Any) -> None:
+            self.resolve() if value is None else self.resolve(value)
+
+        self._cancel = self.ioloop.reactor.run_coroutine(coro, resolve, lambda e: self.reject(e))
+
     def _defer(self) -> None:
         if (results := self._results) is None:
             return
@@ -754,7 +758,7 @@ class Pyjo_Promise(Pyjo.Base.object):
         new = self.clone()
 
         def finally_cb(*results: Any) -> 'Pyjo_Promise':
-            value = cb()
+            value = _returned(cb(), new.ioloop)
             return (new.resolve() if value is None else new.resolve(value)).then(lambda *values: _values(results))
 
         before = self._handled
@@ -855,11 +859,24 @@ def _then_cb(new: Pyjo_Promise, cb: Handler | None, method: str, results: tuple[
         return new.resolve(*results) if method == 'resolve' else new.reject(*results)
 
     try:
-        res = cb(*results)
+        res = _returned(cb(*results), new.ioloop)
     except Exception as e:
         return new.reject(e)
     # Not in Mojolicious: a callback of Python returns one value, None is no value
     return new.resolve() if res is None else new.resolve(res)
+
+
+# Not in Mojolicious: the coroutine that a callback returns, which is the promise of a coroutine, as a callback of Mojo
+# that is an async sub returns a promise, so that the code of a coroutine function runs wherever a callback is called,
+# and a rejection that nothing handles is reported as one of a promise
+def _returned(value: Any, ioloop: Pyjo.IOLoop.object | None = None) -> Any:
+    if not inspect.iscoroutine(value):
+        return value
+    promise = Pyjo_Promise.new()
+    if ioloop is not None:
+        promise.ioloop = ioloop
+    promise._run(value)  # pyright: ignore[reportPrivateUsage]
+    return promise
 
 
 def _timer(

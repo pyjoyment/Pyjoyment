@@ -95,6 +95,7 @@ import Pyjo.Exception
 import Pyjo.Loader
 import Pyjoyment.Plugin
 
+from Pyjo.EventEmitter import _returned  # pyright: ignore[reportPrivateUsage]
 from Pyjo.Util import camelize
 
 import re
@@ -157,7 +158,7 @@ class Pyjoyment_Plugins(Pyjo.EventEmitter.object):
         Emit events as hooks.
         """
         for cb in self.subscribers(name):
-            cb(*args)
+            _returned(cb(*args))
         return self
 
     def emit_hook_reverse(self, name: str, *args: Any) -> Self:
@@ -169,7 +170,7 @@ class Pyjoyment_Plugins(Pyjo.EventEmitter.object):
         Emit events as hooks in reverse order.
         """
         for cb in reversed(self.subscribers(name)):
-            cb(*args)
+            _returned(cb(*args))
         return self
 
     def load_plugin(self, name: str) -> Pyjoyment.Plugin.object:
