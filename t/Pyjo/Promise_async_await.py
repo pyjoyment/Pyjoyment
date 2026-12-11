@@ -1,3 +1,4 @@
+import Pyjo.EventEmitter
 import Pyjo.IOLoop
 import Pyjo.Promise
 import Pyjo.Test.Pyjo
@@ -92,7 +93,6 @@ async def five(c):
 @get('/six')
 def six(c):
     @c.on('message')
-    @Pyjo.Promise.coroutine
     async def message(c, msg):
         first = await c.defer_resolve_p(f'One: {msg}')
         second = await c.defer_resolve_p(f'Two: {msg}')
@@ -229,6 +229,144 @@ with subtest('Async nested function returning a promise'):
 
 with subtest('Async WebSocket'):
     t.websocket_ok('/six').send_ok('test').message_ok().message_is('One: test Two: test').finish_ok()
+
+
+# Not in Mojolicious: a coroutine function as any callback, which runs as a promise, as an async sub of Mojo, which is a
+# function that returns a promise, is any callback there
+with subtest('Coroutine function as a callback of a promise'):
+
+    async def double(value):
+        await Pyjo.Promise.timer(0.01)
+        return value * 2
+
+    async def fail(value):
+        await Pyjo.Promise.timer(0.01)
+        raise ValueError(f'failed {value}')
+
+    async def recover(err):
+        await Pyjo.Promise.timer(0.01)
+        return f'recovered {err}'
+
+    async def cleanup():
+        await Pyjo.Promise.timer(0.01)
+        results.append('cleanup')
+
+    results = []
+    Pyjo.Promise.resolve(21).then(double).then(results.append).wait()
+    Pyjo.Promise.resolve(1).then(fail).catch(recover).then(results.append).wait()
+    Pyjo.Promise.resolve('value').finally_(cleanup).then(results.append).wait()
+    is_deeply_ok(results, [42, 'recovered failed 1', 'cleanup', 'value'], 'the promises of the coroutines are adopted')
+
+with subtest('Coroutine function as a subscriber of an event'):
+    e = Pyjo.EventEmitter.new()
+    events = []
+
+    @e.on('foo')
+    async def foo(e, value):
+        events.append(f'start {value}')
+        await Pyjo.Promise.timer(0.01)
+        events.append(f'end {value}')
+
+    @e.once('bar')
+    async def bar(e):
+        await Pyjo.Promise.timer(0.01)
+        events.append('once')
+
+    e.emit('foo', 1).emit('bar').emit('bar')
+    Pyjo.Promise.timer(0.1).wait()
+    is_deeply_ok(events, ['start 1', 'end 1', 'once'], 'subscribers ran to their end')
+
+    @e.on('baz')
+    async def baz(e):
+        await Pyjo.Promise.timer(0.01)
+        raise ValueError('Failed subscriber')
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        e.emit('baz')
+        Pyjo.Promise.timer(0.1).wait()
+        collect()
+        like_ok(
+            ' '.join(str(w.message) for w in caught),
+            r'Unhandled rejected promise: Failed subscriber',
+            'rejection of a subscriber',
+        )
+
+with subtest('Coroutine function as a callback of the event loop'):
+    ticks = []
+
+    @Pyjo.IOLoop.next_tick
+    async def next_tick(loop):
+        await Pyjo.Promise.timer(0.01)
+        ticks.append('next tick')
+
+    @Pyjo.IOLoop.timer(0.02)
+    async def timer(loop):
+        await Pyjo.Promise.timer(0.01)
+        ticks.append('timer')
+
+    @Pyjo.IOLoop.recurring(0.01)
+    async def recurring(loop):
+        ticks.append('recurring')
+        loop.remove(id)
+
+    id = recurring
+    Pyjo.Promise.timer(0.1).wait()
+    is_deeply_ok(sorted(ticks), ['next tick', 'recurring', 'timer'], 'callbacks ran to their end')
+
+    # The coroutine runs with the event loop of its callback
+    loop = Pyjo.IOLoop.new()
+
+    @loop.timer(0)
+    async def other(loop):
+        ticks.append('other loop')
+        loop.stop()
+
+    loop.timer(5, lambda loop: loop.stop())
+    loop.start()
+    is_deeply_ok(ticks[-1:], ['other loop'], 'event loop of the callback')
+
+
+hooked = []
+
+
+@app.hook('after_dispatch')
+async def after_dispatch(c):
+    if c.req.url.path.to_str() == '/hooked':
+        await c.defer_resolve_p('fail')
+        hooked.append('after_dispatch')
+
+
+@helper('double_p')
+async def double_p(c, value):
+    return await c.defer_resolve_p(value * 2)
+
+
+get('/hooked', {'text': 'hooked'})
+
+
+@get('/helper/await')
+async def helper_await(c):
+    c.render(text=str(await c.double_p(21)))
+
+
+@get('/helper/then')
+def helper_then(c):
+    return c.double_p(21).then(lambda value: c.render(text=str(value)))
+
+
+with subtest('Coroutine function as a hook'):
+    t.get_ok('/hooked').status_is(200).content_is('hooked')
+    Pyjo.Promise.timer(0.1).wait()
+    is_deeply_ok(hooked, ['after_dispatch'], 'hook ran to its end')
+
+with subtest('Coroutine function as a helper'):
+    t.get_ok('/helper/await').status_is(200).content_is('42')
+    t.get_ok('/helper/then').status_is(200).content_is('42')
+    promise = app.build_controller().double_p(1)
+    isa_ok(promise, Pyjo.Promise.object, 'right class')
+    promise.then(results.append).wait()
+    is_ok(results[-1], 2, 'right result')
 
 
 # Top-level await

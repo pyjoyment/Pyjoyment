@@ -112,6 +112,7 @@ import Pyjo.IOLoop.Server
 import Pyjo.IOLoop.Stream
 import Pyjo.Reactor
 
+from Pyjo.EventEmitter import _returned  # pyright: ignore[reportPrivateUsage]
 from Pyjo.Util import _call_hint, md5_sum, warn  # pyright: ignore[reportPrivateUsage]
 
 import atexit
@@ -500,7 +501,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
         callback = cb
 
         def next_tick(reactor: Pyjo.Reactor.object) -> None:
-            callback(ref())
+            _returned(callback(loop := ref()), loop)
 
         return self.reactor.next_tick(next_tick)
 
@@ -933,7 +934,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
 
         def timer(reactor: Pyjo.Reactor.object) -> None:
             try:
-                callback(ref())
+                _returned(callback(loop := ref()), loop)
             except TypeError as e:
                 # Not in Mojolicious: the arguments of a callback, which Perl does not check
                 _call_hint(e, 'the callback of a timer gets the event loop')

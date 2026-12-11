@@ -33,6 +33,7 @@ import Pyjo.Cache
 import Pyjo.Exception
 import Pyjo.File
 import Pyjo.Loader
+import Pyjo.Promise
 
 from Pyjo.JSON import encode_json
 from Pyjo.String.Template import is_template
@@ -40,6 +41,7 @@ from Pyjo.TOML import dump as dump_toml
 from Pyjo.Util import _suggest, decamelize, deprecated, encode, gzip, md5_sum  # pyright: ignore[reportPrivateUsage]
 from Pyjo.YAML import dump
 
+import inspect
 import io
 import os
 import re
@@ -276,7 +278,9 @@ class Pyjoyment_Renderer(Pyjo.Base.object):
 
             renderer.add_helper('foo', foo)
         """
-        self.helpers[name] = cb
+        # Not in Mojolicious: a coroutine function returns a promise, as a helper of Mojo that is an async sub does, so that
+        # code without await can call then on it too
+        self.helpers[name] = Pyjo.Promise.coroutine(cb) if inspect.iscoroutinefunction(cb) else cb
         self._proxy.clear()
         return self
 
