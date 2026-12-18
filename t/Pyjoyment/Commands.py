@@ -769,8 +769,8 @@ with subtest('generate lambda-zip'):
     # No collection of the garbage while a module is compiled, whose moment in a free-threaded Python changes the
     # bytecode of the modules after it, at random, so the sitecustomize of the interpreters of the chunks collects at
     # every allocation and logs a collection inside py_compile.compile
-    if not hasattr(gc, 'callbacks'):
-        skip('PyPy has no thresholds nor callbacks of the garbage collector', 2)
+    if not hasattr(gc, 'set_threshold'):
+        skip('PyPy has no thresholds of the garbage collector', 2)
     else:
         site = Pyjo.File.tempdir()
         site.child('sitecustomize.py').spew(
