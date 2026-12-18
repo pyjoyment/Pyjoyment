@@ -396,8 +396,8 @@ with subtest('Shutdown delay'):
         def wait(prethread):
             elapsed = time.monotonic() - started[0]
             if elapsed < 0.8:
-                for path in codes:
-                    codes[path].append(get(port, f'/{path}'))
+                for probe in codes:
+                    codes[probe].append(get(port, f'/{probe}'))
             elif elapsed > 1.2:
                 waits.append(elapsed)
                 if refused:
