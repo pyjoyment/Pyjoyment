@@ -255,7 +255,7 @@ jobs:
 
       # php-fpm and php-cgi, the FastCGI and the CGI applications that t/servers/Mount.py mounts
       - name: Set up PHP
-        uses: shivammathur/setup-php@2.40.0
+        uses: shivammathur/setup-php@2.41.0
         with:
           php-version: latest
           coverage: none
