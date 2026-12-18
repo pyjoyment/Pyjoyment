@@ -7,7 +7,7 @@
     "bundle": "node --input-type=module --eval \"import fs from 'node:fs'; const { bundle } = JSON.parse(fs.readFileSync('package.json')).pyjoyment; for (const [to, from] of Object.entries(bundle)) fs.copyFileSync('node_modules/' + from, to);\""
   },
   "dependencies": {
-    "@highlightjs/cdn-assets": "11.12.0",
+    "@highlightjs/cdn-assets": "11.13.0",
     "bootstrap": "5.3.9"
   },
   "pyjoyment": {
