@@ -111,8 +111,18 @@ with subtest('Request timeout of the helper'):
     cancelled(['ended'], 'action cancelled')
 
 with subtest('Request timeout of an action with a callback'):
+    # The render of the timer after the 504 fails, as the transaction is gone, which PyPy, without reference counting,
+    # frees later, in the place of the subscriber of Pyjo.IOLoop, which would warn of it
+    errors = []
+    reactor = Pyjo.IOLoop.singleton.reactor
+    subscribers = reactor.subscribers('error')
+    saved, subscribers[:] = subscribers[:], [lambda reactor, err: errors.append(str(err).strip())]
     t.get_ok('/callback').status_is(504).content_is('')
     Pyjo.Promise.timer(1).wait()
+    subscribers[:] = saved
+    is_deeply_ok(
+        [err for err in errors if err != 'Timer failed: Transaction already destroyed'], [], 'late render failed'
+    )
 
 with subtest('Request timeout of a response that has started'):
     events.clear()
