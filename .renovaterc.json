@@ -60,6 +60,14 @@
       "sourceUrl": "https://github.com/caddyserver/caddy"
     },
     {
+      "description": "uv of mise.toml and the uv of the workflows, which setup-uv installs, are the releases of astral-sh/uv, in one pull request, titled as the one of mise.toml.",
+      "matchPackageNames": ["astral-sh/uv"],
+      "groupName": "uv",
+      "group": {
+        "commitMessageTopic": "dependency uv"
+      }
+    },
+    {
       "description": "The releases of the projects that Pyjoyment follows, as Mojolicious, whose version in .versions.env is the one that the ported modules are synchronized with. Its pull request announces a release: the changes of the release are ported on its branch, or in a pull request of their own, and the new version is merged with them, never alone.",
       "matchFileNames": [".versions.env"],
       "addLabels": ["upstream"],
