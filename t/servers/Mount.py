@@ -606,16 +606,11 @@ def echo(c):
                     ws.send('hi')
                     is_ok(ws.recv(10), 'echo: hi at /asgi', 'WebSocket message')
                     ws.send('quit')
-
-                    # Granian does not deliver the websocket.close of the application while a receive is waiting
-                    if name == 'Granian':
-                        throws_ok(lambda: ws.recv(2), TimeoutError, 'close not delivered')
-                    else:
-                        try:
-                            ws.recv(10)
-                            fail_ok('closed by the application')
-                        except ConnectionClosed as e:
-                            is_ok(e.rcvd.code if e.rcvd else None, 4000, 'closed by the application')
+                    try:
+                        ws.recv(10)
+                        fail_ok('closed by the application')
+                    except ConnectionClosed as e:
+                        is_ok(e.rcvd.code if e.rcvd else None, 4000, 'closed by the application')
 
                 def missing(server=server):
                     with server.websocket('/asgi/missing'):
