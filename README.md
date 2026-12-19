@@ -50,7 +50,8 @@ its own, without the framework:
 - JSON with JSON Pointers and JSON Schema, from type hints and validated,
   YAML, TOML and INI, all loaded and dumped.
 - JSON-RPC 2.0, its server and its client, over HTTP or any other transport.
-- Templates and template strings, with automatic escaping.
+- Templates and template strings, with automatic escaping, and Jinja with a
+  plugin of its own.
 - Containers for URLs, paths, query strings, headers, cookies and HTTP
   messages.
 - Collections and lazy iterators, whose chains run with `for` and `async for`
@@ -441,6 +442,7 @@ module to a namespace of Pyjoyment, as `Pyjo.Reactor` for a reactor,
 - [Pyjo.Reactor.Twisted - Low-level event reactor with Twisted support](https://github.com/pyjoyment/Pyjo-Reactor-Twisted)
 - [Pyjo.Reactor.Uvloop - Low-level event reactor on uvloop](https://github.com/pyjoyment/Pyjo-Reactor-Uvloop)
 - [Pyjo.Reactor.Winloop - Low-level event reactor on Winloop](https://github.com/pyjoyment/Pyjo-Reactor-Winloop)
+- [Pyjoyment.Plugin.JinjaRenderer - Jinja template renderer plugin for Pyjoyment](https://github.com/pyjoyment/Pyjoyment-Plugin-JinjaRenderer)
 
 ## Documentation
 
