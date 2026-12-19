@@ -8,7 +8,9 @@ from Pyjo.Test import *
 from Pyjo.Util import warn
 from Pyjoyment.Lite import *
 
+import contextlib
 import gc
+import io
 import time
 import warnings
 
@@ -292,21 +294,24 @@ with subtest('Coroutine function as a subscriber of an event'):
         await Pyjo.Promise.timer(0.01)
         raise ValueError('Failed subscriber')
 
-    with warnings.catch_warnings(record=True) as caught:
+    # The finalizer of the promise warns where it is freed, also in a callback of
+    # the event loop, which runs in the context that it was scheduled in: with the
+    # context-aware warnings of a free-threaded build, catch_warnings does not see
+    # it there, but the warning is written to the standard error
+    shown = io.StringIO()
+    with warnings.catch_warnings(record=True) as caught, contextlib.redirect_stderr(shown):
         warnings.simplefilter('always')
         e.emit('baz')
 
-        # The finalizer of the promise warns, once the garbage collector frees it
+        def messages():
+            return ' '.join([*(str(w.message) for w in caught), shown.getvalue()])
+
         def warned():
             collect()
-            return 'Failed subscriber' in ' '.join(str(w.message) for w in caught)
+            return 'Failed subscriber' in messages()
 
         wait_until(warned)
-        like_ok(
-            ' '.join(str(w.message) for w in caught),
-            r'Unhandled rejected promise: Failed subscriber',
-            'rejection of a subscriber',
-        )
+    like_ok(messages(), r'Unhandled rejected promise: Failed subscriber', 'rejection of a subscriber')
 
 with subtest('Coroutine function as a callback of the event loop'):
     ticks = []
