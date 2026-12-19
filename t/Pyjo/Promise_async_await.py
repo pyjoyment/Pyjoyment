@@ -109,6 +109,15 @@ def collect():
         gc.collect()
 
 
+# Not in Mojolicious: the coroutines of callbacks run as promises that nothing
+# waits for, so a test waits for what they do, which another reactor or a busy
+# runner does later than a fixed time
+def wait_until(check, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not check() and time.monotonic() < deadline:
+        Pyjo.Promise.timer(0.01).wait()
+
+
 @Pyjo.Promise.coroutine
 async def await_then_return_promise(method):
     return Pyjo.Promise.resolve(await getattr(Pyjo.Promise, method)(0.01, method))
@@ -272,9 +281,11 @@ with subtest('Coroutine function as a subscriber of an event'):
         await Pyjo.Promise.timer(0.01)
         events.append('once')
 
+    # The subscribers run at once, in no order that a reactor keeps, as Trio
+    # shuffles its tasks
     e.emit('foo', 1).emit('bar').emit('bar')
-    Pyjo.Promise.timer(0.1).wait()
-    is_deeply_ok(events, ['start 1', 'end 1', 'once'], 'subscribers ran to their end')
+    wait_until(lambda: len(events) >= 3)
+    is_deeply_ok(sorted(events), ['end 1', 'once', 'start 1'], 'subscribers ran to their end')
 
     @e.on('baz')
     async def baz(e):
@@ -284,8 +295,13 @@ with subtest('Coroutine function as a subscriber of an event'):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         e.emit('baz')
-        Pyjo.Promise.timer(0.1).wait()
-        collect()
+
+        # The finalizer of the promise warns, once the garbage collector frees it
+        def warned():
+            collect()
+            return 'Failed subscriber' in ' '.join(str(w.message) for w in caught)
+
+        wait_until(warned)
         like_ok(
             ' '.join(str(w.message) for w in caught),
             r'Unhandled rejected promise: Failed subscriber',
@@ -311,7 +327,7 @@ with subtest('Coroutine function as a callback of the event loop'):
         loop.remove(id)
 
     id = recurring
-    Pyjo.Promise.timer(0.1).wait()
+    wait_until(lambda: len(ticks) >= 3)
     is_deeply_ok(sorted(ticks), ['next tick', 'recurring', 'timer'], 'callbacks ran to their end')
 
     # The coroutine runs with the event loop of its callback
@@ -357,7 +373,7 @@ def helper_then(c):
 
 with subtest('Coroutine function as a hook'):
     t.get_ok('/hooked').status_is(200).content_is('hooked')
-    Pyjo.Promise.timer(0.1).wait()
+    wait_until(lambda: hooked)
     is_deeply_ok(hooked, ['after_dispatch'], 'hook ran to its end')
 
 with subtest('Coroutine function as a helper'):
