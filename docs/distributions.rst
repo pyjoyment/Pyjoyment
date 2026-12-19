@@ -30,6 +30,17 @@ of its own for it. A reactor passes the whole test suite of Pyjoyment.
 - `Pyjo.Reactor.Winloop - Low-level event reactor on Winloop
   <https://pyjoyment.readthedocs.io/projects/pyjo-reactor-winloop/en/stable/>`_
 
+Plugins
+-------
+
+A plugin is a module of the namespace ``Pyjoyment.Plugin``, which
+:meth:`Pyjoyment.Pyjoyment_App.plugin` loads by its name, as the plugins of
+Pyjoyment, and which adds what needs another library, as a handler of
+:mod:`Pyjoyment.Renderer` for the templates of another template system.
+
+- `Pyjoyment.Plugin.JinjaRenderer - Jinja template renderer plugin for Pyjoyment
+  <https://pyjoyment.readthedocs.io/projects/pyjoyment-plugin-jinjarenderer/en/stable/>`_
+
 Clouds
 ------
 

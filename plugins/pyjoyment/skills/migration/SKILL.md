@@ -156,7 +156,10 @@ app.start()
   `await Pyjo.Promise.timer(1)`, a library of asyncio, or the workers of
   `prefork` for what has to block.
 - Jinja and `render_template` work outside of the renderer, without its
-  helpers, layouts and the templates of `__DATA__`: use `ep` templates.
+  helpers, layouts and the templates of `__DATA__`: use `ep` templates, or
+  keep the templates of Jinja with the plugin `JinjaRenderer` of
+  Pyjoyment-Plugin-JinjaRenderer, `plugin('JinjaRenderer')`, which renders them
+  with the renderer.
 - The test client of another framework with pytest has no event loop of the
   application: use `Pyjo.Test.Pyjo`, `t.get_ok('/').status_is(200)`, which
   pytest runs too.

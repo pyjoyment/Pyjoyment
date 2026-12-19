@@ -1,6 +1,6 @@
 ---
 name: templates
-description: Write the templates of a Pyjoyment application. Use for ep templates of Embedded Python (tags, lines, blocks with end, escaping, the values of the stash as variables), layouts, partial templates, content blocks, helpers and tag helpers in templates, forms with CSRF protection and validation, the nonce of a Content-Security-Policy for inline scripts and styles, templates of __DATA__ and templates/, and the template strings of PyRenderer.
+description: Write the templates of a Pyjoyment application. Use for ep templates of Embedded Python (tags, lines, blocks with end, escaping, the values of the stash as variables), layouts, partial templates, content blocks, helpers and tag helpers in templates, forms with CSRF protection and validation, the nonce of a Content-Security-Policy for inline scripts and styles, templates of __DATA__ and templates/, the template strings of PyRenderer, and the templates of Jinja of the plugin JinjaRenderer.
 ---
 
 # Templates
@@ -10,7 +10,9 @@ lines, which escapes what it prints. Its file is `templates/name.format.ep`,
 as `templates/index.html.ep`, or a section of the `__DATA__` of a script of
 `Pyjoyment.Lite`. The values of the stash are its variables, the controller is
 `c`, and the helpers are its functions. Python 3.14 has the template strings
-of `PyRenderer` too, written as functions of Python.
+of `PyRenderer` too, written as functions of Python. The templates of Jinja are
+a choice in the place of `ep`, with the plugin `JinjaRenderer`, a distribution
+of its own.
 
 ## Syntax
 
@@ -168,6 +170,35 @@ app.start()
 - A template string is code, which a file of data cannot hold: its function
   is in the script, or in `templates/hello.html.py` as a function `render`.
 
+## Jinja
+
+The distribution Pyjoyment-Plugin-JinjaRenderer renders the templates of Jinja
+with the renderer, for a team that knows Jinja from Flask or Django, or
+templates that a project brings with it: `templates/hello.html.jinja` or a
+section of `__DATA__`, with the values of the stash, `c`, the helpers, the
+layouts and the escaping of `ep`.
+
+```sh
+pip install Pyjoyment-Plugin-JinjaRenderer
+```
+
+```jinja
+{# templates/hello.html.jinja #}
+{% do c.layout('default') %}{% do c.title('Hello') %}
+<p>Hello {{ name }}! {{ link_to('Home', '/') }}</p>
+```
+
+- `plugin('JinjaRenderer')` adds the handler `jinja`, which
+  `c.render('hello', handler='jinja')` takes, or every render with
+  `app.renderer.default_handler = 'jinja'`; `plugin('JinjaRenderer', name='j2')`
+  takes `.j2` files, and `template={...}` the options of `jinja2.Environment`.
+- A helper that sets the stash, as `layout` or `title`, returns the controller:
+  call it with `{% do %}`, as `{{ }}` would write it.
+- `{% extends %}` and `{% include %}` name the whole file, as
+  `"layouts/base.html.jinja"`.
+- What a template sets in the stash is a variable of its layout, not of the
+  template itself, as in `ep`.
+
 ## Mistakes
 
 - A value of the stash hides a helper of the same name, as `title` or
@@ -182,12 +213,14 @@ app.start()
 - A template is found by its name, format and handler: `c.render('add')`
   renders `add.html.ep`, and the format of the route, as `.json`, renders
   `add.json.ep`.
-- A page of another template system, as Jinja, renders outside of the
-  renderer, without its helpers, layouts and `__DATA__`.
+- A page of Jinja rendered with `jinja2` itself is outside of the renderer,
+  without its helpers, layouts and `__DATA__`: render it with the plugin
+  `JinjaRenderer`.
 
 ## Documentation
 
 - Rendering: https://pyjoyment.readthedocs.io/en/stable/guides/rendering.html
+- Pyjoyment.Plugin.JinjaRenderer: https://github.com/pyjoyment/Pyjoyment-Plugin-JinjaRenderer
 - Tag helpers: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Plugin_TagHelpers.html
 - Default helpers: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Plugin_DefaultHelpers.html
 - PyRenderer: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Plugin_PyRenderer.html
