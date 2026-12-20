@@ -10,8 +10,6 @@ import subprocess
 import sys
 import tomllib
 
-from sphinx import addnodes
-
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -105,7 +103,7 @@ BUILTINS = {name for name, value in vars(builtins).items() if isinstance(value, 
 
 
 def unlink_builtins(app, doctree):
-    for node in list(doctree.findall(addnodes.pending_xref)):
+    for node in list(doctree.findall(lambda node: node.tagname == 'pending_xref')):
         if node.get('refdomain') == 'py' and node.get('reftype') == 'class' and node.get('reftarget') in BUILTINS:
             node.replace_self(node.children)
 
