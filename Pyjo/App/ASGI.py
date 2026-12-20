@@ -324,9 +324,9 @@ class _Call:
         res.body = b'Internal Server Error'
         self.tx.resume()
 
+    # The end of a response that cannot end, which closes its connection, or resets its stream on HTTP/2
     def _close(self) -> None:
-        if (connection := self.tx.connection) is not None and (stream := Pyjo.IOLoop.stream(connection)) is not None:
-            stream.close()
+        self.tx.abort()
 
     # The end of the transaction, also when the connection is gone before the end of the response, after which receive
     # gives http.disconnect and send does nothing
