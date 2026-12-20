@@ -529,6 +529,31 @@ with subtest('reply.txt_not_found'):
     c.reply.txt_not_found()
     is_deeply_ok([c.res.code, c.res.body], [404, b'Not Found'], 'response')
 
+with subtest('reply.timeout'):
+    c = controller()
+    c = c.reply.timeout()
+    is_deeply_ok([c.res.code, c.res.body], [504, b''], 'response')
+
+    # The deadline of gRPC, with its status in the trailers
+    c = controller()
+    app = c.app
+
+    @app.helper('reply.timeout')
+    def timeout(c):
+        c.res.trailers.header('grpc-status', '4')
+        if c.res.content.is_dynamic:
+            return c.finish()
+        c.res.headers.content_type = 'application/grpc'
+        c.res.body = b''
+        return c.rendered(200)
+
+    c.reply.timeout()
+    is_deeply_ok(
+        [c.res.code, c.res.headers.content_type, c.res.trailers.header('grpc-status')],
+        [200, 'application/grpc', '4'],
+        'replaced',
+    )
+
 with subtest('reply.static'):
     c = controller()
     c.reply.static('pyjo/logo.png')

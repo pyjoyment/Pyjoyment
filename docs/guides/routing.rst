@@ -429,8 +429,8 @@ The values ``inactivity_timeout`` and ``request_timeout`` are the timeouts of
 a route, which are set before its first action: the inactivity timeout of the
 connection, as the helper ``inactivity_timeout`` sets it, and the most time
 to the end of the response, as the helper ``request_timeout`` sets it, after
-which the actions are cancelled and the request gets a ``504`` response. A
-request that waits for a model of language, which can be silent for minutes,
+which the actions are cancelled and the request gets a ``504`` response, of
+the helper ``reply.timeout``, which a plugin can replace. A request that waits for a model of language, which can be silent for minutes,
 needs both, and the routes of :ref:`under <routing-under>` give them to all
 the routes of a group. The value ``heartbeat`` keeps a stream alive while it
 waits, for proxies and load balancers with an idle timeout of their own, as
