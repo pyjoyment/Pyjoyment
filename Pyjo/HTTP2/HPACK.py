@@ -383,17 +383,25 @@ def _string(block: bytes, pos: int) -> tuple[str, int]:
 
 
 def _huffman_encode(octets: bytes) -> bytes:
+    # The bits go out 32 at a time, as one integer of all of them makes each shift copy it, which is quadratic: a value
+    # of 2000 octets, as a long cookie, took three times as long
+    coded = bytearray()
     bits = 0
     count = 0
     for octet in octets:
         code, length = _HUFFMAN[octet]
         bits = bits << length | code
         count += length
+        if count >= 32:
+            count -= 32
+            coded += (bits >> count).to_bytes(4, 'big')
+            bits &= (1 << count) - 1
 
     # Padded with the most significant bits of EOS, ones
     padding = -count % 8
     bits = bits << padding | (1 << padding) - 1
-    return bits.to_bytes((count + padding) // 8, 'big')
+    coded += bits.to_bytes((count + padding) // 8, 'big')
+    return bytes(coded)
 
 
 def _huffman_decode(octets: bytes) -> bytes:

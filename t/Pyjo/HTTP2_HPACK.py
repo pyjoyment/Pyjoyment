@@ -192,6 +192,14 @@ with subtest('Huffman code of every octet'):
     value = bytes(range(256)).decode('latin-1')
     is_deeply_ok(Pyjo.HTTP2.HPACK.new().decode(hpack.encode([('x-octets', value)])), [('x-octets', value)], 'roundtrip')
 
+with subtest('Huffman code of a long value'):
+    # 2000 octets of digits and letters, whose codes of 5 to 7 bits make 1500 octets, coded 32 bits at a time
+    value = ('A1b2C3d4E5f6' * 167)[:2000]
+    block = Pyjo.HTTP2.HPACK.new(huffman=True).encode([('set-cookie', value)])
+    is_ok(block[:4], bytes.fromhex('77ffdd0a'), 'name of the static table, Huffman literal of 1500 octets')
+    is_ok(len(block), 4 + 1500, 'length')
+    is_deeply_ok(Pyjo.HTTP2.HPACK.new().decode(block), [('set-cookie', value)], 'roundtrip')
+
 with subtest('Dynamic table'):
     hpack = Pyjo.HTTP2.HPACK.new(max_table_size=100)
     hpack.encode([('x-first', 'a' * 30), ('x-second', 'b' * 30)])
