@@ -1069,18 +1069,31 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
 
         write = content.write_chunk if source_content.is_chunked else content.write
 
+        # Unlike Mojolicious: the backpressure of the transaction, the data that its server has not taken from the
+        # content yet, up to the high water mark of the connection, where Mojolicious takes the write buffer of the
+        # connection, which on HTTP/2 the window of a stream keeps empty, and which the other streams share; the server
+        # takes the content once it can write it, and emits drain when it finds nothing more in it
+        waiting = 0
+
+        def drain(content: Any, *args: Any) -> None:
+            nonlocal waiting
+            waiting = 0
+            if source_stream is not None:
+                source_stream.start()
+
         def read(source_content: Any, data: bytes) -> None:
+            nonlocal waiting
             write(data if len(data) else None)
             tx.resume()
 
             # Throttle transparently when backpressure rises
-            if stream.can_write:
+            stopped = waiting >= stream.high_water_mark
+            waiting += len(data)
+            if stopped or waiting < stream.high_water_mark:
                 return
-            source_stream.stop()
-
-            @stream.once('drain')
-            def drain(stream: Any) -> None:
-                source_stream.start()
+            if source_stream is not None:
+                source_stream.stop()
+            content.once('drain', drain)
 
         source_content.unsubscribe('read').on('read', read)
 
