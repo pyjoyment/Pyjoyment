@@ -8,7 +8,9 @@ from Pyjo.Test import *
 
 import gc
 import os
+import re
 import signal
+import subprocess
 import sys
 import time
 import warnings
@@ -120,6 +122,42 @@ with subtest('Directory and environment'):
     chunks = output(child.stdout)
     run(child)
     is_deeply_ok(b''.join(chunks).decode().splitlines(), [tmp, 'bar False'], 'right directory and environment')
+
+with subtest('Standard streams of stdio'):
+    child = Pyjo.IOLoop.spawn(
+        [PYTHON, '-c', 'import sys; print(repr(sys.stdin.read())); sys.stderr.write("err")'],
+        stdio=['ignore', 'pipe', 'ignore'],
+    )
+    is_ok((child.stdin, child.stderr), (None, None), 'no pipes of the input and the error')
+    chunks = output(child.stdout)
+    is_deeply_ok(run(child), [('spawn',), ('exit', 0, None), ('close', 0, None)], 'closed with its output')
+    is_ok(b''.join(chunks).strip(), b"''", 'input of os.devnull')
+
+    child = Pyjo.IOLoop.spawn([PYTHON, '-c', 'print("out")'], stdio='ignore')
+    is_ok((child.stdin, child.stdout, child.stderr), (None, None, None), 'no pipes')
+    is_deeply_ok(run(child), [('spawn',), ('exit', 0, None), ('close', 0, None)], 'closed once it has exited')
+
+    # The input and the error of this process, which a process of its own gives the child, and reads back
+    code = """
+import Pyjo.IOLoop, sys
+child = Pyjo.IOLoop.spawn(
+    [sys.executable, '-c', 'import sys; sys.stderr.write(sys.stdin.read().upper())'], stdio=['inherit', 'ignore', 'inherit']
+)
+child.on('close', lambda child, code, signal: Pyjo.IOLoop.stop())
+Pyjo.IOLoop.start()
+"""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    p = subprocess.run(
+        [PYTHON, '-c', code], input=b'hello', capture_output=True, env={**os.environ, 'PYTHONPATH': root}, timeout=30
+    )
+    is_ok((p.returncode, p.stdout, p.stderr), (0, b'', b'HELLO'), 'input and error inherited')
+
+    throws_ok(
+        lambda: Pyjo.IOLoop.spawn([PYTHON, '-c', ''], stdio=['pipe', 'pipe']),
+        "stdio is pipe, inherit or ignore, or three of them, not ['pipe', 'pipe']",
+        'two streams',
+    )
+    throws_ok(lambda: Pyjo.IOLoop.spawn([PYTHON, '-c', ''], stdio='tty'), re.compile(r"not 'tty'$"), 'unknown stream')
 
 with subtest('Input that the process does not read'):
     child = Pyjo.IOLoop.spawn([PYTHON, '-c', 'import os, time; os.close(0); time.sleep(0.2)'])

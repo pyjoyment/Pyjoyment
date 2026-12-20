@@ -213,5 +213,11 @@ with subtest('spawn'):
     child.stdout.on('read', lambda stream, chunk: chunks.append(chunk))
     wait(child)
     is_ok(b''.join(chunks).strip(), b'True', 'session of its own')
+    child = Pyjo.IOLoop.ChildProcess.new()
+    child = child.spawn([sys.executable, '-c', 'print("ok")'], stdio=['inherit', 'pipe', 'inherit'])
+    chunks = []
+    child.stdout.on('read', lambda stream, chunk: chunks.append(chunk))
+    wait(child)
+    is_ok((child.stdin, child.stderr, b''.join(chunks).strip()), (None, None, b'ok'), 'input and error inherited')
 
 done_testing()

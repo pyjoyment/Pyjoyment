@@ -128,7 +128,7 @@ import subprocess
 import weakref
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 
 # The child processes that have not closed yet, with the process that started them, which the end of the interpreter
@@ -140,6 +140,20 @@ _running: dict['Pyjo_IOLoop_ChildProcess', int] = {}
 
 # The delay of the next check for the end of a process, which grows to the longest one
 _DELAYS = (0, 0.01, 0.02, 0.05, 0.1)
+
+# What a standard stream of a process is, as stdio of Node.js
+type Stdio = Literal['pipe', 'inherit', 'ignore']
+
+_STDIO: dict[str, int | None] = {'pipe': subprocess.PIPE, 'inherit': None, 'ignore': subprocess.DEVNULL}
+
+
+# The standard input, output and error of a process for Popen, of one value for all of them or of three
+def _stdio(stdio: Stdio | Sequence[Stdio]) -> tuple[int | None, int | None, int | None]:
+    values = [stdio] * 3 if isinstance(stdio, str) else list(stdio)
+    if len(values) != 3 or any(value not in _STDIO for value in values):
+        raise ValueError(f'stdio is pipe, inherit or ignore, or three of them, not {stdio!r}')
+    stdin, stdout, stderr = (_STDIO[value] for value in values)
+    return stdin, stdout, stderr
 
 
 class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
@@ -161,6 +175,7 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         self._check = 0
         self._detached = False
         self._ended = 0
+        self._outputs = 0
         self._exit_code: int | None = None
         self._process: subprocess.Popen[bytes] | None = None
         self._reactor: weakref.ref[Pyjo.Reactor.object] | None = None
@@ -231,7 +246,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
             stream = child.stderr
 
         :mod:`Pyjo.IOLoop.Stream` object of the standard error of the process,
-        which the reactor reads without an inactivity timeout.
+        which the reactor reads without an inactivity timeout, or ``None``
+        when it is not a pipe of ``stdio`` of :meth:`spawn`.
         """
         return self._stderr
 
@@ -245,7 +261,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         which the reactor writes without an inactivity timeout, and which ends
         with :meth:`~Pyjo.IOLoop.Stream.Pyjo_IOLoop_Stream.close_gracefully`.
         It closes once the process closes its end, so that a write that fails
-        is no error.
+        is no error. ``None`` when it is not a pipe of ``stdio`` of
+        :meth:`spawn`.
         """
         return self._stdin
 
@@ -256,7 +273,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
             stream = child.stdout
 
         :mod:`Pyjo.IOLoop.Stream` object of the standard output of the
-        process, which the reactor reads without an inactivity timeout. ::
+        process, which the reactor reads without an inactivity timeout, or
+        ``None`` when it is not a pipe of ``stdio`` of :meth:`spawn`. ::
 
             # Kill a process that has been quiet for 60 seconds
             child.stdout.timeout = 60
@@ -329,8 +347,9 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         self.once('close', close)
         self.once('error', error)
         self.spawn(args, **options)
-        if (stdout := self._stdout) is not None and (stderr := self._stderr) is not None:
+        if (stdout := self._stdout) is not None:
             stdout.on('read', output)
+        if (stderr := self._stderr) is not None:
             stderr.on('read', errors)
         if (stdin := self._stdin) is not None:
             stdin.write(input).close_gracefully()
@@ -343,12 +362,14 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         cwd: str | bytes | os.PathLike[str] | None = None,
         detached: bool = False,
         env: Mapping[str, str] | Mapping[bytes, bytes] | None = None,
+        stdio: Stdio | Sequence[Stdio] = 'pipe',
     ) -> Self:
         """::
 
             child = child.spawn(['ls', '-l'])
             child = child.spawn(['php-cgi', 'index.php'], cwd='/var/www', env={'REDIRECT_STATUS': '200'})
             child = child.spawn(['make', 'all'], detached=True)
+            child = child.spawn(['python', 't/test.py'], stdio=['inherit', 'pipe', 'inherit'])
 
         Run a program, the first of ``args``, with the others as its
         arguments, in the directory ``cwd`` and with the environment ``env``,
@@ -360,8 +381,17 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         emitted in the next tick of the reactor, so that the ones that are
         subscribed after the call get them too, and the output and the error
         are read from the event ``spawn`` on.
+
+        ``stdio``, as ``stdio`` of Node.js, is what the standard input, output
+        and error of the process are, one for all of them or a sequence of
+        three: ``'pipe'``, a pipe of :attr:`stdin`, :attr:`stdout` or
+        :attr:`stderr`, by default, ``'inherit'``, the one of this process, as
+        a terminal, and ``'ignore'``, ``os.devnull``. The process closes once
+        it has exited and the ones of its output and its error that are pipes
+        have ended.
         """
         reactor = self.reactor
+        stdin_, stdout_, stderr_ = _stdio(stdio)
         if os.name == 'nt':
             return self._later('error', Pyjo.Exception.new('Child processes need pipes that the reactor watches'))
         try:
@@ -371,33 +401,37 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
                 cwd=cwd,
                 env=env,
                 start_new_session=detached,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stdin=stdin_,
+                stdout=stdout_,
+                stderr=stderr_,
             )
         except OSError as e:
             return self._later('error', e)
         self._detached = detached
         _running[self] = os.getpid()
         _register()
-        assert process.stdin is not None and process.stdout is not None and process.stderr is not None
 
-        # The output and the error, until their end, which the end of the process usually is, read from the event
-        # spawn on
+        # The output and the error that are pipes, until their end, which the end of the process usually is, read from
+        # the event spawn on
+        self._outputs = 0
         for name, handle in (('_stdout', process.stdout), ('_stderr', process.stderr)):
+            if handle is None:
+                continue
             os.set_blocking(handle.fileno(), False)
             stream = _Output(handle)
             stream.reactor = reactor
             stream.timeout = 0
             stream.on('close', self._closed)
             setattr(self, name, stream)
+            self._outputs += 1
 
         # The input, which the reactor writes without reading
-        os.set_blocking(process.stdin.fileno(), False)
-        self._stdin = stdin = _Input(process.stdin)
-        stdin.reactor = reactor
-        stdin.timeout = 0
-        stdin.start()
+        if process.stdin is not None:
+            os.set_blocking(process.stdin.fileno(), False)
+            self._stdin = stdin = _Input(process.stdin)
+            stdin.reactor = reactor
+            stdin.timeout = 0
+            stdin.start()
 
         self._wait(_DELAYS[-1])
         ref = weakref.ref(self)
@@ -420,7 +454,7 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         if (process := self._process) is None:
             return
         self._ended += 1
-        if self._ended < 2:
+        if self._ended < self._outputs:
             return
         if process.returncode is not None:
             return self._emit_close()
@@ -475,7 +509,7 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         else:
             self._exit_code = code
         self.emit('exit', self._exit_code, self._signal_code)
-        if self._ended >= 2:
+        if self._ended >= self._outputs:
             self._emit_close()
 
     def _wait(self, after: float) -> None:
