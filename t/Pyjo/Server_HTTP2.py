@@ -26,6 +26,7 @@ from Pyjo.HTTP2.Frame import (
     REFUSED_STREAM,
     RST_STREAM,
     SETTINGS,
+    SETTINGS_INITIAL_WINDOW_SIZE,
     SETTINGS_MAX_CONCURRENT_STREAMS,
     SETTINGS_MAX_HEADER_LIST_SIZE,
     WINDOW_UPDATE,
@@ -225,7 +226,11 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         is_ok(first.type, SETTINGS, 'first frame of the server is SETTINGS')
         is_deeply_ok(
             dict(first.settings),
-            {SETTINGS_MAX_CONCURRENT_STREAMS: 100, SETTINGS_MAX_HEADER_LIST_SIZE: 65536},
+            {
+                SETTINGS_MAX_CONCURRENT_STREAMS: 100,
+                SETTINGS_INITIAL_WINDOW_SIZE: 1048576,
+                SETTINGS_MAX_HEADER_LIST_SIZE: 65536,
+            },
             'settings',
         )
         client.send(frame(type=PING, data=b'pingpong'))

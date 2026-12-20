@@ -122,6 +122,12 @@ if TYPE_CHECKING:
 # The initial window of flow control, of a stream and of the connection
 _WINDOW = 65535
 
+# The windows that the server gives the client, of a stream and of the connection, larger than the initial one, as a
+# client that has to wait for the window after 64 KiB sends a body in more round trips and smaller reads, which cost
+# the parser of the request each; the data goes to the parser at once, so they buffer nothing more in the server
+_STREAM_WINDOW = 1048576
+_CONNECTION_WINDOW = 4194304
+
 # The headers of HTTP/1.1 that are specific to a connection, which a request of HTTP/2 must not have and a response
 # leaves out
 _CONNECTION = frozenset(('connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'))
@@ -210,6 +216,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._last_stream = 0
         self._requests = 0
         self._streams: dict[int, dict[str, Any]] = {}
+        self._inbox: dict[int, dict[str, Any]] = {}
         self._block: dict[str, Any] | None = None
         self._decoder = Pyjo.HTTP2.HPACK.new(max_header_list_size=self.max_header_list_size)
         self._encoder = Pyjo.HTTP2.HPACK.new()
@@ -217,15 +224,20 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
         # The flow control: what the client lets the server send, and what the server lets the client send
         self._send_window = _WINDOW
-        self._recv_window = _WINDOW
+        self._recv_window = _CONNECTION_WINDOW
         self._initial_window = _WINDOW
         self._max_frame_size = Pyjo.HTTP2.Frame.MIN_FRAME_SIZE
 
         settings = [
             (SETTINGS_MAX_CONCURRENT_STREAMS, self.max_streams),
+            (SETTINGS_INITIAL_WINDOW_SIZE, _STREAM_WINDOW),
             (SETTINGS_MAX_HEADER_LIST_SIZE, self.max_header_list_size),
         ]
-        self._send(Pyjo.HTTP2.Frame.new(type=SETTINGS, settings=settings).to_bytes())
+        increment = _CONNECTION_WINDOW - _WINDOW
+        self._send(
+            Pyjo.HTTP2.Frame.new(type=SETTINGS, settings=settings).to_bytes()
+            + Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, increment=increment).to_bytes()
+        )
 
         # The graceful stop of the event loop ends the connection with GOAWAY after the streams in progress
         ref = weakref.ref(self)
@@ -308,10 +320,19 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 break
             updates += self._frame(frame)
 
-        # The flow control of the connection gives back what has been read
+        # The DATA frames of a stream of this chunk go to its request at once, as the parser of a request costs the
+        # same for each call, whatever the size of its data, and HTTP/2 splits a body in frames of 16 KiB
+        windows = bytearray()
+        for stream in list(self._inbox.values()):
+            windows += self._flush(stream)
+        self._inbox = {}
+
+        # The flow control of the connection and of the streams gives back what has been read, in one write
         if updates and not self._closing:
-            self._send(Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, increment=updates).to_bytes())
+            windows += Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, increment=updates).to_bytes()
             self._recv_window += updates
+        if windows and not self._closing:
+            self._send(bytes(windows))
 
     def _body(self, stream: dict[str, Any], data: bytes, end: bool) -> None:
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
@@ -374,11 +395,28 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             return self._reset(frame.stream, STREAM_CLOSED, f'DATA frame on half-closed stream {frame.stream}')
         if frame.length > stream['recv_window']:
             return self._reset(frame.stream, FLOW_CONTROL_ERROR, f'DATA frame over the window of stream {frame.stream}')
+        stream['recv_window'] -= frame.length
 
-        # The window of the stream is given back while its request is read
-        if frame.length and not frame.end_stream:
-            self._send(Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=frame.stream, increment=frame.length).to_bytes())
-        self._body(stream, frame.data, frame.end_stream)
+        # The data of the stream waits for the end of the chunk, and its end too, after it
+        stream.setdefault('inbox', []).append(frame.data)
+        stream['consumed'] = stream.get('consumed', 0) + frame.length
+        if frame.end_stream:
+            stream['remote'] = stream['inbox_end'] = True
+        self._inbox[frame.stream] = stream
+
+    # The data of a stream that the chunk had, to its request, and the WINDOW_UPDATE frame of the stream that gives back
+    # what has been read, while the stream goes on
+    def _flush(self, stream: dict[str, Any]) -> bytes:
+        parts = stream.pop('inbox', None)
+        end = stream.pop('inbox_end', False)
+        consumed = stream.pop('consumed', 0)
+        if parts is None or stream.get('ended'):
+            return b''
+        self._body(stream, b''.join(parts) if len(parts) > 1 else parts[0], end)
+        if not consumed or end or stream.get('ended'):
+            return b''
+        stream['recv_window'] += consumed
+        return Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=consumed).to_bytes()
 
     def _end(self, stream: dict[str, Any]) -> None:
         # Once, as the transaction of a stream that is reset or whose connection closes is finished too
@@ -471,6 +509,9 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if (current := self._streams.get(id)) is not None:
             if current['remote'] or not end:
                 return self._reset(id, PROTOCOL_ERROR, f'HEADERS frame on stream {id} without the end of the stream')
+            if (window := self._flush(current)) and not current.get('ended'):
+                self._send(window)
+            self._inbox.pop(id, None)
             return self._body(current, b'', True)
 
         if id % 2 == 0 or id <= self._last_stream:
@@ -491,7 +532,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             'id': id,
             'remote': end,
             'received': 0,
-            'recv_window': _WINDOW,
+            'recv_window': _STREAM_WINDOW,
             'send_window': self._initial_window,
         }
         self._streams[id] = stream
@@ -729,16 +770,14 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         window = min(self._send_window, stream['send_window'])
         if window <= 0 and len(stream['pending']):
             return
-        data, stream['pending'] = stream['pending'][:window], stream['pending'][window:]
-        frames = bytearray()
-        for offset in range(0, len(data), self._max_frame_size):
-            part = data[offset : offset + self._max_frame_size]
-            frames += Pyjo.HTTP2.Frame.new(type=DATA, stream=id, data=part).to_bytes()
+        pending = memoryview(stream['pending'])
+        data, stream['pending'] = pending[:window], pending[window:]
+        end = bool(stream.get('last')) and not len(stream['pending'])
+        frames = Pyjo.HTTP2.Frame.data_frames(id, data, self._max_frame_size, end_stream=end)
         self._send_window -= len(data)
         stream['send_window'] -= len(data)
-        if stream.get('last') and not len(stream['pending']):
-            frames += Pyjo.HTTP2.Frame.new(type=DATA, stream=id, flags=END_STREAM).to_bytes()
-            self._send(bytes(frames))
+        if end:
+            self._send(frames)
             return self._finish(stream)
 
         # The next chunk once these are written, as the stream of the connection drains
@@ -747,8 +786,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 this._write(stream)
 
         if len(stream['pending']):
-            return self._send(bytes(frames))
-        self._send(bytes(frames), written)
+            return self._send(frames)
+        self._send(frames, written)
 
     def _finish(self, stream: dict[str, Any]) -> None:
         # The response has ended; a request that goes on is reset, so that the client stops sending it
