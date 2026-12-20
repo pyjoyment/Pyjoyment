@@ -183,7 +183,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         lingering_timeout: float = 5,
         listen: Sequence[Location] | None = None,
         max_clients: int | None = None,
-        max_requests: int = 100,
+        max_requests: int | None = None,
         shutdown_delay: float = 0,
         silent: bool | None = None,
         **kwargs: Any,
@@ -259,6 +259,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         connections, passed along to :attr:`Pyjo.IOLoop.Pyjo_IOLoop.max_connections`.
         """
 
+        # Unlike Mojolicious: unset, for the defaults of HTTP/1.1 and of HTTP/2, where Mojo has 100
         self.max_requests = max_requests
         """::
 
@@ -266,7 +267,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             daemon.max_requests = 250
 
         Maximum number of keep-alive requests per connection, defaults to
-        ``100``.
+        ``100``, and of the streams of a connection of HTTP/2, defaults to
+        ``1000``, as nginx has them, unless it is set.
         """
 
         # Not in Mojolicious: the time that a load balancer, which checks the readiness of the server, needs to send no
@@ -714,7 +716,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
             # Last keep-alive request or corrupted connection
             c = this._connections.get(id, {})
-            if (c.get('requests') or 1) >= this.max_requests or req.error:
+            if (c.get('requests') or 1) >= (100 if this.max_requests is None else this.max_requests) or req.error:
                 tx.res.headers.connection = 'close'
 
             def resume(tx: Pyjo.Transaction.HTTP.object) -> None:

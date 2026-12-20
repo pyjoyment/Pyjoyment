@@ -430,6 +430,15 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         client.close()
         ok(client.wait(lambda: len(cancelled) == 2), 'both actions cancelled')
 
+    with subtest('1000 requests of a connection of HTTP/2 unless max_requests is set'):
+        client = Client(port=port)
+        for id in range(1, 400, 2):
+            client.get(id)
+        client.wait(lambda: all(client.ended(id) for id in range(1, 400, 2)))
+        is_ok(sum(1 for f in client.frames if f.end_stream), 200, '200 streams, over the 100 of HTTP/1.1')
+        is_ok(next((f for f in client.frames if f.type == GOAWAY), None), None, 'no GOAWAY')
+        client.close()
+
     with subtest('Maximum number of streams'):
         cancelled.clear()
         client = Client(port=port)
@@ -460,7 +469,7 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         is_ok(goaway and goaway.error, ENHANCE_YOUR_CALM, 'resets of the server count too')
         client.close()
 
-    daemon.max_requests = 100
+    daemon.max_requests = None
 
     with subtest('PING flood'):
         client = Client(port=port)
@@ -486,7 +495,7 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         is_ok(goaway and goaway.last_stream, 3, 'last stream')
         is_ok(client.response(3)[0][':status'], '200', 'the last stream is answered')
         ok(client.wait(lambda: client.closed), 'closed after it')
-        daemon.max_requests = 100
+        daemon.max_requests = None
 
     with subtest('Graceful stop'):
         client = Client(port=port)

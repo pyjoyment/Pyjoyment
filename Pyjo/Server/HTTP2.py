@@ -61,8 +61,9 @@ of control in a period, and the windows, whose overflow ends the connection.
 
 A connection ends with GOAWAY when the server stops gracefully, after the
 streams in progress, and after
-:attr:`~Pyjo.Server.Daemon.Pyjo_Server_Daemon.max_requests` streams, as a
-connection of HTTP/1.1 that is kept alive.
+:attr:`~Pyjo.Server.Daemon.Pyjo_Server_Daemon.max_requests` streams, 1000
+unless it is set, as a connection of HTTP/1.1 that is kept alive after 100
+requests.
 
 See also
 --------
@@ -560,7 +561,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
         # The last of the streams that the server takes, after which the connection ends
         self._requests += 1
-        if self._requests >= daemon.max_requests:
+        if self._requests >= (1000 if daemon.max_requests is None else daemon.max_requests):
             self.goaway()
         if end:
             if stream['length']:
