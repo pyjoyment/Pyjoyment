@@ -747,6 +747,36 @@ with subtest('Inactivity timeout of each stream'):
         ok(not client.closed, 'the connection goes on')
         client.close()
 
+with subtest('Backpressure of a proxy on the window of its stream'):
+    large = os.urandom(4 * 1048576)
+    sources = []
+
+    @r.get('/large')
+    def large_(c):
+        c.render(data=large, format='bin')
+
+    @r.get('/proxy')
+    def proxy(c):
+        source_tx = c.ua().build_tx('GET', f'http://127.0.0.1:{c.param("port")}/large')
+        source_tx.req.headers.remove('Accept-Encoding')
+        sources.append(source_tx)
+        c.proxy.start_p(source_tx)
+
+    with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1', 'http://127.0.0.1'], silent=True) as daemon:
+        port, http = daemon.start().ports()
+        client = Client(port=port, preface=False)
+        client.send(PREFACE + frame(type=SETTINGS, settings=[(SETTINGS_INITIAL_WINDOW_SIZE, 0)]))
+        client.get(1, path=f'/proxy?port={http}')
+        client.wait(lambda: 1 in client.headers)
+        client.wait(lambda: False, timeout=0.5)
+        progress = sources[0].res.content.progress
+        ok(progress < 2 * 1048576, f'source read up to the high water mark while the window is closed ({progress})')
+        client.send(frame(type=WINDOW_UPDATE, stream=1, increment=MAX_WINDOW_SIZE))
+        headers, body, reset = client.response(1)
+        is_ok((headers[':status'], len(body), reset), ('200', len(large), None), 'whole response once it opens')
+        ok(body == large, 'right content')
+        client.close()
+
 with subtest('UNIX domain socket'):
     if not hasattr(__import__('socket'), 'AF_UNIX'):
         plan(skip_all='UNIX domain sockets are required')
