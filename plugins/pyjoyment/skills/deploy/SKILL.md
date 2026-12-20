@@ -53,8 +53,20 @@ pyjo-hot app.py                                    # prefork, which HUP replaces
 PYJO_MODE=production PYJO_WORKERS=8 PYJO_LISTEN='http://*:8080' python app.py prefork
 python app.py prefork -p -l 'http://127.0.0.1:8080'           # behind a reverse proxy, X-Forwarded-For
 python app.py daemon -l 'https://*:443?cert=./server.crt&key=./server.key'
+python app.py prefork -l 'https://*:443?alpn=h2,http/1.1'   # HTTP/2 to the browsers, HTTP/1.1 to the others
+python app.py prefork -l 'h2c://127.0.0.1:8080'             # HTTP/2 with prior knowledge, behind a proxy
 ```
 
+- HTTP/2 is opt-in, with the listen locations `h2c://`, `h2://` (only HTTP/2
+  over TLS) and `https://` with `alpn`; WebSockets go over its streams too.
+  Behind a proxy: Caddy's `reverse_proxy h2c://` does not pass WebSockets on,
+  so route them with a matcher to an `http://` listen location of the same
+  application; Envoy needs `allow_connect: true` in the
+  `http2_protocol_options` of its cluster for them; nginx speaks it to the
+  clients with `http2 on` and HTTP/1.1 to the application; Cloud Run speaks
+  it with `gcloud run deploy --use-http2` to `PYJO_LISTEN='h2c://*:8080'`,
+  and a `HEALTHCHECK` of HTTP/1.1 does not reach such a port
+  (`generate dockerfile --healthcheck ''`).
 - `-m production` or `PYJO_MODE=production` hides the details of the
   exception pages, and a plugin of configuration reads `myapp.production.yml`; `PORT` of a platform, as
   Cloud Run or Knative, is the port when `-l` and `PYJO_LISTEN` are not given.

@@ -1,0 +1,5 @@
+# Envoy in front of the application, which speaks HTTP/2 to it, with the
+# envoy.yaml of the variant
+FROM envoyproxy/envoy:v1.40.2
+
+COPY envoy.yaml /etc/envoy/envoy.yaml

@@ -300,7 +300,16 @@ its `ARG`, which Renovate bumps from the comment before it, its variant
 the requests of many connections of curl `--parallel` on its connections of
 HTTP/2 to the application, with responses and requests larger than the windows
 of a stream and of the connection, which routes of its own add to the script,
-with one that tells the version of HTTP that reaches the application, and its
+with one that tells the version of HTTP that reaches the application, and the
+WebSockets, which Caddy does not pass on over HTTP/2, to a listen location of
+HTTP/1.1 of the application, as the Cookbook says, its variant `h2c-envoy`
+runs it behind Envoy with `envoy.yaml`, the configuration of the Cookbook,
+which speaks HTTP/2 to the application also for the WebSockets, with the
+extended CONNECT of RFC 8441, and passes the `Server` of the application
+through, and whose image `Dockerfile.envoy` pins; the steps of these two, the
+script of their application, `build_h2_app`, and its requests through the
+proxy, `through` and `websocket_through`, whose WebSocket `websocket.py` opens
+with `Pyjo.UserAgent`, are in `lib.sh`, and its
 variant `kubernetes` runs a Lite script with the plugin Health in the manifests
 of `generate kubernetes` on a cluster of kind of its own, with a kubeconfig of
 its own, which the node of `KIND_NODE_IMAGE` of the workflow mounts the

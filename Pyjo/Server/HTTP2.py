@@ -196,7 +196,8 @@ _CONNECTION = frozenset(('connection', 'keep-alive', 'proxy-connection', 'transf
 _PSEUDO = frozenset((':method', ':scheme', ':authority', ':path', ':protocol'))
 
 # The headers of a WebSocket handshake of HTTP/1.1 that a response of the extended CONNECT leaves out, as its 200 has no
-# content and no challenge
+# content, and no challenge but the one of a key that a proxy passes on from a handshake of HTTP/1.1, as Envoy does,
+# which answers its client with the challenge of the response
 _HANDSHAKE = frozenset(('content-length', 'sec-websocket-accept'))
 
 
@@ -1023,7 +1024,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             if stream.get('ws') is not None and res.code == 101:
                 stream['upgrading'] = True
                 fields = [(':status', '200')]
-                fields += [field for field in self._fields(res.headers) if field[0] not in _HANDSHAKE]
+                left_out = _HANDSHAKE if not tx.req.headers.sec_websocket_key else {'content-length'}
+                fields += [field for field in self._fields(res.headers) if field[0] not in left_out]
                 frames = Pyjo.HTTP2.Frame.split_headers(id, self._encoder.encode(fields), max_size=self._max_frame_size)
 
                 def upgrade(handle: Any) -> None:

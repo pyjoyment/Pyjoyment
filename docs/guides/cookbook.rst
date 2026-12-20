@@ -1027,6 +1027,112 @@ such as seen in `Istio
 examples, visit the `Envoy documentation
 <https://www.envoyproxy.io/docs/envoy/latest/start/start>`_.
 
+HTTP/2
+~~~~~~
+
+The built-in web server speaks HTTP/2 on its own listen locations: ``h2c://``
+without TLS, with prior knowledge, as a reverse proxy or a load balancer
+speaks it to an application, ``https://`` with the parameter ``alpn``, which
+gives HTTP/2 to the clients that negotiate it, as browsers do, and HTTP/1.1
+to the others, and ``h2://``, which is HTTP/2 only over TLS. WebSockets go
+over the streams of a connection of HTTP/2 too, with the extended CONNECT of
+RFC 8441, which browsers use, so they also work on ``h2c://`` and ``h2://``.
+:mod:`Pyjo.Server.Prefork`, :mod:`Pyjo.Server.Hot` and :mod:`Pyjo.Server.Reload`
+take the same listen locations.
+
+.. code-block:: console
+
+    $ ./myapp.py daemon -l 'https://*:3000?alpn=h2,http/1.1'
+    $ ./myapp.py prefork -l 'h2c://127.0.0.1:8080'
+    $ curl --http2-prior-knowledge http://127.0.0.1:8080/
+
+A reverse proxy speaks HTTP/2, or HTTP/3, to the clients on its own, and
+HTTP/1.1 or HTTP/2 to the application behind it. HTTP/2 to the application
+carries many requests on a few connections, the trailers of a response, as
+gRPC has them, and a request and its response that stream at the same time,
+which HTTP/1.1 behind a proxy may not.
+
+`Caddy <https://caddyserver.com>`__ speaks HTTP/2 to the application with
+``reverse_proxy h2c://``. It does not pass a WebSocket on over HTTP/2, so the
+WebSockets go to a listen location of HTTP/1.1 of the same application.
+
+.. code-block:: console
+
+    $ ./myapp.py prefork -l 'h2c://127.0.0.1:8080' -l 'http://127.0.0.1:8081'
+
+.. code-block:: text
+    :caption: Caddyfile
+
+    example.com {
+      @websockets {
+        header Connection *Upgrade*
+        header Upgrade websocket
+      }
+      reverse_proxy @websockets 127.0.0.1:8081
+      reverse_proxy h2c://127.0.0.1:8080
+    }
+
+Envoy speaks HTTP/2 to the application with the protocol options of its
+cluster, and passes WebSockets on over HTTP/2 too with ``allow_connect``, in
+the cluster of the configuration of Envoy above.
+
+.. code-block:: yaml
+
+    clusters:
+    - name: local_service
+      connect_timeout: 0.25s
+      type: strict_dns
+      lb_policy: round_robin
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options:
+              allow_connect: true
+      load_assignment:
+        cluster_name: local_service
+        endpoints:
+        - lb_endpoints:
+          - endpoint:
+              address:
+                socket_address: { address: pyjo, port_value: 8080 }
+
+Nginx speaks HTTP/2 to the clients with ``http2 on`` of a server with TLS,
+and HTTP/1.1 to the application, with WebSockets, as its configuration above
+does.
+
+.. code-block:: nginx
+
+    server {
+      listen 443 ssl;
+      http2 on;
+      server_name example.com;
+      ssl_certificate /etc/nginx/example.com.crt;
+      ssl_certificate_key /etc/nginx/example.com.key;
+      location / {
+        proxy_pass http://myapp;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+      }
+    }
+
+Cloud Run speaks HTTP/2 to a container that ``gcloud run deploy --use-http2``
+deploys, without TLS, with prior knowledge, which the application listens for
+on the port of the platform. HTTP/2 end to end has no limit of 32 MiB of a
+request, which HTTP/1.1 on Cloud Run has. The ``HEALTHCHECK`` of a
+``Dockerfile`` that requests HTTP/1.1 does not reach a port of HTTP/2 only,
+so :mod:`Pyjoyment.Command.Author.generate.dockerfile` leaves it out with
+``--healthcheck ''``.
+
+.. code-block:: console
+
+    $ ./myapp.py generate dockerfile --healthcheck ''
+    $ gcloud run deploy myapp --source . --use-http2 --set-env-vars 'PYJO_LISTEN=h2c://*:8080'
+
 .. _cookbook-long-requests:
 
 Long requests
@@ -1155,6 +1261,16 @@ environment variable is set.
 
     $ PYJO_WSGI=1 gunicorn myapp:application
     $ PYJO_ASGI=1 uvicorn myapp:application
+
+An ASGI server that speaks HTTP/2, as `Hypercorn <https://hypercorn.readthedocs.io>`_,
+serves the application over HTTP/2 with TLS, its WebSockets too, and over
+HTTP/3 with ``--quic-bind``, which needs Hypercorn with its extra ``h3``.
+
+.. code-block:: console
+
+    $ PYJO_ASGI=1 hypercorn --certfile cert.pem --keyfile key.pem --bind 0.0.0.0:443 myapp:application
+    $ PYJO_ASGI=1 hypercorn --certfile cert.pem --keyfile key.pem --bind 0.0.0.0:443 \
+        --quic-bind 0.0.0.0:443 myapp:application
 
 The ``PYJO_REVERSE_PROXY`` environment variable can be used to enable proxy
 support, this allows :mod:`Pyjoyment` to automatically pick up the

@@ -212,3 +212,134 @@ invoke_event() {
     fail "${test}"
   ok "${test}"
 }
+
+# The image of a script of generate lite-app, with the pyproject.toml of
+# generate pyproject, for the variants of HTTP/2 behind a proxy: routes of its
+# own tell the version of HTTP that reaches the application, also of a
+# WebSocket, and take a response and a request larger than the window of a
+# stream, 1 MiB, and of the connection, 4 MiB, of the server, before
+# app.start(), and the image has no HEALTHCHECK, whose request of HTTP/1.1 a
+# port of HTTP/2 only does not answer
+build_h2_app() {
+  python -m Pyjoyment generate lite-app >/dev/null
+  perl -ni -e 'print unless /^app\.start\(\)$/' myapp.py
+  cat >>myapp.py <<'EOF'
+@get('/version')
+def version(c):
+    c.render(text=c.req.version)
+
+
+@get('/large')
+def large(c):
+    c.render(data=b'x' * int(c.param('size')))
+
+
+@post('/echo')
+def echo(c):
+    c.render(data=c.req.body)
+
+
+@websocket('/ws')
+def ws(c):
+    c.on('message', lambda c, msg: c.send(f'{msg} {c.req.version}'))
+
+
+app.start()
+EOF
+  python myapp.py generate pyproject >/dev/null
+  lock
+  python myapp.py generate dockerfile --healthcheck '' >/dev/null
+  build_dockerfile
+}
+
+# Transfers of curl in parallel, each in a connection of its own to the proxy,
+# whose status and size are counted
+#
+#   parallel TEST COUNT "STATUS SIZE" CURL_OPTION...
+#
+#   The test fails unless each of the COUNT transfers has the status and the
+#   size
+parallel() {
+  local test=$1 count=$2 expected=$3 results
+  results=$(curl --silent --parallel --parallel-max 100 --parallel-immediate \
+    --write-out '%{http_code} %{size_download}\n' "${@:4}") || true
+  EXPECTED=${expected} COUNT=${count} perl -e '
+    my %seen;
+    $seen{$_}++ for split /\n/, join "", <STDIN>;
+    my $got = delete $seen{$ENV{EXPECTED}} // 0;
+    print STDERR "$_: $seen{$_}\n" for sort keys %seen;
+    exit($got == $ENV{COUNT} ? 0 : 1);
+  ' <<<"${results}" || fail "${test}"
+}
+
+# The requests of HTTP/1.1 of curl through a port of the container of a proxy,
+# which speaks HTTP/2 to an application of build_h2_app, and whose name
+# prefixes the tests
+#
+#   through NAME CONTAINER PORT
+through() {
+  local test=$1 url body headers code version size got file
+  url=http://127.0.0.1:$(docker port "$2" "$3/tcp" | perl -ne 'print $1 and last if /:(\d+)$/')
+
+  # The body read whole, as grep -q that stops reading it would fail the pipe
+  # of curl with pipefail
+  body=$(curl --silent --fail "${url}/") || fail "${test}: GET /"
+  grep -q 'Welcome to the Pyjoyment real-time web framework!' <<<"${body}" || fail "${test}: GET /"
+  ok "${test}: GET /"
+
+  version=$(curl --silent --fail "${url}/version") || fail "${test}: GET /version"
+  [[ ${version} == 2 ]] || fail "${test}: HTTP/${version} to the application"
+  ok "${test}: HTTP/2 to the application"
+
+  headers=$(curl --silent --head "${url}/") || fail "${test}: HEAD /"
+  grep -qi '^Server: Pyjoyment' <<<"${headers}" || fail "${test}: HEAD / served by Pyjoyment"
+  ok "${test}: HEAD /"
+
+  code=$(curl --silent --output /dev/null --write-out '%{http_code}' "${url}/missing")
+  [[ ${code} -eq 404 ]] || fail "${test}: GET /missing ${code}"
+  ok "${test}: GET /missing 404"
+
+  size=$(curl --silent --output /dev/null --write-out '%{size_download}' "${url}/")
+  parallel "${test}: 500 requests in 100 connections" 500 "200 ${size}" --output /dev/null "${url}/?[1-500]"
+  ok "${test}: 500 requests in 100 connections"
+
+  size=$((5 * 1024 * 1024))
+  got=$(curl --silent --fail --output /dev/null --write-out '%{size_download}' "${url}/large?size=${size}") ||
+    fail "${test}: GET /large"
+  [[ ${got} -eq ${size} ]] || fail "${test}: GET /large of ${got} bytes"
+  ok "${test}: GET /large of ${size} bytes"
+
+  head -c "${size}" /dev/urandom >"${work}/upload"
+  curl --silent --fail --data-binary "@${work}/upload" --header 'Content-Type: application/octet-stream' \
+    --output "${work}/echoed" "${url}/echo" || fail "${test}: POST /echo"
+  cmp -s "${work}/upload" "${work}/echoed" || fail "${test}: POST /echo of ${size} bytes"
+  ok "${test}: POST /echo of ${size} bytes"
+
+  size=$((2 * 1024 * 1024))
+  parallel "${test}: 20 responses of ${size} bytes in parallel" 20 "200 ${size}" --output /dev/null \
+    "${url}/large?size=${size}&[1-20]"
+  ok "${test}: 20 responses of ${size} bytes in parallel"
+
+  head -c "${size}" /dev/urandom >"${work}/upload"
+  rm -rf "${work}/echo"
+  parallel "${test}: 20 requests of ${size} bytes in parallel" 20 "200 ${size}" \
+    --data-binary "@${work}/upload" --header 'Content-Type: application/octet-stream' \
+    --output "${work}/echo/#1" --create-dirs "${url}/echo?[1-20]"
+  for file in "${work}"/echo/*; do
+    cmp -s "${work}/upload" "${file}" || fail "${test}: 20 requests of ${size} bytes in parallel echoed"
+  done
+  ok "${test}: 20 requests of ${size} bytes in parallel"
+}
+
+# A WebSocket of Pyjo.UserAgent through a port of the container of a proxy, to
+# the route /ws of build_h2_app, which answers with the version of HTTP that
+# reaches the application
+#
+#   websocket_through NAME CONTAINER PORT VERSION
+websocket_through() {
+  local test=$1 url answer
+  url=ws://127.0.0.1:$(docker port "$2" "$3/tcp" | perl -ne 'print $1 and last if /:(\d+)$/')/ws
+  answer=$(python "${dir}/websocket.py" "${url}") || fail "${test}: WebSocket (${answer})"
+  [[ ${answer} == "hello $4" ]] || fail "${test}: WebSocket over HTTP/${answer#hello } to the application"
+  ok "${test}: WebSocket over HTTP/$4 to the application"
+}
