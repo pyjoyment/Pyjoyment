@@ -363,7 +363,8 @@ class Pyjo_UserAgent_Transactor(Pyjo.Base.object):
             location.base = req.url
             location = location.to_abs()
         proto = location.protocol
-        if (proto != 'http' and proto != 'https') or not location.host:
+        # Not in Mojolicious: h2c, HTTP/2 with prior knowledge
+        if proto not in ('http', 'https', 'h2c') or not location.host:
             return None
 
         # Clone request if necessary (QUERY is safe and idempotent, so it keeps its content like 307 and 308)
