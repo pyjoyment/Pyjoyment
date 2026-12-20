@@ -264,6 +264,12 @@ app.start()
   `heartbeat` there, or `c.heartbeat(15)`, writes a comment of Server-Sent
   Events, or a ping of a WebSocket, while the stream waits, for a proxy with
   an idle timeout of its own.
+- An action of a whole request waits for the end of its body. One that reads
+  the body as it arrives, as an upload counted or stored piece by piece, or a
+  stream of a client, has the value `stream_request` of the stash of its
+  route, `post('/upload', {'stream_request': True}, upload)`, and reads
+  `async for chunk in c.req.content`: `c.req.body` stays empty, and the
+  hooks and `under` run before the body.
 
 ## Documentation
 
