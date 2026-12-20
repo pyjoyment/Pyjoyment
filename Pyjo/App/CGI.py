@@ -335,7 +335,8 @@ class _Response:
         self.script: str | None = config['script']
         self.sendfile: list[str | re.Pattern[str]] | None = config['sendfile']
         self.static: bool = config['static']
-        self.waiting: tuple[str, float] | None = None
+        # The inactivity timeout of the transaction before its response, while it waits for it
+        self.waiting: tuple[float | None] | None = None
         self.c = c
         self.tx = tx
         self.aborted = False
@@ -401,16 +402,14 @@ class _Response:
 
         # The connection of the client waits for the response without its inactivity timeout, which the one of the
         # application takes the place of, so that an application that takes longer gives 502
-        if (connection := self.tx.connection) is not None and (stream := Pyjo.IOLoop.stream(connection)) is not None:
-            self.waiting = (connection, stream.timeout)
-            stream.timeout = 0
+        self.waiting = (self.tx.inactivity_timeout,)
+        self.tx.inactivity_timeout = 0
 
         self._open(params)
 
-    # The connection of the client, once what has been written to it is
+    # The connection of the client, once what has been written to it is, or its stream on HTTP/2
     def _close(self) -> None:
-        if (connection := self.tx.connection) is not None and (stream := Pyjo.IOLoop.stream(connection)) is not None:
-            stream.close_gracefully()
+        self.tx.abort()
 
     # The variables of the environment of the application before the ones of the attribute env
     def _defaults(self) -> dict[str, str]:
@@ -601,9 +600,7 @@ class _Response:
     def _waited(self) -> None:
         if (waiting := self.waiting) is not None:
             self.waiting = None
-            connection, timeout = waiting
-            if (stream := Pyjo.IOLoop.stream(connection)) is not None:
-                stream.timeout = timeout
+            self.tx.inactivity_timeout = waiting[0]
 
 
 # A request to a program, in a process of its own

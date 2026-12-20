@@ -318,7 +318,8 @@ class _Invocation:
         self.done = False
         self.environment: _Environment | None = None
         self.event: dict[str, Any] = {}
-        self.waiting: tuple[str, float] | None = None
+        # The inactivity timeout of the transaction before its response, while it waits for it
+        self.waiting: tuple[float | None] | None = None
 
         # A streaming response: the request of the runtime client that sends it, the prelude that comes before its body,
         # its status and its headers, which go with its first chunk, whether they have gone, with the body chunked, and
@@ -337,9 +338,8 @@ class _Invocation:
 
         # The connection of the client waits for the response without its inactivity timeout, which the timeout of the
         # function takes the place of
-        if (connection := self.tx.connection) is not None and (stream := Pyjo.IOLoop.stream(connection)) is not None:
-            self.waiting = (connection, stream.timeout)
-            stream.timeout = 0
+        self.waiting = (self.tx.inactivity_timeout,)
+        self.tx.inactivity_timeout = 0
 
         self.app._environment().invoke(self)  # pyright: ignore[reportPrivateUsage]
 
@@ -499,9 +499,7 @@ class _Invocation:
     def _waited(self) -> None:
         if (waiting := self.waiting) is not None:
             self.waiting = None
-            connection, timeout = waiting
-            if (stream := Pyjo.IOLoop.stream(connection)) is not None:
-                stream.timeout = timeout
+            self.tx.inactivity_timeout = waiting[0]
 
     def _write(self, code: int, headers: list[tuple[str, str]], body: bytes) -> None:
         self.done = True
