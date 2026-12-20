@@ -32,6 +32,10 @@ with subtest('Description'):
             is_ok(e.stream, stream, f'error of stream {stream}')
 
 with subtest('Functions'):
+    body = b'Hello'
+    octets = Pyjo.HTTP2.Frame.data_frames(1, body)
+    octets = Pyjo.HTTP2.Frame.data_frames(1, body, max_size=16384, end_stream=True)
+    is_ok(Pyjo.HTTP2.Frame.parse(bytearray(octets)).data, b'Hello', 'data_frames')
     frames = Pyjo.HTTP2.Frame.split_headers(1, b'\x82\x84', max_size=16384, end_stream=True)
     is_ok(len(frames), 1, 'split_headers')
     is_ok(frames[0].flags, END_HEADERS | END_STREAM, 'flags')

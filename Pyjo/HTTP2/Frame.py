@@ -59,7 +59,7 @@ import Pyjo.Base
 import Pyjo.Exception
 
 
-__all__ = ['Error', 'Pyjo_HTTP2_Frame', 'parse', 'split_headers']
+__all__ = ['Error', 'Pyjo_HTTP2_Frame', 'data_frames', 'parse', 'split_headers']
 
 PREFACE = b'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n'
 """The connection preface of a client, before its first SETTINGS frame."""
@@ -502,6 +502,35 @@ def parse(buffer: bytearray, max_size: int = MIN_FRAME_SIZE) -> Pyjo_HTTP2_Frame
         frame.data = payload
 
     return frame
+
+
+def data_frames(
+    stream: int, data: bytes | memoryview, max_size: int = MIN_FRAME_SIZE, end_stream: bool = False
+) -> bytes:
+    """::
+
+        octets = Pyjo.HTTP2.Frame.data_frames(1, body)
+        octets = Pyjo.HTTP2.Frame.data_frames(1, body, max_size=16384, end_stream=True)
+
+    The octets of the DATA frames of ``data``, within ``max_size``, the
+    ``SETTINGS_MAX_FRAME_SIZE`` of the peer, the last one with
+    :data:`END_STREAM` when ``end_stream`` is true, also of no data. The data
+    is copied once, as the frames are joined from a view of it.
+    """
+    view = memoryview(data)
+    length = len(view)
+    parts: list[bytes | memoryview] = []
+    for offset in range(0, length, max_size) if length else (0,):
+        part = view[offset : offset + max_size]
+        last = offset + max_size >= length
+        flags = END_STREAM if end_stream and last else 0
+        parts.append(
+            len(part).to_bytes(3, 'big') + bytes((DATA, flags)) + (stream & MAX_WINDOW_SIZE).to_bytes(4, 'big')
+        )
+        parts.append(part)
+    if not end_stream and not length:
+        return b''
+    return b''.join(parts)
 
 
 def split_headers(

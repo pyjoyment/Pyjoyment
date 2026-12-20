@@ -499,7 +499,8 @@ with subtest('Response before the end of the request'):
 with subtest('Request limit'):
     daemon = Pyjo.Server.Daemon.new(app=app, listen=['http://127.0.0.1'], silent=True).start()
     port = daemon.ports()[0]
-    is_ok(daemon.max_requests, 100, 'right value')
+    # Unlike Mojolicious: unset, for the defaults of HTTP/1.1 and of HTTP/2, where Mojo has 100
+    is_ok(daemon.max_requests, None, 'right value')
     daemon.max_requests = 2
     is_ok(daemon.max_requests, 2, 'right value')
     tx = ua.get(f'http://127.0.0.1:{port}/keep_alive/1')
@@ -609,7 +610,7 @@ with subtest('Signals'):
         started = time.monotonic()
         ok(run(signal.SIGTERM, poll=True), 'TERM stops gracefully, with a client that keeps requesting')
         ok(time.monotonic() - started < 2, 'a connection kept alive closes after its next response')
-        is_ok(restored[-1], 100, 'max_requests is set back')
+        is_ok(restored[-1], None, 'max_requests is set back, unset')
 
 # Not in Mojolicious: the delay of a graceful stop, while the server serves as before and readiness fails, and a new
 # connection is refused after it

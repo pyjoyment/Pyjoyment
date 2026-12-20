@@ -195,7 +195,7 @@ with subtest('max_clients'):
 
 with subtest('max_requests'):
     max = daemon.max_requests
-    is_ok(max, 100, 'max')
+    is_ok(max, None, 'max, unset')
     daemon.max_requests = 250
     is_ok(daemon.max_requests, 250, 'daemon.max_requests')
 

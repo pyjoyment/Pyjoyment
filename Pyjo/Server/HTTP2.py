@@ -1,0 +1,822 @@
+"""
+Pyjo.Server.HTTP2 - HTTP/2 connections of the servers
+=====================================================
+::
+
+    import Pyjo.Server.Daemon
+
+    daemon = Pyjo.Server.Daemon.new(listen=['h2c://127.0.0.1:3000'])
+
+    @daemon.unsubscribe('request').on('request')
+    def request(daemon, tx):
+        # Request
+        method = tx.req.method
+        path = tx.req.url.path
+
+        # Response
+        tx.res.code = 200
+        tx.res.headers.content_type = 'text/plain'
+        tx.res.body = f'{method} request for {path}!'.encode()
+
+        # Resume transaction
+        tx.resume()
+
+    daemon.run()
+
+:mod:`Pyjo.Server.HTTP2` speaks HTTP/2 of :rfc:`9113` on the connections of
+the listen locations ``h2c://`` and ``h2c+unix://`` of
+:mod:`Pyjo.Server.Daemon`, and so of the servers built on it,
+:mod:`Pyjo.Server.Prefork`, :mod:`Pyjo.Server.Hot` and
+:mod:`Pyjo.Server.Reload`, with the same applications, timeouts, signals and
+graceful shutdown as HTTP/1.1. It is HTTP/2 over TCP without TLS, with prior
+knowledge, as a reverse proxy or a load balancer speaks it to an application,
+as Caddy with ``reverse_proxy h2c://`` and Cloud Run with end-to-end HTTP/2,
+and as ``curl --http2-prior-knowledge`` does. ::
+
+    $ ./myapp.py daemon -l h2c://*:8080
+    $ curl --http2-prior-knowledge http://127.0.0.1:8080/
+
+The streams of a connection are requests at the same time, each with its own
+transaction, and the content of their responses can come later, as with
+HTTP/1.1. The request is built from the pseudo-headers and the headers of its
+stream, and its body from its DATA frames, with the limits of the request of
+HTTP/1.1, as ``max_message_size``. The response goes without the headers of
+HTTP/1.1 that are specific to a connection, and without the framing of chunked
+content. WebSockets are not available yet, as they need the extended CONNECT of
+:rfc:`8441`.
+
+The connection keeps the flow control of HTTP/2 for its streams and for itself:
+a response is written as fast as the windows of the client allow, and only as
+much of its content is read as they let through, so that a client that does not
+read keeps no more of it in memory. A stream that the client resets, or a
+connection that it closes, ends the transaction of its request, which cancels
+an ``async def`` action whose response has not ended.
+
+The limits that protect the server from a client are the ones of the recent
+attacks on HTTP/2: :attr:`~Pyjo_Server_HTTP2.max_streams` at the same time,
+counted until their transactions end and not until their streams close, so that
+a client that makes the server reset its streams does not get around them, the
+size and the frames of a field block, the streams that are reset and the frames
+of control in a period, and the windows, whose overflow ends the connection.
+
+A connection ends with GOAWAY when the server stops gracefully, after the
+streams in progress, and after
+:attr:`~Pyjo.Server.Daemon.Pyjo_Server_Daemon.max_requests` streams, 1000
+unless it is set, as a connection of HTTP/1.1 that is kept alive after 100
+requests.
+
+See also
+--------
+
+:mod:`Pyjo.HTTP2.Frame`, :mod:`Pyjo.HTTP2.HPACK`, :mod:`Pyjo.Server.Daemon`,
+:mod:`Pyjoyment`, https://mojolicious.org.
+
+It has no counterpart in Mojolicious, which has no HTTP/2.
+
+Classes
+-------
+"""
+
+import Pyjo.Base
+import Pyjo.Content.Single
+import Pyjo.HTTP2.Frame
+import Pyjo.HTTP2.HPACK
+import Pyjo.Transaction.HTTP
+
+from Pyjo.HTTP2.Frame import (
+    CONTINUATION,
+    DATA,
+    END_STREAM,
+    ENHANCE_YOUR_CALM,
+    FLOW_CONTROL_ERROR,
+    GOAWAY,
+    HEADERS,
+    MAX_WINDOW_SIZE,
+    NO_ERROR,
+    PING,
+    PREFACE,
+    PRIORITY,
+    PROTOCOL_ERROR,
+    PUSH_PROMISE,
+    REFUSED_STREAM,
+    RST_STREAM,
+    SETTINGS,
+    SETTINGS_HEADER_TABLE_SIZE,
+    SETTINGS_INITIAL_WINDOW_SIZE,
+    SETTINGS_MAX_CONCURRENT_STREAMS,
+    SETTINGS_MAX_FRAME_SIZE,
+    SETTINGS_MAX_HEADER_LIST_SIZE,
+    STREAM_CLOSED,
+    WINDOW_UPDATE,
+)
+
+import time
+import weakref
+
+from typing import TYPE_CHECKING, Any
+
+
+if TYPE_CHECKING:
+    import Pyjo.Server.Daemon
+
+
+# The initial window of flow control, of a stream and of the connection
+_WINDOW = 65535
+
+# The windows that the server gives the client, of a stream and of the connection, larger than the initial one, as a
+# client that has to wait for the window after 64 KiB sends a body in more round trips and smaller reads, which cost
+# the parser of the request each; the data goes to the parser at once, so they buffer nothing more in the server
+_STREAM_WINDOW = 1048576
+_CONNECTION_WINDOW = 4194304
+
+# The headers of HTTP/1.1 that are specific to a connection, which a request of HTTP/2 must not have and a response
+# leaves out
+_CONNECTION = frozenset(('connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'))
+
+# The pseudo-headers of a request
+_PSEUDO = frozenset((':method', ':scheme', ':authority', ':path'))
+
+
+class Pyjo_Server_HTTP2(Pyjo.Base.object):
+    """
+    :mod:`Pyjo.Server.HTTP2` is the HTTP/2 side of a connection of
+    :mod:`Pyjo.Server.Daemon`, which makes it for the connections of its
+    listen locations ``h2c://`` and ``h2c+unix://``.
+    """
+
+    def __init__(self, daemon: 'Pyjo.Server.Daemon.object', id: str) -> None:
+        """::
+
+            h2 = Pyjo.Server.HTTP2.new(daemon, id)
+
+        Construct a new :mod:`Pyjo.Server.HTTP2` object for the connection
+        ``id`` of the daemon, and send its settings.
+        """
+        super().__init__()
+
+        self.id = id
+        """::
+
+            id = h2.id
+
+        Id of the connection in the event loop of the daemon.
+        """
+
+        self.max_streams = 100
+        """::
+
+            max = h2.max_streams
+            h2.max_streams = 250
+
+        Maximum number of streams of the connection whose transactions run at
+        the same time, ``SETTINGS_MAX_CONCURRENT_STREAMS``, defaults to
+        ``100``. A stream over it is refused with ``REFUSED_STREAM``.
+        """
+
+        self.max_header_list_size = 65536
+        """::
+
+            size = h2.max_header_list_size
+            h2.max_header_list_size = 16384
+
+        Maximum size of the headers of a request, as
+        ``SETTINGS_MAX_HEADER_LIST_SIZE`` counts it, defaults to ``65536``. A
+        request over it gets ``431 Request Header Fields Too Large``, and a
+        field block that is larger than it ends the connection.
+        """
+
+        self.max_resets = 200
+        """::
+
+            max = h2.max_resets
+            h2.max_resets = 1000
+
+        Maximum number of streams that are reset in 10 seconds, by the client
+        or by the server for an error of the client, as of Rapid Reset and
+        MadeYouReset, defaults to ``200``, after which the connection ends with
+        ``ENHANCE_YOUR_CALM``.
+        """
+
+        self.max_control_frames = 1000
+        """::
+
+            max = h2.max_control_frames
+            h2.max_control_frames = 5000
+
+        Maximum number of frames that cost the server work without data in 10
+        seconds, as PING, SETTINGS, PRIORITY and empty DATA, defaults to
+        ``1000``, after which the connection ends with ``ENHANCE_YOUR_CALM``.
+        """
+
+        self._daemon = weakref.ref(daemon)
+        self._buffer = bytearray()
+        self._preface = False
+        self._settings = False
+        self._closing = False
+        self._goaway = False
+        self._last_stream = 0
+        self._requests = 0
+        self._streams: dict[int, dict[str, Any]] = {}
+        self._inbox: dict[int, dict[str, Any]] = {}
+        self._block: dict[str, Any] | None = None
+        self._decoder = Pyjo.HTTP2.HPACK.new(max_header_list_size=self.max_header_list_size)
+        self._encoder = Pyjo.HTTP2.HPACK.new()
+        self._counts: dict[str, list[float]] = {}
+
+        # The flow control: what the client lets the server send, and what the server lets the client send
+        self._send_window = _WINDOW
+        self._recv_window = _CONNECTION_WINDOW
+        self._initial_window = _WINDOW
+        self._max_frame_size = Pyjo.HTTP2.Frame.MIN_FRAME_SIZE
+
+        settings = [
+            (SETTINGS_MAX_CONCURRENT_STREAMS, self.max_streams),
+            (SETTINGS_INITIAL_WINDOW_SIZE, _STREAM_WINDOW),
+            (SETTINGS_MAX_HEADER_LIST_SIZE, self.max_header_list_size),
+        ]
+        increment = _CONNECTION_WINDOW - _WINDOW
+        self._send(
+            Pyjo.HTTP2.Frame.new(type=SETTINGS, settings=settings).to_bytes()
+            + Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, increment=increment).to_bytes()
+        )
+
+        # The graceful stop of the event loop ends the connection with GOAWAY after the streams in progress
+        ref = weakref.ref(self)
+
+        def finish(loop: Any) -> None:
+            if (this := ref()) is not None:
+                this.goaway()
+
+        self._finished = daemon.ioloop.once('finish', finish)
+
+    def closed(self) -> None:
+        """::
+
+            h2.closed()
+
+        The connection has been closed, which finishes the transactions of its
+        streams.
+        """
+        self._closing = True
+        if (daemon := self._daemon()) is not None:
+            daemon.ioloop.unsubscribe('finish', self._finished)
+        for stream in list(self._streams.values()):
+            self._end(stream)
+
+    def goaway(self, error: int = NO_ERROR, message: str = '') -> None:
+        """::
+
+            h2.goaway()
+            h2.goaway(Pyjo.HTTP2.Frame.PROTOCOL_ERROR, 'DATA frame on stream 0')
+
+        End the connection with GOAWAY: at once for an error, after the streams
+        in progress without one.
+        """
+        if self._closing:
+            return
+        if not self._goaway:
+            self._goaway = True
+            frame = Pyjo.HTTP2.Frame.new(
+                type=GOAWAY, last_stream=self._last_stream, error=error, data=message.encode('latin-1', 'replace')
+            )
+            self._send(frame.to_bytes())
+        if error != NO_ERROR:
+            if message:
+                self._trace(message)
+            self._close()
+        elif not self._streams:
+            self._close()
+
+    def read(self, chunk: bytes) -> None:
+        """::
+
+            h2.read(chunk)
+
+        Read the frames of a chunk of data from the client.
+        """
+        buffer = self._buffer
+        buffer += chunk
+
+        # The preface of the client, without which it is not HTTP/2
+        if not self._preface:
+            if len(buffer) < len(PREFACE):
+                if not PREFACE.startswith(bytes(buffer)):
+                    self._close()
+                return
+            if bytes(buffer[: len(PREFACE)]) != PREFACE:
+                return self._close()
+            del buffer[: len(PREFACE)]
+            self._preface = True
+
+        updates = 0
+        while not self._closing:
+            try:
+                frame = Pyjo.HTTP2.Frame.parse(buffer, Pyjo.HTTP2.Frame.MIN_FRAME_SIZE)
+            except Pyjo.HTTP2.Frame.Error as e:
+                if e.stream:
+                    self._reset(e.stream, e.code, e.message)
+                    continue
+                return self.goaway(e.code, e.message)
+            if frame is None:
+                break
+            updates += self._frame(frame)
+
+        # The DATA frames of a stream of this chunk go to its request at once, as the parser of a request costs the
+        # same for each call, whatever the size of its data, and HTTP/2 splits a body in frames of 16 KiB
+        windows = bytearray()
+        for stream in list(self._inbox.values()):
+            windows += self._flush(stream)
+        self._inbox = {}
+
+        # The flow control of the connection and of the streams gives back what has been read, in one write
+        if updates and not self._closing:
+            windows += Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, increment=updates).to_bytes()
+            self._recv_window += updates
+        if windows and not self._closing:
+            self._send(bytes(windows))
+
+    def _body(self, stream: dict[str, Any], data: bytes, end: bool) -> None:
+        tx: Pyjo.Transaction.HTTP.object = stream['tx']
+        stream['received'] += len(data)
+
+        # The rest of a request whose transaction runs already, as one that is too large, is counted and discarded
+        if stream.get('dispatched'):
+            pass
+        elif stream['chunked']:
+            if data:
+                tx.req.parse(f'{len(data):x}\r\n'.encode() + data + b'\r\n')
+            if end:
+                tx.req.parse(b'0\r\n\r\n')
+        elif data:
+            tx.req.parse(data)
+
+        # The length of the content and the DATA frames have to agree
+        if (length := stream['length']) is not None and (
+            stream['received'] > length or (end and stream['received'] != length)
+        ):
+            return self._reset(stream['id'], PROTOCOL_ERROR, f'Content-Length {length} of {stream["received"]} octets')
+
+        if end:
+            stream['remote'] = True
+
+        # A request that is whole, or that has an error, as one that is too large, which is answered at once
+        if not stream.get('dispatched') and (end or tx.req.error):
+            self._request(stream)
+
+    def _close(self) -> None:
+        self._closing = True
+        if (daemon := self._daemon()) is not None and (stream := daemon.ioloop.stream(self.id)) is not None:
+            stream.close_gracefully()
+
+    # The frames that cost the server work without data, and the streams that are reset, in 10 seconds
+    def _count(self, kind: str, max: int) -> bool:
+        now = time.monotonic()
+        count = self._counts.setdefault(kind, [now, 0])
+        if now - count[0] > 10:
+            count[0], count[1] = now, 0
+        count[1] += 1
+        if count[1] <= max:
+            return True
+        self.goaway(ENHANCE_YOUR_CALM, f'Too many {kind}')
+        return False
+
+    def _data(self, frame: Pyjo.HTTP2.Frame.object) -> None:
+        # The connection counts every DATA frame against its window, also of a stream that is gone
+        if frame.length > self._recv_window:
+            return self.goaway(FLOW_CONTROL_ERROR, f'DATA frame of {frame.length} octets over the window')
+        self._recv_window -= frame.length
+        if not frame.length and not frame.end_stream and not self._count('empty frames', self.max_control_frames):
+            return
+
+        if (stream := self._streams.get(frame.stream)) is None:
+            if frame.stream > self._last_stream:
+                return self.goaway(PROTOCOL_ERROR, f'DATA frame on idle stream {frame.stream}')
+            return self._reset(frame.stream, STREAM_CLOSED, f'DATA frame on closed stream {frame.stream}')
+        if stream['remote']:
+            return self._reset(frame.stream, STREAM_CLOSED, f'DATA frame on half-closed stream {frame.stream}')
+        if frame.length > stream['recv_window']:
+            return self._reset(frame.stream, FLOW_CONTROL_ERROR, f'DATA frame over the window of stream {frame.stream}')
+        stream['recv_window'] -= frame.length
+
+        # The data of the stream waits for the end of the chunk, and its end too, after it
+        stream.setdefault('inbox', []).append(frame.data)
+        stream['consumed'] = stream.get('consumed', 0) + frame.length
+        if frame.end_stream:
+            stream['remote'] = stream['inbox_end'] = True
+        self._inbox[frame.stream] = stream
+
+    # The data of a stream that the chunk had, to its request, and the WINDOW_UPDATE frame of the stream that gives back
+    # what has been read, while the stream goes on
+    def _flush(self, stream: dict[str, Any]) -> bytes:
+        parts = stream.pop('inbox', None)
+        end = stream.pop('inbox_end', False)
+        consumed = stream.pop('consumed', 0)
+        if parts is None or stream.get('ended'):
+            return b''
+        self._body(stream, b''.join(parts) if len(parts) > 1 else parts[0], end)
+        if not consumed or end or stream.get('ended'):
+            return b''
+        stream['recv_window'] += consumed
+        return Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=consumed).to_bytes()
+
+    def _end(self, stream: dict[str, Any]) -> None:
+        # Once, as the transaction of a stream that is reset or whose connection closes is finished too
+        if stream.get('ended'):
+            return
+        stream['ended'] = True
+        self._streams.pop(stream['id'], None)
+        if (tx := stream.get('tx')) is not None:
+            if (resume := stream.get('resume')) is not None:
+                tx.unsubscribe('resume', resume)
+            tx.closed()
+
+        if self._closing:
+            return
+        if self._goaway and not self._streams:
+            return self._close()
+        if not self._streams and (daemon := self._daemon()) is not None:
+            if (handle := daemon.ioloop.stream(self.id)) is not None:
+                handle.timeout = daemon.keep_alive_timeout
+
+    def _frame(self, frame: Pyjo.HTTP2.Frame.object) -> int:
+        type = frame.type
+
+        # The first frame of the client is its SETTINGS
+        if not self._settings:
+            if type != SETTINGS or frame.ack:
+                self.goaway(PROTOCOL_ERROR, 'First frame is not SETTINGS')
+                return 0
+            self._settings = True
+
+        # A field block goes on in CONTINUATION frames of its stream, and nothing else
+        if (block := self._block) is not None:
+            if type != CONTINUATION or frame.stream != block['stream']:
+                self.goaway(PROTOCOL_ERROR, f'{Pyjo.HTTP2.Frame.TYPES.get(type, type)} frame in a field block')
+                return 0
+            block['data'] += frame.data
+            block['frames'] += 1
+            if len(block['data']) > self.max_header_list_size or block['frames'] > 100:
+                self.goaway(ENHANCE_YOUR_CALM, f'Field block of stream {frame.stream} too large')
+                return 0
+            if frame.end_headers:
+                self._block = None
+                self._headers(block['stream'], bytes(block['data']), block['end'])
+            return 0
+
+        if type == DATA:
+            self._data(frame)
+            return frame.length
+        if type == HEADERS:
+            if frame.end_headers:
+                self._headers(frame.stream, frame.data, frame.end_stream)
+            else:
+                self._block = {
+                    'stream': frame.stream,
+                    'data': bytearray(frame.data),
+                    'end': frame.end_stream,
+                    'frames': 1,
+                }
+        elif type == SETTINGS:
+            if frame.ack or self._count('control frames', self.max_control_frames):
+                self._settings_frame(frame)
+        elif type == PING:
+            if self._count('control frames', self.max_control_frames) and not frame.ack:
+                self._send(Pyjo.HTTP2.Frame.new(type=PING, flags=Pyjo.HTTP2.Frame.ACK, data=frame.data).to_bytes())
+        elif type == WINDOW_UPDATE:
+            self._window_update(frame)
+        elif type == RST_STREAM:
+            self._rst_stream(frame)
+        elif type == GOAWAY:
+            self.goaway()
+        elif type == PRIORITY:
+            self._count('control frames', self.max_control_frames)
+        elif type == PUSH_PROMISE:
+            self.goaway(PROTOCOL_ERROR, 'PUSH_PROMISE frame of a client')
+        elif type == CONTINUATION:
+            self.goaway(PROTOCOL_ERROR, f'CONTINUATION frame without a field block on stream {frame.stream}')
+        return 0
+
+    def _headers(self, id: int, block: bytes, end: bool) -> None:
+        # The block is decoded first, as the dynamic table of the decoder has to follow every block of the client
+        too_large = False
+        try:
+            fields = self._decoder.decode(block)
+        except Pyjo.HTTP2.HPACK.Error as e:
+            if e.compression:
+                return self.goaway(Pyjo.HTTP2.Frame.COMPRESSION_ERROR, e.message)
+            fields, too_large = [], True
+
+        # Trailers of a request, which end its stream
+        if (current := self._streams.get(id)) is not None:
+            if current['remote'] or not end:
+                return self._reset(id, PROTOCOL_ERROR, f'HEADERS frame on stream {id} without the end of the stream')
+            if (window := self._flush(current)) and not current.get('ended'):
+                self._send(window)
+            self._inbox.pop(id, None)
+            return self._body(current, b'', True)
+
+        if id % 2 == 0 or id <= self._last_stream:
+            if id % 2 == 0 or id > self._last_stream:
+                return self.goaway(PROTOCOL_ERROR, f'HEADERS frame on stream {id}')
+            return self.goaway(STREAM_CLOSED, f'HEADERS frame on closed stream {id}')
+        self._last_stream = id
+
+        # No new stream after GOAWAY, and none over the limit, until the transactions end
+        if self._goaway:
+            return self._reset(id, REFUSED_STREAM)
+        if len(self._streams) >= self.max_streams:
+            return self._reset(id, REFUSED_STREAM, f'Stream {id} over {self.max_streams} streams')
+
+        if (daemon := self._daemon()) is None:
+            return
+        stream: dict[str, Any] = {
+            'id': id,
+            'remote': end,
+            'received': 0,
+            'recv_window': _STREAM_WINDOW,
+            'send_window': self._initial_window,
+        }
+        self._streams[id] = stream
+        tx = stream['tx'] = self._build_tx(daemon)
+        handle = daemon.ioloop.stream(self.id)
+        if handle is not None:
+            handle.timeout = daemon.inactivity_timeout
+
+        if too_large:
+            tx.res.code = 431
+            stream['remote'] = True
+            return self._respond(stream)
+
+        if (environ := self._environ(fields)) is None:
+            return self._reset(id, PROTOCOL_ERROR, f'Malformed request on stream {id}')
+        env, scheme = environ
+        stream['length'] = int(env['CONTENT_LENGTH']) if env.get('CONTENT_LENGTH') else None
+        stream['chunked'] = stream['length'] is None and not end
+        if stream['chunked']:
+            env['HTTP_TRANSFER_ENCODING'] = 'chunked'
+        tx.req.parse(env)
+
+        # The scheme of the request, where the environment of CGI has the protocol of SERVER_PROTOCOL
+        tx.req.url.base.scheme = scheme
+
+        # The last of the streams that the server takes, after which the connection ends
+        self._requests += 1
+        if self._requests >= (1000 if daemon.max_requests is None else daemon.max_requests):
+            self.goaway()
+        if end:
+            if stream['length']:
+                return self._reset(id, PROTOCOL_ERROR, f'Content-Length {stream["length"]} of 0 octets')
+            self._request(stream)
+
+    def _build_tx(self, daemon: 'Pyjo.Server.Daemon.object') -> Pyjo.Transaction.HTTP.object:
+        tx = daemon.build_tx()
+        tx.connection = self.id
+        # Unlike Mojolicious: Pyjoyment names itself
+        tx.res.headers.server = 'Pyjoyment (Python)'
+        if (handle := daemon.ioloop.stream(self.id)) is not None:
+            try:
+                local, remote = handle.handle.getsockname(), handle.handle.getpeername()
+            except OSError:
+                local = remote = None
+            if isinstance(local, tuple) and isinstance(remote, tuple):
+                tx.local_address, tx.local_port = local[0], local[1]
+                tx.remote_address, tx.remote_port = remote[0], remote[1]
+        return tx
+
+    # The environment of CGI that Pyjo.Message.Request parses, of the pseudo-headers and the headers of a request, or
+    # None for a request that HTTP/2 calls malformed
+    def _environ(self, fields: list[tuple[str, str]]) -> tuple[dict[str, str], str] | None:
+        pseudo: dict[str, str] = {}
+        headers: dict[str, list[str]] = {}
+        for name, value in fields:
+            if name.startswith(':'):
+                if headers or name not in _PSEUDO or name in pseudo:
+                    return None
+                pseudo[name] = value
+                continue
+            if name != name.lower() or name in _CONNECTION or (name == 'te' and value != 'trailers'):
+                return None
+            headers.setdefault(name, []).append(value)
+
+        method = pseudo.get(':method')
+        if method is None or (method != 'CONNECT' and (':scheme' not in pseudo or not pseudo.get(':path'))):
+            return None
+        target = pseudo.get(':path', '')
+        path, _, query = target.partition('?')
+        env = {
+            'REQUEST_METHOD': method,
+            'PATH_INFO': path,
+            'QUERY_STRING': query,
+            'SERVER_PROTOCOL': 'HTTP/2',
+        }
+        if pseudo.get(':scheme') == 'https':
+            env['HTTPS'] = 'on'
+        if authority := pseudo.get(':authority'):
+            env['HTTP_HOST'] = authority
+
+        # The crumbs of a cookie, which HTTP/2 lets a client send apart, are one header again
+        for name, values in headers.items():
+            key = 'HTTP_' + name.upper().replace('-', '_')
+            env.setdefault(key, ('; ' if name == 'cookie' else ', ').join(values))
+        if 'HTTP_CONTENT_LENGTH' in env:
+            length = env.pop('HTTP_CONTENT_LENGTH')
+            if not length.isdigit():
+                return None
+            env['CONTENT_LENGTH'] = length
+        if 'HTTP_CONTENT_TYPE' in env:
+            env['CONTENT_TYPE'] = env.pop('HTTP_CONTENT_TYPE')
+        return env, pseudo.get(':scheme', 'http').lower()
+
+    def _request(self, stream: dict[str, Any]) -> None:
+        stream['dispatched'] = True
+        if (daemon := self._daemon()) is None:
+            return
+        tx: Pyjo.Transaction.HTTP.object = stream['tx']
+        if error := tx.req.error:
+            self._trace(error['message'])
+
+        ref = weakref.ref(self)
+
+        # The response is written once the transaction is resumed, as the content of a response can come later
+        def resume(tx: Any) -> None:
+            stream['resumed'] = True
+            if (this := ref()) is not None:
+                this._write(stream)
+
+        stream['resume'] = resume
+        tx.on('resume', resume)
+        daemon.emit('request', tx)
+        self._write(stream)
+
+    def _reset(self, id: int, error: int, message: str = '') -> None:
+        # A stream that the server resets counts as one that the client resets, as of MadeYouReset, and its transaction
+        # ends now, as its slot is free only then
+        if message:
+            self._trace(message)
+        if not self._count('resets', self.max_resets):
+            return
+        self._send(Pyjo.HTTP2.Frame.new(type=RST_STREAM, stream=id, error=error).to_bytes())
+        if (stream := self._streams.get(id)) is not None:
+            self._end(stream)
+
+    def _respond(self, stream: dict[str, Any]) -> None:
+        stream['resumed'] = True
+        self._write(stream)
+
+    def _rst_stream(self, frame: Pyjo.HTTP2.Frame.object) -> None:
+        if frame.stream > self._last_stream:
+            return self.goaway(PROTOCOL_ERROR, f'RST_STREAM frame on idle stream {frame.stream}')
+        if not self._count('resets', self.max_resets):
+            return
+        if (stream := self._streams.get(frame.stream)) is not None:
+            self._end(stream)
+
+    def _send(self, data: bytes, cb: Any = None) -> None:
+        if (daemon := self._daemon()) is not None and (stream := daemon.ioloop.stream(self.id)) is not None:
+            stream.write(data, cb)
+
+    def _settings_frame(self, frame: Pyjo.HTTP2.Frame.object) -> None:
+        if frame.ack:
+            return
+        for identifier, value in frame.settings:
+            if identifier == SETTINGS_HEADER_TABLE_SIZE:
+                self._encoder.max_table_size = min(value, 4096)
+            elif identifier == SETTINGS_MAX_FRAME_SIZE:
+                self._max_frame_size = value
+            elif identifier == SETTINGS_INITIAL_WINDOW_SIZE:
+                delta = value - self._initial_window
+                self._initial_window = value
+                for stream in self._streams.values():
+                    stream['send_window'] += delta
+                    if stream['send_window'] > MAX_WINDOW_SIZE:
+                        return self.goaway(FLOW_CONTROL_ERROR, 'SETTINGS_INITIAL_WINDOW_SIZE over the window')
+        self._send(Pyjo.HTTP2.Frame.new(type=SETTINGS, flags=Pyjo.HTTP2.Frame.ACK).to_bytes())
+        for stream in list(self._streams.values()):
+            self._write(stream)
+
+    def _trace(self, message: str) -> None:
+        if (daemon := self._daemon()) is not None:
+            daemon.app.log.trace(message)
+
+    def _window_update(self, frame: Pyjo.HTTP2.Frame.object) -> None:
+        if not frame.stream:
+            self._send_window += frame.increment
+            if self._send_window > MAX_WINDOW_SIZE:
+                return self.goaway(FLOW_CONTROL_ERROR, 'WINDOW_UPDATE frame over the window of the connection')
+            for stream in list(self._streams.values()):
+                self._write(stream)
+            return
+        if (stream := self._streams.get(frame.stream)) is None:
+            if frame.stream > self._last_stream:
+                return self.goaway(PROTOCOL_ERROR, f'WINDOW_UPDATE frame on idle stream {frame.stream}')
+            return
+        stream['send_window'] += frame.increment
+        if stream['send_window'] > MAX_WINDOW_SIZE:
+            return self._reset(
+                frame.stream, FLOW_CONTROL_ERROR, f'WINDOW_UPDATE frame over the window of stream {frame.stream}'
+            )
+        self._write(stream)
+
+    def _write(self, stream: dict[str, Any]) -> None:
+        # Protect from resume event recursion, and a stream waits for the window of its flow control
+        if not stream.get('resumed') or stream.get('ended') or stream.get('writing') or stream.get('local'):
+            return
+        stream['writing'] = True
+        try:
+            self._write_frames(stream)
+        finally:
+            stream['writing'] = False
+
+    def _write_frames(self, stream: dict[str, Any]) -> None:
+        tx: Pyjo.Transaction.HTTP.object = stream['tx']
+        res = tx.res
+        id = stream['id']
+        ref = weakref.ref(self)
+
+        # Response headers, with the status as a pseudo-header
+        if 'offset' not in stream:
+            res.fix_headers()
+            fields = [(':status', str(res.code or 404))]
+            fields += [
+                (name.lower(), value) for name, value in res.headers.to_list() if name.lower() not in _CONNECTION
+            ]
+            empty = tx.is_empty or res.code == 431
+            frames = Pyjo.HTTP2.Frame.split_headers(
+                id, self._encoder.encode(fields), max_size=self._max_frame_size, end_stream=empty
+            )
+            self._send(b''.join(frame.to_bytes() for frame in frames))
+            stream['offset'] = 0
+            stream['pending'] = b''
+            stream['unchunk'] = _Unchunk() if res.content.is_chunked else None
+            if empty:
+                return self._finish(stream)
+
+        # Response body, as much as the windows let through
+        if not len(stream['pending']):
+            chunk = res.get_body_chunk(stream['offset'])
+
+            # No content yet, the resume event comes when there is some
+            if chunk is None:
+                return
+            stream['offset'] += len(chunk)
+            if not len(chunk):
+                self._send(Pyjo.HTTP2.Frame.new(type=DATA, stream=id, flags=END_STREAM).to_bytes())
+                return self._finish(stream)
+            data = stream['unchunk'].parse(chunk) if stream['unchunk'] is not None else chunk
+            if stream['unchunk'] is not None and stream['unchunk'].finished:
+                stream['pending'], stream['last'] = data, True
+            else:
+                stream['pending'] = data
+
+        window = min(self._send_window, stream['send_window'])
+        if window <= 0 and len(stream['pending']):
+            return
+        pending = memoryview(stream['pending'])
+        data, stream['pending'] = pending[:window], pending[window:]
+        end = bool(stream.get('last')) and not len(stream['pending'])
+        frames = Pyjo.HTTP2.Frame.data_frames(id, data, self._max_frame_size, end_stream=end)
+        self._send_window -= len(data)
+        stream['send_window'] -= len(data)
+        if end:
+            self._send(frames)
+            return self._finish(stream)
+
+        # The next chunk once these are written, as the stream of the connection drains
+        def written(handle: Any) -> None:
+            if (this := ref()) is not None:
+                this._write(stream)
+
+        if len(stream['pending']):
+            return self._send(frames)
+        self._send(frames, written)
+
+    def _finish(self, stream: dict[str, Any]) -> None:
+        # The response has ended; a request that goes on is reset, so that the client stops sending it
+        stream['local'] = True
+        if not stream['remote']:
+            self._send(Pyjo.HTTP2.Frame.new(type=RST_STREAM, stream=stream['id'], error=NO_ERROR).to_bytes())
+        self._end(stream)
+
+
+# Chunked content without its framing, as in Pyjo.Server.FastCGI
+class _Unchunk:
+    def __init__(self) -> None:
+        self.finished = False
+        self._chunks: list[bytes] = []
+        self._parser = Pyjo.Content.Single.new()
+        self._parser.unsubscribe('read').on('read', self._read)
+        self._parser.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+
+    def _read(self, content: Pyjo.Content.Single.object, chunk: bytes) -> None:
+        self._chunks.append(chunk)
+
+    def parse(self, chunk: bytes) -> bytes:
+        self._parser.parse(chunk)
+        self.finished = self._parser.is_finished
+        chunks, self._chunks = self._chunks, []
+        return b''.join(chunks)
+
+
+new = Pyjo_Server_HTTP2.new
+object = Pyjo_Server_HTTP2
+HTTP2 = Pyjo_Server_HTTP2

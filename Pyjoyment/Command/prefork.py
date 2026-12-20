@@ -51,7 +51,8 @@ Pyjoyment.Command.prefork - Pre-fork command
                                            one or more trusted proxy addresses or
                                            networks
       -r, --requests <number>              Maximum number of requests per
-                                           keep-alive connection, defaults to 100
+                                           keep-alive connection, defaults to
+                                           100, and 1000 of HTTP/2
       -S, --shutdown-delay <seconds>       Time to keep serving after INT or TERM
                                            before shutting down gracefully,
                                            defaults to 0

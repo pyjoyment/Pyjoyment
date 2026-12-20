@@ -1,0 +1,526 @@
+import Pyjo.Exception
+import Pyjo.HTTP2.Frame
+import Pyjo.HTTP2.HPACK
+import Pyjo.IOLoop
+import Pyjo.JSON
+import Pyjo.Promise
+import Pyjo.Server.Daemon
+import Pyjoyment
+
+from Pyjo.HTTP2.Frame import (
+    COMPRESSION_ERROR,
+    CONTINUATION,
+    DATA,
+    END_HEADERS,
+    END_STREAM,
+    ENHANCE_YOUR_CALM,
+    FLOW_CONTROL_ERROR,
+    FRAME_SIZE_ERROR,
+    GOAWAY,
+    HEADERS,
+    MAX_WINDOW_SIZE,
+    NO_ERROR,
+    PING,
+    PREFACE,
+    PROTOCOL_ERROR,
+    REFUSED_STREAM,
+    RST_STREAM,
+    SETTINGS,
+    SETTINGS_INITIAL_WINDOW_SIZE,
+    SETTINGS_MAX_CONCURRENT_STREAMS,
+    SETTINGS_MAX_HEADER_LIST_SIZE,
+    WINDOW_UPDATE,
+)
+from Pyjo.Test import *
+
+import os
+import tempfile
+
+
+# Not in Mojolicious: HTTP/2 in the listen locations of Pyjo.Server.Daemon, which Mojolicious has no server for; the
+# client of the test writes the frames of RFC 9113 itself, with Pyjo.HTTP2.Frame and Pyjo.HTTP2.HPACK
+
+
+def frame(**options):
+    return Pyjo.HTTP2.Frame.new(**options).to_bytes()
+
+
+class Client:
+    # A connection to the server, on the event loop that the server runs on, which decodes the field blocks in their
+    # order, as HPACK has it, and gives back the windows of the DATA frames that it reads, unless it is told not to
+    def __init__(self, preface=True, update=True, **options):
+        self.buffer = bytearray()
+        self.frames = []
+        self.headers = {}
+        self.bodies = {}
+        self.closed = False
+        self.stream = None
+        self.update = update
+        self.encoder = Pyjo.HTTP2.HPACK.new()
+        self.decoder = Pyjo.HTTP2.HPACK.new()
+        self._block = None
+
+        # The windows of flow control that the server gives, of the connection and of each stream
+        self.window = 65535
+        self.windows = {}
+
+        @Pyjo.IOLoop.client(**options)
+        def connected(loop, err, stream):
+            if err:
+                raise Pyjo.Exception.new(err)
+            self.stream = stream
+            stream.on('read', lambda stream, chunk: self._read(chunk))
+            stream.on('close', lambda stream: setattr(self, 'closed', True))
+
+        self.wait(lambda: self.stream is not None)
+        if preface:
+            self.send(PREFACE + frame(type=SETTINGS))
+
+    def _read(self, chunk):
+        self.buffer += chunk
+        while (f := Pyjo.HTTP2.Frame.parse(self.buffer, max_size=2**24 - 1)) is not None:
+            self.frames.append(f)
+            if f.type in (HEADERS, CONTINUATION):
+                block = self._block = (self._block or b'') + f.data
+                if f.end_headers:
+                    self.headers.setdefault(f.stream, []).append(dict(self.decoder.decode(block)))
+                    self._block = None
+            elif f.type == WINDOW_UPDATE:
+                if f.stream:
+                    self.windows[f.stream] = self.windows.get(f.stream, 65535) + f.increment
+                else:
+                    self.window += f.increment
+            elif f.type == DATA:
+                self.bodies[f.stream] = self.bodies.get(f.stream, b'') + f.data
+                if self.update and f.length:
+                    self.send(frame(type=WINDOW_UPDATE, increment=f.length))
+                    self.send(frame(type=WINDOW_UPDATE, stream=f.stream, increment=f.length))
+
+    def wait(self, done, timeout=10):
+        # The event loop runs until the condition is true or the time is up
+        interval = Pyjo.IOLoop.recurring(0.01, lambda loop: None)
+        try:
+            for _ in range(int(timeout / 0.01)):
+                if done():
+                    return True
+                Pyjo.IOLoop.one_tick()
+            return bool(done())
+        finally:
+            Pyjo.IOLoop.remove(interval)
+
+    def send(self, data):
+        self.stream.write(data)
+        return self
+
+    def request(self, id, fields, body=None, end=True):
+        block = self.encoder.encode(fields)
+        frames = Pyjo.HTTP2.Frame.split_headers(id, block, end_stream=end and body is None)
+        self.send(b''.join(f.to_bytes() for f in frames))
+        if body is not None:
+            self.data(id, body, end)
+        return self
+
+    def data(self, id, body, end=True):
+        # DATA frames within the windows that the server gives, waiting for its WINDOW_UPDATE frames
+        offset = 0
+        while offset < len(body):
+            self.wait(lambda: min(self.window, self.windows.get(id, 65535)) > 0 or self.closed)
+            if self.closed:
+                return self
+            size = min(16384, self.window, self.windows.get(id, 65535), len(body) - offset)
+            self.window -= size
+            self.windows[id] = self.windows.get(id, 65535) - size
+            last = end and offset + size >= len(body)
+            self.send(frame(type=DATA, stream=id, flags=END_STREAM if last else 0, data=body[offset : offset + size]))
+            offset += size
+        if not body and end:
+            self.send(frame(type=DATA, stream=id, flags=END_STREAM))
+        return self
+
+    def get(self, id, path='/hello', headers=(), **options):
+        fields = [(':method', 'GET'), (':scheme', 'http'), (':authority', 'example.com'), (':path', path), *headers]
+        return self.request(id, fields, **options)
+
+    def ended(self, id):
+        return any(f.stream == id and (f.type == RST_STREAM or f.end_stream) for f in self.frames)
+
+    def response(self, id):
+        self.wait(lambda: self.ended(id))
+        headers = self.headers.get(id, [{}])[0]
+        return headers, self.bodies.get(id, b''), self.reset(id)
+
+    def reset(self, id):
+        return next((f.error for f in self.frames if f.type == RST_STREAM and f.stream == id), None)
+
+    def goaway(self):
+        self.wait(lambda: any(f.type == GOAWAY for f in self.frames) or self.closed)
+        return next((f for f in self.frames if f.type == GOAWAY), None)
+
+    def close(self):
+        if self.stream is not None:
+            self.stream.close()
+
+
+app = Pyjoyment.new()
+app.log.level = 'fatal'
+r = app.routes
+released = Pyjo.Promise.new()
+cancelled = []
+
+
+@r.get('/hello')
+def hello(c):
+    c.render(
+        json={
+            'method': c.req.method,
+            'url': c.req.url.to_abs().to_str(),
+            'version': c.req.version,
+            'cookie': c.req.headers.cookie,
+            'agent': c.req.headers.user_agent,
+            'remote': c.tx.remote_address,
+        }
+    )
+
+
+@r.post('/echo')
+def echo(c):
+    if c.req.is_limit_exceeded:
+        return c.render(text='Too large', status=413)
+    c.render(data=c.req.body, format='bin')
+
+
+@r.get('/big')
+def big(c):
+    c.render(data=bytes(range(256)) * 1200, format='bin')
+
+
+@r.get('/chunked')
+def chunked(c):
+    c.write_chunk(
+        b'one ', lambda c: c.write_chunk(b'two ', lambda c: c.write_chunk(b'three', lambda c: c.write_chunk(b'')))
+    )
+
+
+@r.get('/slow')
+def slow(c):
+    c.render_later()
+    Pyjo.IOLoop.timer(0.2, lambda loop: c.render(text='slow'))
+
+
+@r.get('/wait')
+async def wait_(c):
+    try:
+        await released
+        c.render(text='released')
+    finally:
+        cancelled.append(True)
+
+
+with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
+    port = daemon.start().ports()[0]
+
+    with subtest('Settings of the server'):
+        client = Client(port=port)
+        client.wait(lambda: any(f.type == SETTINGS and f.ack for f in client.frames))
+        first = client.frames[0]
+        is_ok(first.type, SETTINGS, 'first frame of the server is SETTINGS')
+        is_deeply_ok(
+            dict(first.settings),
+            {
+                SETTINGS_MAX_CONCURRENT_STREAMS: 100,
+                SETTINGS_INITIAL_WINDOW_SIZE: 1048576,
+                SETTINGS_MAX_HEADER_LIST_SIZE: 65536,
+            },
+            'settings',
+        )
+        client.send(frame(type=PING, data=b'pingpong'))
+        client.wait(lambda: any(f.type == PING for f in client.frames))
+        ping = next(f for f in client.frames if f.type == PING)
+        ok(ping.ack, 'PING acknowledged')
+        is_ok(ping.data, b'pingpong', 'same data')
+        client.close()
+
+    with subtest('GET'):
+        client = Client(port=port)
+        client.get(1, headers=[('user-agent', 'Pyjo'), ('cookie', 'a=1'), ('cookie', 'b=2')])
+        headers, body, reset = client.response(1)
+        is_ok(headers[':status'], '200', 'status')
+        is_ok(headers['content-type'], 'application/json;charset=UTF-8', 'content-type')
+        is_ok(headers['server'], 'Pyjoyment (Python)', 'server')
+        ok('connection' not in headers, 'no Connection')
+        is_deeply_ok(
+            Pyjo.JSON.decode_json(body),
+            {
+                'method': 'GET',
+                'url': 'http://example.com/hello',
+                'version': '2',
+                'cookie': 'a=1; b=2',
+                'agent': 'Pyjo',
+                'remote': '127.0.0.1',
+            },
+            'request',
+        )
+        is_ok(reset, None, 'not reset')
+
+        # HEAD, without a body
+        client.request(3, [(':method', 'HEAD'), (':scheme', 'http'), (':path', '/hello')])
+        headers, body, reset = client.response(3)
+        is_ok(headers[':status'], '200', 'status of HEAD')
+        is_ok(body, b'', 'no body')
+        client.close()
+
+    with subtest('Bodies'):
+        client = Client(port=port)
+        fields = [(':method', 'POST'), (':scheme', 'http'), (':path', '/echo')]
+        client.request(1, [*fields, ('content-length', '11')], body=b'Hello World')
+        is_ok(client.response(1)[1], b'Hello World', 'body with Content-Length')
+        body = os.urandom(200000)
+        client.request(3, fields, body=body)
+        headers, received, reset = client.response(3)
+        is_ok(headers[':status'], '200', 'status')
+        ok(received == body, 'body of 200000 octets without Content-Length, over the windows')
+        client.close()
+
+    with subtest('Responses over the windows'):
+        client = Client(port=port)
+        client.get(1, path='/big')
+        headers, body, reset = client.response(1)
+        is_ok(headers['content-length'], '307200', 'content-length')
+        ok(body == bytes(range(256)) * 1200, 'body of 307200 octets')
+        client.get(3, path='/chunked')
+        headers, body, reset = client.response(3)
+        is_ok(body, b'one two three', 'chunked content without its framing')
+        ok('transfer-encoding' not in headers, 'no Transfer-Encoding')
+        client.close()
+
+        # A client that does not give the windows back gets no more than they allow
+        client = Client(port=port, update=False)
+        client.get(1, path='/big')
+        client.wait(lambda: len(client.bodies.get(1, b'')) >= 65535, timeout=2)
+        client.wait(lambda: False, timeout=0.2)
+        is_ok(len(client.bodies.get(1, b'')), 65535, 'the initial window')
+        client.send(frame(type=WINDOW_UPDATE, increment=300000))
+        client.send(frame(type=WINDOW_UPDATE, stream=1, increment=300000))
+        headers, body, reset = client.response(1)
+        is_ok(len(body), 307200, 'the rest after WINDOW_UPDATE')
+        client.close()
+
+    with subtest('Streams at the same time'):
+        client = Client(port=port)
+        client.get(1, path='/slow')
+        client.get(3, path='/hello')
+        client.wait(lambda: client.ended(1) and client.ended(3))
+        ends = [f.stream for f in client.frames if f.end_stream]
+        is_deeply_ok(ends, [3, 1], 'the fast one first')
+        is_ok(client.bodies[1], b'slow', 'slow response')
+        client.close()
+
+    with subtest('Errors of the connection'):
+        for name, data, error in (
+            ('not SETTINGS first', PREFACE + frame(type=PING, data=bytes(8)), PROTOCOL_ERROR),
+            ('DATA on stream 0', PREFACE + frame(type=SETTINGS) + bytes.fromhex('000000000000000000'), PROTOCOL_ERROR),
+            (
+                'HEADERS on an even stream',
+                PREFACE + frame(type=SETTINGS) + frame(type=HEADERS, stream=2, flags=END_HEADERS, data=b'\x82'),
+                PROTOCOL_ERROR,
+            ),
+            (
+                'HPACK that is not valid',
+                PREFACE + frame(type=SETTINGS) + frame(type=HEADERS, stream=1, flags=END_HEADERS, data=b'\x80'),
+                COMPRESSION_ERROR,
+            ),
+            (
+                'frame too large',
+                PREFACE + frame(type=SETTINGS) + (16385).to_bytes(3, 'big') + bytes((0, 0)) + (1).to_bytes(4, 'big'),
+                FRAME_SIZE_ERROR,
+            ),
+            (
+                'field block interrupted',
+                PREFACE
+                + frame(type=SETTINGS)
+                + frame(type=HEADERS, stream=1, data=b'\x82')
+                + frame(type=PING, data=bytes(8)),
+                PROTOCOL_ERROR,
+            ),
+            (
+                'window of the connection over 2^31-1',
+                PREFACE + frame(type=SETTINGS) + frame(type=WINDOW_UPDATE, increment=MAX_WINDOW_SIZE),
+                FLOW_CONTROL_ERROR,
+            ),
+        ):
+            client = Client(port=port, preface=False)
+            client.send(data)
+            goaway = client.goaway()
+            is_ok(goaway and goaway.error, error, f'{name}: GOAWAY')
+            # The lambda runs in the iteration that makes it, in wait
+            ok(client.wait(lambda: client.closed), f'{name}: closed')  # noqa: B023
+
+        client = Client(port=port, preface=False)
+        client.send(b'GET / HTTP/1.1\r\nHost: example.com\r\n\r\n')
+        ok(client.wait(lambda: client.closed), 'not HTTP/2: closed')
+
+    with subtest('Errors of a stream'):
+        client = Client(port=port)
+        for id, fields in (
+            (1, [(':method', 'GET'), (':scheme', 'http')]),
+            (3, [(':method', 'GET'), (':scheme', 'http'), (':path', '/'), ('Upper', 'case')]),
+            (5, [(':method', 'GET'), (':scheme', 'http'), (':path', '/'), ('connection', 'close')]),
+            (7, [(':method', 'GET'), (':scheme', 'http'), (':path', '/'), ('te', 'gzip')]),
+            (9, [(':method', 'GET'), ('x', 'y'), (':path', '/'), (':scheme', 'http')]),
+        ):
+            client.request(id, fields)
+            is_ok(client.response(id)[2], PROTOCOL_ERROR, f'malformed request {id}')
+        client.request(
+            11, [(':method', 'POST'), (':scheme', 'http'), (':path', '/echo'), ('content-length', '5')], body=b'abc'
+        )
+        is_ok(client.response(11)[2], PROTOCOL_ERROR, 'Content-Length that the DATA frames do not match')
+        client.get(13, path='/slow', end=False)
+        client.send(frame(type=WINDOW_UPDATE, stream=13, increment=MAX_WINDOW_SIZE))
+        is_ok(client.response(13)[2], FLOW_CONTROL_ERROR, 'window of a stream over 2^31-1')
+        client.get(15)
+        is_ok(client.response(15)[0][':status'], '200', 'the connection goes on')
+        client.close()
+
+    with subtest('A request that is too large is answered at once'):
+        app.max_request_size = 1000
+        client = Client(port=port)
+        fields = [(':method', 'POST'), (':scheme', 'http'), (':path', '/echo'), ('content-length', '5000')]
+        client.request(1, fields, body=bytes(2000), end=False)
+        headers, body, reset = client.response(1)
+        is_ok(headers[':status'], '413', 'status')
+        is_ok(reset, NO_ERROR, 'the rest of the request stopped with RST_STREAM')
+        app.max_request_size = 16777216
+        client.close()
+
+    with subtest('A header list that is too large'):
+        client = Client(port=port)
+        client.get(1, headers=[('x-large', 'a' * 70000)])
+        client.wait(lambda: client.ended(1) or client.closed)
+        if client.headers.get(1):
+            is_ok(client.headers[1][0][':status'], '431', 'status')
+        else:
+            goaway = client.goaway()
+            is_ok(goaway and goaway.error, ENHANCE_YOUR_CALM, 'field block too large ends the connection')
+        client.close()
+        client = Client(port=port)
+        client.get(1, headers=[(f'x-header-{i}', 'a' * 100) for i in range(500)])
+        headers, body, reset = client.response(1)
+        is_ok(headers[':status'], '431', 'status of a list over SETTINGS_MAX_HEADER_LIST_SIZE')
+        client.get(3)
+        is_ok(client.response(3)[0][':status'], '200', 'the dynamic table goes on')
+        client.close()
+
+    with subtest('A reset stream cancels its action'):
+        cancelled.clear()
+        client = Client(port=port)
+        client.get(1, path='/wait')
+        client.wait(lambda: False, timeout=0.1)
+        client.send(frame(type=RST_STREAM, stream=1, error=0x8))
+        ok(client.wait(lambda: cancelled), 'action cancelled')
+        client.get(3)
+        is_ok(client.response(3)[0][':status'], '200', 'the connection goes on')
+        client.close()
+
+    with subtest('A closed connection cancels its actions'):
+        cancelled.clear()
+        client = Client(port=port)
+        client.get(1, path='/wait')
+        client.get(3, path='/wait')
+        client.wait(lambda: False, timeout=0.1)
+        client.close()
+        ok(client.wait(lambda: len(cancelled) == 2), 'both actions cancelled')
+
+    with subtest('1000 requests of a connection of HTTP/2 unless max_requests is set'):
+        client = Client(port=port)
+        for id in range(1, 400, 2):
+            client.get(id)
+        client.wait(lambda: all(client.ended(id) for id in range(1, 400, 2)))
+        is_ok(sum(1 for f in client.frames if f.end_stream), 200, '200 streams, over the 100 of HTTP/1.1')
+        is_ok(next((f for f in client.frames if f.type == GOAWAY), None), None, 'no GOAWAY')
+        client.close()
+
+    with subtest('Maximum number of streams'):
+        cancelled.clear()
+        client = Client(port=port)
+        for id in range(1, 203, 2):
+            client.get(id, path='/wait')
+        is_ok(client.response(201)[2], REFUSED_STREAM, 'stream 101 refused')
+        client.close()
+        client.wait(lambda: len(cancelled) == 100)
+
+    # Over the limit of the resets, before the one of the requests of a connection
+    daemon.max_requests = 10000
+
+    with subtest('Rapid Reset'):
+        client = Client(port=port)
+        for id in range(1, 410, 2):
+            client.get(id, path='/wait')
+            client.send(frame(type=RST_STREAM, stream=id, error=0x8))
+        goaway = client.goaway()
+        is_ok(goaway and goaway.error, ENHANCE_YOUR_CALM, 'GOAWAY')
+        client.close()
+
+    with subtest('MadeYouReset'):
+        client = Client(port=port)
+        for id in range(1, 410, 2):
+            client.get(id, path='/wait')
+            client.send(frame(type=WINDOW_UPDATE, stream=id, increment=0))
+        goaway = client.goaway()
+        is_ok(goaway and goaway.error, ENHANCE_YOUR_CALM, 'resets of the server count too')
+        client.close()
+
+    daemon.max_requests = None
+
+    with subtest('PING flood'):
+        client = Client(port=port)
+        client.send(frame(type=PING, data=bytes(8)) * 1100)
+        goaway = client.goaway()
+        is_ok(goaway and goaway.error, ENHANCE_YOUR_CALM, 'GOAWAY')
+        client.close()
+
+    with subtest('CONTINUATION flood'):
+        client = Client(port=port)
+        client.send(frame(type=HEADERS, stream=1, data=b'\x82') + frame(type=CONTINUATION, stream=1) * 200)
+        goaway = client.goaway()
+        is_ok(goaway and goaway.error, ENHANCE_YOUR_CALM, 'GOAWAY')
+        client.close()
+
+    with subtest('Maximum number of requests'):
+        daemon.max_requests = 2
+        client = Client(port=port)
+        client.get(1)
+        client.get(3)
+        goaway = client.goaway()
+        is_ok(goaway and goaway.error, NO_ERROR, 'GOAWAY without an error')
+        is_ok(goaway and goaway.last_stream, 3, 'last stream')
+        is_ok(client.response(3)[0][':status'], '200', 'the last stream is answered')
+        ok(client.wait(lambda: client.closed), 'closed after it')
+        daemon.max_requests = None
+
+    with subtest('Graceful stop'):
+        client = Client(port=port)
+        client.get(1, path='/slow')
+        client.wait(lambda: False, timeout=0.05)
+        Pyjo.IOLoop.singleton.emit('finish')
+        goaway = client.goaway()
+        is_ok(goaway and goaway.error, NO_ERROR, 'GOAWAY without an error')
+        is_ok(goaway and goaway.last_stream, 1, 'last stream')
+        is_ok(client.response(1)[1], b'slow', 'the stream in progress is answered')
+        ok(client.wait(lambda: client.closed), 'closed after it')
+
+    released.resolve()
+
+with subtest('UNIX domain socket'):
+    if not hasattr(__import__('socket'), 'AF_UNIX'):
+        plan(skip_all='UNIX domain sockets are required')
+    with tempfile.TemporaryDirectory() as dir:
+        path = os.path.join(dir, 'h2.sock')
+        url = 'h2c+unix://' + path.replace('/', '%2F')
+        with Pyjo.Server.Daemon.new(app=app, listen=[url], silent=True) as daemon:
+            daemon.start()
+            client = Client(path=path)
+            client.get(1)
+            is_ok(client.response(1)[0][':status'], '200', 'status')
+            client.close()
+
+done_testing()
