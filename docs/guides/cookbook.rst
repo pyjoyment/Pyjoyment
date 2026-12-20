@@ -2300,15 +2300,19 @@ The requests to the same host go as streams of one connection at the same
 time, the body of a request can stream as its response arrives, both ways at
 once, and an iterator of the content of a response, ``async for chunk in
 tx.res.content``, keeps the window of its stream until it takes the body.
-WebSockets and requests through a proxy of HTTP go over HTTP/1.1. The server
-of the application of a user agent speaks HTTP/2 too, for the tests of an
-application over HTTP/2.
+Requests through a proxy of HTTP go over HTTP/1.1. A WebSocket goes over a
+stream too, with the extended CONNECT of RFC 8441, to a URL ``h2c://`` or
+``h2://``, and to a URL ``wss://`` once the user agent has a connection of
+HTTP/2 to the host whose server takes it, as a browser does. The server of the
+application of a user agent speaks HTTP/2 too, for the tests of an application
+over HTTP/2, with its WebSockets.
 
 .. code-block:: python
 
     t = Pyjo.Test.Pyjo.new(app)
     t.ua.server.url('h2c')
     t.get_ok('/').status_is(200)
+    t.websocket_ok('/echo').send_ok('Hi!').message_ok().message_is('echo: Hi!').finish_ok()
 
 Non-blocking
 ~~~~~~~~~~~~

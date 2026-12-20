@@ -6,11 +6,12 @@ os.environ['PYJO_NO_NNR'] = os.environ['PYJO_NO_SOCKS'] = '1'
 import Pyjo.IOLoop
 import Pyjo.Promise
 import Pyjo.Server.Daemon
+import Pyjo.Server.HTTP2
 import Pyjo.Test.Pyjo
 import Pyjo.UserAgent
 
 from Pyjo.Test import *
-from Pyjoyment.Lite import app, get, post
+from Pyjoyment.Lite import app, get, post, websocket
 
 import time
 
@@ -70,6 +71,18 @@ async def bidi(c):
     async for chunk in c.req.content:
         c.write_chunk(chunk.upper())
     c.write_chunk(b'')
+
+
+@websocket('/ws')
+def ws(c):
+    c.on('message', lambda c, msg: c.finish(4000, 'bye') if msg == 'bye' else c.send(f'{msg} {c.req.version}'))
+    c.on('finish', lambda c, code, reason: events.append(('server', code)))
+
+
+@websocket('/ws/idle')
+def ws_idle(c):
+    c.inactivity_timeout(0.3)
+    c.on('message', lambda c, msg: None)
 
 
 @get('/forever')
@@ -285,6 +298,99 @@ with subtest('PYJO_ALPN'):
         port = daemon.start().ports()[0]
         is_ok(fetch(ua, f'https://127.0.0.1:{port}/hello').res.json('/version'), '2', 'HTTP/2')
     ua.close()
+
+
+def opened(ua, url):
+    # A WebSocket, or the error of its handshake
+    results = []
+    ua.websocket_p(url).then(results.append, results.append).wait()
+    return results[0]
+
+
+def roundtrip(ws, text):
+    messages = []
+    ws.once('message', lambda ws, msg: messages.append(msg))
+    ws.send(text)
+    wait(lambda: messages)
+    return messages[0] if messages else None
+
+
+def closes(ws):
+    codes = []
+    ws.on('finish', lambda ws, code, reason: codes.append((code, reason)))
+    return codes
+
+
+with subtest('WebSockets with the extended CONNECT of RFC 8441'):
+    events.clear()
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+    first = fetch(ua, url.clone().set(path='/hello'))
+    ws = opened(ua, url.clone().set(path='/ws'))
+    ok(ws.is_websocket, 'WebSocket')
+    is_ok((ws.handshake.res.code, ws.handshake.res.version), (101, '2'), 'handshake of HTTP/2 as the 101 of HTTP/1.1')
+    is_ok(ws.connection, first.connection, 'on the connection of the requests')
+    is_ok(roundtrip(ws, 'hello'), 'hello 2', 'message both ways')
+    other = opened(ua, url.clone().set(path='/ws'))
+    is_ok(roundtrip(other, 'other'), 'other 2', 'another WebSocket at the same time')
+    is_ok(fetch(ua, url.clone().set(path='/hello')).res.code, 200, 'a request at the same time')
+    is_ok(roundtrip(ws, 'again'), 'again 2', 'the first goes on')
+
+    # The close frame of the client, and the one of the server
+    codes = closes(ws)
+    ws.finish(1000)
+    ok(wait(lambda: codes and ('server', 1000) in events), 'closed by the client')
+    is_ok(codes[0][0], 1000, 'code of the client')
+    codes = closes(other)
+    other.send('bye')
+    ok(wait(lambda: codes), 'closed by the server')
+    is_deeply_ok(codes[0], (4000, 'bye'), 'code and reason of the server')
+    is_ok(fetch(ua, url.clone().set(path='/hello')).connection, first.connection, 'the connection goes on')
+
+    # The inactivity timeout of the stream of a WebSocket, which the server resets alone
+    idle = opened(ua, url.clone().set(path='/ws/idle'))
+    codes = closes(idle)
+    ok(wait(lambda: codes), 'idle WebSocket ended')
+    is_ok(codes[0][0], 1006, 'without a close frame')
+    is_ok(fetch(ua, url.clone().set(path='/hello')).connection, first.connection, 'the connection goes on')
+    is_ok(len(connections(ua)), 1, 'one connection')
+    ua.close()
+
+with subtest('A server of HTTP/2 without WebSockets'):
+    with patch.object(Pyjo.Server.HTTP2, 'SETTINGS_ENABLE_CONNECT_PROTOCOL', 0xF0):
+        with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
+            port = daemon.start().ports()[0]
+            ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+            is_ok(opened(ua, f'h2c://127.0.0.1:{port}/ws'), 'HTTP/2 server without WebSockets', 'handshake failed')
+            is_ok(fetch(ua, f'h2c://127.0.0.1:{port}/hello').res.code, 200, 'the requests go on')
+            ua.close()
+
+with subtest('WebSockets with ALPN on TLS'):
+    with Pyjo.Server.Daemon.new(
+        app=app, listen=['https://127.0.0.1?alpn=h2,http/1.1', 'h2://127.0.0.1'], silent=True
+    ) as daemon:
+        port, h2 = daemon.start().ports()
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True, alpn=['h2', 'http/1.1'])
+
+        # A connection of HTTP/1.1 of its own, without a connection of HTTP/2 to the server, as a browser has it
+        ws = opened(ua, f'wss://127.0.0.1:{port}/ws')
+        is_ok(ws.handshake.res.version, '1.1', 'HTTP/1.1 without a connection of HTTP/2')
+        is_ok(roundtrip(ws, 'hi'), 'hi 1.1', 'message')
+        ws.finish()
+
+        # A stream of the connection of HTTP/2 of the requests
+        tx = fetch(ua, f'https://127.0.0.1:{port}/hello')
+        is_ok(tx.res.json('/version'), '2', 'request of HTTP/2')
+        ws = opened(ua, f'wss://127.0.0.1:{port}/ws')
+        is_ok((ws.handshake.res.version, ws.connection), ('2', tx.connection), 'on the connection of HTTP/2')
+        is_ok(roundtrip(ws, 'hi'), 'hi 2', 'message')
+        ws.finish()
+
+        # Only HTTP/2 over TLS
+        ws = opened(ua, f'h2://127.0.0.1:{h2}/ws')
+        is_ok(ws.handshake.res.version, '2', 'h2:// of both sides')
+        is_ok(roundtrip(ws, 'hi'), 'hi 2', 'message')
+        ws.finish()
+        ua.close()
 
 Pyjo.IOLoop.remove(ticker)
 

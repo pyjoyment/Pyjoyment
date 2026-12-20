@@ -114,6 +114,16 @@ post({'data': b'plain nested too!'})
 
 t = Pyjo.Test.Pyjo.new()
 
+# Not in Mojolicious: the same tests over HTTP/2, with the extended CONNECT of RFC 8441, which
+# websocket_http2_lite_app.py runs them with
+HTTP2 = globals().get('HTTP2', False)
+if HTTP2:
+    t.ua.server.url('h2c')
+    with subtest('HTTP/2'):
+        t.websocket_ok('/echo').status_is(101).header_is('Upgrade', 'websocket')
+        is_ok(t.tx.handshake.res.version, '2', 'response of HTTP/2')
+        t.finish_ok()
+
 with subtest('Simple roundtrip'):
     t.websocket_ok('/echo').send_ok('hello').message_ok().message_is('echo: hello').finish_ok()
 
@@ -243,6 +253,10 @@ with subtest('Compressed message ("permessage-deflate")'):
     t.finish_ok().finished_ok(1005)
 
 with subtest('Timeout'):
+    # Not in Mojolicious: the inactivity timeout of a WebSocket of HTTP/2 is the one of its stream, as its connection has none
+    # while it has streams
+    if HTTP2:
+        plan(skip_all='the inactivity timeout of a stream of HTTP/2, which t/Pyjo/UserAgent_HTTP2.py tests')
     (
         t.websocket_ok('/timeout')
         .send_ok('timeout')
