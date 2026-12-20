@@ -39,15 +39,12 @@ def output(stream):
     return chunks
 
 
-if os.name == 'nt':
-    with subtest('Windows'):
-        child = Pyjo.IOLoop.ChildProcess.new().spawn([PYTHON, '-c', 'pass'])
-        events = run(child)
-        is_ok(events[0][0], 'error', 'error')
-        like_ok(str(events[0][1]), r'^Child processes need pipes that the reactor watches', 'right error')
-        is_ok(child.stdout, None, 'no output')
-    done_testing()
-    sys.exit()
+WINDOWS = os.name == 'nt'
+
+# Windows has no signals of POSIX, and kill terminates a process with the exit code 1, and Python does not start there
+# without SYSTEMROOT in its environment
+TERMINATED = (1, None) if WINDOWS else (None, signal.SIGTERM)
+SYSTEM = {'SYSTEMROOT': os.environ['SYSTEMROOT']} if WINDOWS else {}
 
 with subtest('Output and exit'):
     child = Pyjo.IOLoop.ChildProcess.new()
@@ -92,15 +89,17 @@ with subtest('Signals'):
     child = Pyjo.IOLoop.spawn([PYTHON, '-c', 'import time; time.sleep(10)'])
     child.on('spawn', lambda child: child.kill())
     events = run(child)
-    is_ok(events[-1], ('close', None, signal.SIGTERM), 'terminated')
-    is_ok(child.exit_code, None, 'no exit code')
-    is_ok(child.signal_code, signal.SIGTERM, 'right signal')
-    child = Pyjo.IOLoop.spawn(
-        [PYTHON, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(10)']
-    )
-    child.on('spawn', lambda child: child.kill(signal.SIGKILL))
-    events = run(child)
-    is_ok(events[-1], ('close', None, signal.SIGKILL), 'killed')
+    is_ok(events[-1], ('close', *TERMINATED), 'terminated')
+    is_ok((child.exit_code, child.signal_code), TERMINATED, 'right exit code and signal')
+    if WINDOWS:
+        skip('Windows has no SIGKILL', 1)
+    else:
+        child = Pyjo.IOLoop.spawn(
+            [PYTHON, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(10)']
+        )
+        child.on('spawn', lambda child: child.kill(signal.SIGKILL))
+        events = run(child)
+        is_ok(events[-1], ('close', None, signal.SIGKILL), 'killed')
 
 with subtest('Not found'):
     child = Pyjo.IOLoop.spawn(['/nonexistent/program'])
@@ -117,11 +116,13 @@ with subtest('Directory and environment'):
     child = Pyjo.IOLoop.spawn(
         [PYTHON, '-c', 'import os; print(os.getcwd()); print(os.environ.get("FOO"), "PATH" in os.environ)'],
         cwd=tmp,
-        env={'FOO': 'bar'},
+        env={'FOO': 'bar', **SYSTEM},
     )
     chunks = output(child.stdout)
     run(child)
-    is_deeply_ok(b''.join(chunks).decode().splitlines(), [tmp, 'bar False'], 'right directory and environment')
+    lines = b''.join(chunks).decode().splitlines()
+    ok(os.path.samefile(lines[0], tmp), 'right directory')
+    is_ok(lines[1], 'bar False', 'right environment')
 
 with subtest('Standard streams of stdio'):
     child = Pyjo.IOLoop.spawn(
@@ -181,14 +182,17 @@ with subtest('Pause the output'):
     is_ok(len(b''.join(chunks[1:])), 1000000, 'whole output')
 
 with subtest('Exit before the end of the output'):
-    # The shell exits at once, and its child keeps the output for a moment
-    child = Pyjo.IOLoop.spawn(['/bin/sh', '-c', 'sleep 0.3 & exit 0'])
-    times = {}
-    child.on('exit', lambda child, code, signal: times.setdefault('exit', time.monotonic()))
-    child.on('close', lambda child, code, signal: times.setdefault('close', time.monotonic()))
-    events = run(child)
-    is_deeply_ok([event[0] for event in events], ['spawn', 'exit', 'close'], 'right events')
-    ok(times['close'] - times['exit'] > 0.1, 'closed later')
+    if WINDOWS:
+        skip('a shell of POSIX', 2)
+    else:
+        # The shell exits at once, and its child keeps the output for a moment
+        child = Pyjo.IOLoop.spawn(['/bin/sh', '-c', 'sleep 0.3 & exit 0'])
+        times = {}
+        child.on('exit', lambda child, code, signal: times.setdefault('exit', time.monotonic()))
+        child.on('close', lambda child, code, signal: times.setdefault('close', time.monotonic()))
+        events = run(child)
+        is_deeply_ok([event[0] for event in events], ['spawn', 'exit', 'close'], 'right events')
+        ok(times['close'] - times['exit'] > 0.1, 'closed later')
 
 with subtest('Output read from the event spawn on'):
     # A program that writes at once, whose output the subscribers of the event spawn get whole
@@ -221,27 +225,69 @@ def background(detached, until):
 def alive(pid, timeout=5):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not running(pid):
             return False
         time.sleep(0.05)
     return True
 
 
-with subtest('Detached'):
-    # The shell alone, whose program keeps running, with the output, until it ends
-    child, ended, pid = background(False, 'exit')
-    is_deeply_ok(ended, [('exit', None, signal.SIGTERM)], 'terminated')
-    ok(alive(pid, 0.2), 'program of the shell alive')
-    os.kill(pid, signal.SIGKILL)
-    events = run(child)
-    is_ok(events[-1], ('close', None, signal.SIGTERM), 'closed once the program has ended')
+# Whether a process runs, where os.kill of Windows would terminate it, as Windows has no signal 0
+def running(pid):
+    if not WINDOWS:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+    import ctypes
 
-    # The process group of the shell, with its program
-    child, ended, pid = background(True, 'close')
-    is_ok(ended[0][0], 'close', 'closed')
-    ok(not alive(pid), 'program of the shell terminated too')
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    # SYNCHRONIZE, and WAIT_TIMEOUT of a process that has not ended
+    if not (handle := kernel32.OpenProcess(0x00100000, False, pid)):
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0x102
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+with subtest('Detached'):
+    if WINDOWS:
+        # The job of a process of Python, with the process that it starts, which kill terminates with it
+        code = (
+            'import subprocess, sys; p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"]); '
+            'print(p.pid, flush=True); p.wait()'
+        )
+        child = Pyjo.IOLoop.spawn([PYTHON, '-c', code], detached=True)
+        pids = []
+
+        def started(stream, chunk):
+            pids.append(int(chunk))
+            child.kill()
+
+        child.stdout.on('read', started)
+        events = run(child)
+        is_ok(events[-1], ('close', 1, None), 'closed')
+        ok(not alive(pids[0]), 'process that it started terminated too')
+    else:
+        # The shell alone, whose program keeps running, with the output, until it ends
+        child, ended, pid = background(False, 'exit')
+        is_deeply_ok(ended, [('exit', None, signal.SIGTERM)], 'terminated')
+        ok(alive(pid, 0.2), 'program of the shell alive')
+        os.kill(pid, signal.SIGKILL)
+        events = run(child)
+        is_ok(events[-1], ('close', None, signal.SIGTERM), 'closed once the program has ended')
+
+        # The process group of the shell, with its program
+        child, ended, pid = background(True, 'close')
+        is_ok(ended[0][0], 'close', 'closed')
+        ok(not alive(pid), 'program of the shell terminated too')
     ok(not Pyjo.IOLoop.ChildProcess.new().kill(), 'not spawned')
 
 with subtest('Promise'):
@@ -271,8 +317,7 @@ with subtest('Promise'):
     p = child.run_p([PYTHON, '-c', 'import time; time.sleep(10)'])
     child.on('spawn', lambda child: child.kill())
     p.then(lambda *values: results.extend(values)).wait()
-    is_ok(results[0], None, 'no exit code')
-    is_ok(child.signal_code, signal.SIGTERM, 'signal')
+    is_ok((results[0], child.signal_code), TERMINATED, 'exit code and signal')
 
     # Rejected
     errors = []
@@ -290,39 +335,45 @@ with subtest('Promise'):
     is_deeply_ok(results, [(0, b'coroutine')], 'awaited')
 
 with subtest('The child of a fork leaves the processes of its parent'):
-    script = 'import sys, time; time.sleep(0.5); print("parent"); sys.stdout.flush()'
-    child = Pyjo.IOLoop.ChildProcess.new().spawn([PYTHON, '-c', script])
-    chunks = output(child.stdout)
-    pid = os.fork()
-    if pid == 0:
-        code = 1
-        try:
-            # The event loop of the child runs while the process of its parent writes and exits
-            left = []
-            for name in ('spawn', 'exit', 'close'):
-                child.on(name, lambda child, *args, name=name: left.append(name))
-            Pyjo.IOLoop.timer(1, lambda loop: loop.stop())
-            Pyjo.IOLoop.start()
-            code = 0 if not left and not chunks and child.pid is None and not child.kill() else 1
-        finally:
-            sys.stdout.flush()
-            os._exit(code)
-    events = run(child)
-    _, status = os.waitpid(pid, 0)
-    is_ok(os.waitstatus_to_exitcode(status), 0, 'no events, output, process id or signal in the child of the fork')
-    is_deeply_ok(events, [('spawn',), ('exit', 0, None), ('close', 0, None)], 'the events in the parent')
-    is_ok(b''.join(chunks).strip(), b'parent', 'the output in the parent')
+    if not hasattr(os, 'fork'):
+        skip('no fork', 3)
+    else:
+        script = 'import sys, time; time.sleep(0.5); print("parent"); sys.stdout.flush()'
+        child = Pyjo.IOLoop.ChildProcess.new().spawn([PYTHON, '-c', script])
+        chunks = output(child.stdout)
+        pid = os.fork()
+        if pid == 0:
+            code = 1
+            try:
+                # The event loop of the child runs while the process of its parent writes and exits
+                left = []
+                for name in ('spawn', 'exit', 'close'):
+                    child.on(name, lambda child, *args, name=name: left.append(name))
+                Pyjo.IOLoop.timer(1, lambda loop: loop.stop())
+                Pyjo.IOLoop.start()
+                code = 0 if not left and not chunks and child.pid is None and not child.kill() else 1
+            finally:
+                sys.stdout.flush()
+                os._exit(code)
+        events = run(child)
+        _, status = os.waitpid(pid, 0)
+        is_ok(os.waitstatus_to_exitcode(status), 0, 'no events, output, process id or signal in the child of the fork')
+        is_deeply_ok(events, [('spawn',), ('exit', 0, None), ('close', 0, None)], 'the events in the parent')
+        is_ok(b''.join(chunks).strip(), b'parent', 'the output in the parent')
 
 with subtest('The child of a fork closes the pipes of a process whose event loop is gone'):
-    loop = Pyjo.IOLoop.new()
-    child = loop.spawn([PYTHON, '-c', 'pass'])
-    del loop
-    gc.collect()
-    pid = os.fork()
-    if pid == 0:
-        os._exit(0 if all(stream.handle is None for stream in (child.stdin, child.stdout, child.stderr)) else 1)
-    _, status = os.waitpid(pid, 0)
-    is_ok(os.waitstatus_to_exitcode(status), 0, 'no pipes in the child of the fork')
+    if not hasattr(os, 'fork'):
+        skip('no fork', 1)
+    else:
+        loop = Pyjo.IOLoop.new()
+        child = loop.spawn([PYTHON, '-c', 'pass'])
+        del loop
+        gc.collect()
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0 if all(stream.handle is None for stream in (child.stdin, child.stdout, child.stderr)) else 1)
+        _, status = os.waitpid(pid, 0)
+        is_ok(os.waitstatus_to_exitcode(status), 0, 'no pipes in the child of the fork')
 
 with subtest('Event loop'):
     loop = Pyjo.IOLoop.new()

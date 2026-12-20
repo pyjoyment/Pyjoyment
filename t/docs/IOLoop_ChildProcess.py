@@ -10,8 +10,10 @@ import sys
 from contextlib import redirect_stdout
 
 
-if os.name == 'nt':
-    plan(skip_all='child processes need pipes that the reactor watches, which Windows does not have')
+# Windows has no signals of POSIX, and kill terminates a process with the exit code 1, and Python does not start there
+# without SYSTEMROOT in its environment
+TERMINATED = (1, None) if os.name == 'nt' else (None, signal.SIGTERM)
+SYSTEM = {'SYSTEMROOT': os.environ['SYSTEMROOT']} if os.name == 'nt' else {}
 
 # The programs of the examples, as Python, which every system of the tests has, with one write of the whole line, as
 # print writes the end of the line apart when the output is not buffered
@@ -82,7 +84,7 @@ with subtest('error'):
         child.on('error', lambda child, err: (print(f'Error: {err}'), child.reactor.stop()))
         child.spawn(['/nonexistent/program'])
         child.reactor.start()
-    like_ok(stdout.getvalue(), r'^Error: .*No such file or directory', 'error')
+    like_ok(stdout.getvalue(), r'^Error: .*(No such file or directory|cannot find the file)', 'error')
 
 with subtest('exit'):
     with redirect_stdout(io.StringIO()) as stdout:
@@ -130,7 +132,7 @@ with subtest('signal_code'):
     is_ok(signal_, None, 'no signal')
     child.on('spawn', lambda child: child.kill())
     wait(child)
-    is_ok(child.signal_code, signal.SIGTERM, 'signal')
+    is_ok((child.exit_code, child.signal_code), TERMINATED, 'signal')
 
 with subtest('stderr'):
     child = Pyjo.IOLoop.ChildProcess.new().spawn([sys.executable, '-c', 'import sys; sys.stderr.write("oops")'])
@@ -158,18 +160,21 @@ with subtest('stdout'):
     child.stdout.on('timeout', lambda stream: child.kill())
     child.stdout.timeout = 0.1
     wait(child)
-    is_ok(child.signal_code, signal.SIGTERM, 'killed')
+    is_ok((child.exit_code, child.signal_code), TERMINATED, 'killed')
 
 with subtest('kill'):
     child = Pyjo.IOLoop.ChildProcess.new().spawn([sys.executable, '-c', 'import time; time.sleep(10)'])
     boolean = child.kill()
     ok(boolean, 'running')
     wait(child)
-    child = Pyjo.IOLoop.ChildProcess.new().spawn([sys.executable, '-c', 'import time; time.sleep(10)'])
-    boolean = child.kill(signal.SIGKILL)
-    ok(boolean, 'running')
-    wait(child)
-    is_ok(child.signal_code, signal.SIGKILL, 'killed')
+    if os.name == 'nt':
+        skip('Windows has no SIGKILL', 2)
+    else:
+        child = Pyjo.IOLoop.ChildProcess.new().spawn([sys.executable, '-c', 'import time; time.sleep(10)'])
+        boolean = child.kill(signal.SIGKILL)
+        ok(boolean, 'running')
+        wait(child)
+        is_ok(child.signal_code, signal.SIGKILL, 'killed')
 
 with subtest('run_p'):
     import Pyjo.Promise
@@ -201,18 +206,21 @@ with subtest('spawn'):
     child = child.spawn(
         [sys.executable, '-c', 'import os; print(os.environ["REDIRECT_STATUS"])'],
         cwd='/',
-        env={'REDIRECT_STATUS': '200'},
+        env={'REDIRECT_STATUS': '200', **SYSTEM},
     )
     chunks = []
     child.stdout.on('read', lambda stream, chunk: chunks.append(chunk))
     wait(child)
     is_ok(b''.join(chunks).strip(), b'200', 'environment')
-    child = Pyjo.IOLoop.ChildProcess.new()
-    child = child.spawn([sys.executable, '-c', 'import os; print(os.getsid(0) == os.getpid())'], detached=True)
-    chunks = []
-    child.stdout.on('read', lambda stream, chunk: chunks.append(chunk))
-    wait(child)
-    is_ok(b''.join(chunks).strip(), b'True', 'session of its own')
+    if os.name == 'nt':
+        skip('Windows has no sessions', 1)
+    else:
+        child = Pyjo.IOLoop.ChildProcess.new()
+        child = child.spawn([sys.executable, '-c', 'import os; print(os.getsid(0) == os.getpid())'], detached=True)
+        chunks = []
+        child.stdout.on('read', lambda stream, chunk: chunks.append(chunk))
+        wait(child)
+        is_ok(b''.join(chunks).strip(), b'True', 'session of its own')
     child = Pyjo.IOLoop.ChildProcess.new()
     child = child.spawn([sys.executable, '-c', 'print("ok")'], stdio=['inherit', 'pipe', 'inherit'])
     chunks = []

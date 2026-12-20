@@ -13,9 +13,6 @@ import sys
 import time
 
 
-if os.name == 'nt':
-    plan(skip_all='child processes need pipes that the reactor watches, which Windows does not have')
-
 app.log.level = 'fatal'
 
 app.routes.any('/', {'text': '<html><head><title>Mojolicious</title></head></html>'})
