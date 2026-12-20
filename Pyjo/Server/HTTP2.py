@@ -65,7 +65,13 @@ attacks on HTTP/2: :attr:`~Pyjo_Server_HTTP2.max_streams` at the same time,
 counted until their transactions end and not until their streams close, so that
 a client that makes the server reset its streams does not get around them, the
 size and the frames of a field block, the streams that are reset and the frames
-of control in a period, and the windows, whose overflow ends the connection.
+of control in a period, and the windows, whose overflow ends the connection. A
+stream that makes no progress for the inactivity timeout of its connection,
+neither data of the request nor of the response, is reset with ``CANCEL``, as
+of a client that keeps the window of a response closed and its connection alive
+with other frames, and the timeout that an action sets, as
+``c.inactivity_timeout(300)`` for a long poll, applies to the streams of the
+connection until they end.
 
 A connection ends with GOAWAY when the server stops gracefully, after the
 streams in progress, and after
@@ -92,6 +98,7 @@ import Pyjo.HTTP2.HPACK
 import Pyjo.Transaction.HTTP
 
 from Pyjo.HTTP2.Frame import (
+    CANCEL,
     CONTINUATION,
     DATA,
     END_STREAM,
@@ -230,6 +237,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._decoder = Pyjo.HTTP2.HPACK.new(max_header_list_size=self.max_header_list_size)
         self._encoder = Pyjo.HTTP2.HPACK.new()
         self._counts: dict[str, list[float]] = {}
+        self._timer: str | None = None
 
         # The flow control: what the client lets the server send, and what the server lets the client send
         self._send_window = _WINDOW
@@ -268,6 +276,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._closing = True
         if (daemon := self._daemon()) is not None:
             daemon.ioloop.unsubscribe('finish', self._finished)
+        self._unwatch()
         for stream in list(self._streams.values()):
             self._end(stream)
 
@@ -405,6 +414,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if frame.length > stream['recv_window']:
             return self._reset(frame.stream, FLOW_CONTROL_ERROR, f'DATA frame over the window of stream {frame.stream}')
         stream['recv_window'] -= frame.length
+        if frame.length:
+            stream['active'] = time.monotonic()
 
         # The data of the stream waits for the end of the chunk, and its end too, after it
         stream.setdefault('inbox', []).append(frame.data)
@@ -443,6 +454,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if self._goaway and not self._streams:
             return self._close()
         if not self._streams and (daemon := self._daemon()) is not None:
+            self._unwatch()
             if (handle := daemon.ioloop.stream(self.id)) is not None:
                 handle.timeout = daemon.keep_alive_timeout
 
@@ -543,12 +555,16 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             'received': 0,
             'recv_window': _STREAM_WINDOW,
             'send_window': self._initial_window,
+            'active': time.monotonic(),
         }
-        self._streams[id] = stream
-        tx = stream['tx'] = self._build_tx(daemon)
-        handle = daemon.ioloop.stream(self.id)
-        if handle is not None:
+
+        # The connection that was kept alive waits for its streams, which the timeout that an action sets, as for a
+        # long poll, applies to until they end
+        if not self._streams and (handle := daemon.ioloop.stream(self.id)) is not None:
             handle.timeout = daemon.inactivity_timeout
+        self._streams[id] = stream
+        self._watch(daemon)
+        tx = stream['tx'] = self._build_tx(daemon)
 
         if too_large:
             tx.res.code = 431
@@ -706,6 +722,37 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if (daemon := self._daemon()) is not None:
             daemon.app.log.trace(message)
 
+    # The streams that make no progress for the timeout of the connection are reset, as of a client that keeps the window
+    # of a response closed and the connection alive with other frames, which the timeout of the connection does not see
+    def _idle(self) -> None:
+        if (daemon := self._daemon()) is None or (handle := daemon.ioloop.stream(self.id)) is None:
+            return
+        if not (timeout := handle.timeout):
+            return
+        now = time.monotonic()
+        for stream in list(self._streams.values()):
+            if now - stream['active'] >= timeout:
+                self._trace(f'Inactivity timeout of stream {stream["id"]} (see FAQ for more)')
+                self._send(Pyjo.HTTP2.Frame.new(type=RST_STREAM, stream=stream['id'], error=CANCEL).to_bytes())
+                self._end(stream)
+
+    def _unwatch(self) -> None:
+        if (timer := self._timer) is not None:
+            self._timer = None
+            if (daemon := self._daemon()) is not None:
+                daemon.ioloop.remove(timer)
+
+    def _watch(self, daemon: 'Pyjo.Server.Daemon.object') -> None:
+        if self._timer is not None or not daemon.inactivity_timeout:
+            return
+        ref = weakref.ref(self)
+
+        def idle(loop: Any) -> None:
+            if (this := ref()) is not None:
+                this._idle()
+
+        self._timer = daemon.ioloop.recurring(min(1.0, daemon.inactivity_timeout / 4), idle)
+
     def _window_update(self, frame: Pyjo.HTTP2.Frame.object) -> None:
         if not frame.stream:
             self._send_window += frame.increment
@@ -754,6 +801,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             )
             self._send(b''.join(frame.to_bytes() for frame in frames))
             stream['offset'] = 0
+            stream['active'] = time.monotonic()
             stream['pending'] = b''
             stream['unchunk'] = _Unchunk() if res.content.is_chunked else None
             if empty:
@@ -785,6 +833,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         frames = Pyjo.HTTP2.Frame.data_frames(id, data, self._max_frame_size, end_stream=end)
         self._send_window -= len(data)
         stream['send_window'] -= len(data)
+        if len(data):
+            stream['active'] = time.monotonic()
         if end:
             self._send(frames)
             return self._finish(stream)

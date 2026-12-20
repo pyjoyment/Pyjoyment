@@ -234,6 +234,14 @@ the cases that it leaves out with the reason, as the keywords that the
 validation does not support, and fails when a case that it leaves out passes,
 so that a newer suite tells what the list can lose.
 
+The decoder of `Pyjo.HTTP2.HPACK` reads the corpus of hpack-test-case, the
+header lists that the encoders of other implementations wrote, and its encoder
+writes the ones of `raw-data` again, in `t/Pyjo/HTTP2_HPACK_suite.py`. npm
+installs no repository without `package.json`, which the corpus has not, and
+the repository would keep 28 MB of it, so the test downloads the archive of a
+commit of the corpus from GitHub, with `TEST_ONLINE`, and reads it in memory;
+the corpus has not changed for years, so the commit is pinned in the test.
+
 uWSGI is the package `uwsgi`, built from its source with a C compiler, as the
 wheels of `pyuwsgi` have no plugin `cgi`. `extra-build-variables` in
 `pyproject.toml` builds the plugin into it with `UWSGI_EMBED_PLUGINS=cgi`, and
