@@ -8,10 +8,11 @@ name: Docker Smoke Test
 # with the runtime client of Pyjoyment, and in an image of "generate dockerfile
 # --target lambda" and in the ZIP files of "generate lambda-zip" under the
 # emulator of the Runtime API, a Lite script that speaks FastCGI to Caddy in
-# front of it, a Lite script that speaks HTTP/2 to Caddy and to h2spec, and a
-# Lite script in the manifests of "generate kubernetes" on a cluster of kind.
-# The weekly run catches a change of the images of Python, uv, AWS Lambda,
-# Caddy and Go, and of the builds of Python that uv installs.
+# front of it, a Lite script that speaks HTTP/2 to curl and h2spec, and to
+# Caddy in front of it, and a Lite script in the manifests of "generate
+# kubernetes" on a cluster of kind. The weekly run catches a change of the
+# images of Python, uv, AWS Lambda, Caddy and Go, and of the builds of Python
+# that uv installs.
 on:
   push:
     branches:
@@ -70,6 +71,7 @@ jobs:
           - lambda-zip
           - fastcgi
           - h2c
+          - h2c-caddy
           - kubernetes
 
     runs-on: ubuntu-26.04-arm

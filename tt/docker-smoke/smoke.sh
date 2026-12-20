@@ -5,7 +5,7 @@
 # options that follow the variant, as its formatters. The only entry point of
 # the workflow Docker Smoke Test.
 #
-# Usage: tt/docker-smoke/smoke.sh app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|kubernetes [OPTION...]
+# Usage: tt/docker-smoke/smoke.sh app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|h2c-caddy|kubernetes [OPTION...]
 #
 #   app           generate app, run as python -m MyApp, with --user app
 #   lite          generate lite-app, with generate pyproject
@@ -21,7 +21,9 @@
 #                 Runtime API
 #   fastcgi       generate lite-app, listening for FastCGI, behind Caddy
 #   h2c           generate lite-app, listening for HTTP/2 with prior knowledge,
-#                 behind Caddy, checked by h2spec
+#                 requested by curl, checked by h2spec
+#   h2c-caddy     the same behind Caddy, with requests of many connections and
+#                 bodies larger than the windows of HTTP/2
 #   kubernetes    generate lite-app, in the manifests of generate kubernetes,
 #                 dev with a ConfigMap, dev with --host-path and prod, on a
 #                 cluster of kind of its own
@@ -31,7 +33,7 @@
 
 set -euo pipefail
 
-variant=${1:?Usage: $0 app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|kubernetes}
+variant=${1:?Usage: $0 app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|h2c-caddy|kubernetes}
 dir=$(cd "$(dirname "$0")" && pwd)
 
 [[ ${variant} =~ ^[a-z0-9-]+$ && -x ${dir}/${variant}.sh ]] || {

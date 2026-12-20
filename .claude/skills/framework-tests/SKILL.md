@@ -279,11 +279,14 @@ variant
 whose image `Dockerfile.caddy` pins, so that Renovate bumps it, and checks the
 pages through Caddy, its variant `h2c` runs the same script listening for
 HTTP/2 with prior knowledge, with `PYJO_LISTEN=h2c://`, which curl requests
-directly, behind the same Caddy with `Caddyfile.h2c`, whose
-`reverse_proxy h2c://` speaks HTTP/2 to it, and checks it with h2spec, which
-`Dockerfile.h2spec` builds from its source, as its image and its releases are
-for x86-64 only, of the version of its `ARG`, which Renovate bumps from the
-comment before it, and its variant `kubernetes` runs a Lite script with the
+directly, and checks it with h2spec, which `Dockerfile.h2spec` builds from its
+source, as its image and its releases are for x86-64 only, of the version of
+its `ARG`, which Renovate bumps from the comment before it, its variant
+`h2c-caddy` runs it behind the same Caddy with `Caddyfile.h2c`, whose
+`reverse_proxy h2c://` multiplexes the requests of many connections of curl
+`--parallel` on its connections of HTTP/2 to the application, with responses
+and requests larger than the windows of a stream and of the connection, which
+routes of its own add to the script, and its variant `kubernetes` runs a Lite script with the
 plugin Health in the manifests of `generate kubernetes` on a cluster of kind of
 its own, with a kubeconfig of its own, which the node of `KIND_NODE_IMAGE` of
 the workflow mounts the temporary directory of: `dev` with the application in
