@@ -9,6 +9,7 @@ import Pyjo.Server.Daemon
 import Pyjoyment
 
 from Pyjo.HTTP2.Frame import (
+    CANCEL,
     COMPRESSION_ERROR,
     CONTINUATION,
     DATA,
@@ -36,6 +37,7 @@ from Pyjo.Test import *
 
 import os
 import tempfile
+import time
 
 
 # Not in Mojolicious: HTTP/2 in the listen locations of Pyjo.Server.Daemon, which Mojolicious has no server for; the
@@ -207,6 +209,13 @@ def chunked(c):
 def slow(c):
     c.render_later()
     Pyjo.IOLoop.timer(0.2, lambda loop: c.render(text='slow'))
+
+
+@r.get('/poll')
+def poll(c):
+    c.inactivity_timeout(5)
+    c.render_later()
+    Pyjo.IOLoop.timer(0.8, lambda loop: c.render(text='polled'))
 
 
 @r.get('/wait')
@@ -575,6 +584,37 @@ with subtest('ALPN h2 on TLS'):
         response = http1(port, tls_alpn=['h2', 'http/1.1'], **tls)
         is_ok(response['protocol'], None, 'no ALPN without alpn')
         like_ok(response['data'], rb'^HTTP/1\.1 200 OK\r\n', 'HTTP/1.1')
+
+with subtest('Inactivity timeout of each stream'):
+    with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], inactivity_timeout=0.4, silent=True) as daemon:
+        port = daemon.start().ports()[0]
+
+        # A client that keeps the window of its response closed, and the connection alive with PING frames
+        client = Client(port=port, preface=False)
+        client.send(PREFACE + frame(type=SETTINGS, settings=[(SETTINGS_INITIAL_WINDOW_SIZE, 0)]))
+        client.get(1, path='/big')
+        start = time.monotonic()
+        while not client.ended(1) and time.monotonic() - start < 5:
+            client.send(frame(type=PING, data=bytes(8)))
+            client.wait(lambda: client.ended(1), timeout=0.1)
+        headers, body, error = client.response(1)
+        is_ok(headers.get(':status'), '200', 'headers of the response')
+        is_ok(body, b'', 'no data in a closed window')
+        is_ok(error, CANCEL, 'stream reset')
+        ok(not client.closed, 'the connection goes on')
+        client.close()
+
+        # The timeout that an action sets, for a long poll, applies to the streams of its connection, also after
+        # another stream
+        client = Client(port=port)
+        client.get(1, path='/poll')
+        client.wait(lambda: False, timeout=0.1)
+        client.get(3)
+        is_ok(client.response(3)[0][':status'], '200', 'another stream')
+        headers, body, error = client.response(1)
+        is_ok(body, b'polled', 'long poll answered')
+        is_ok(error, None, 'not reset')
+        client.close()
 
 with subtest('UNIX domain socket'):
     if not hasattr(__import__('socket'), 'AF_UNIX'):
