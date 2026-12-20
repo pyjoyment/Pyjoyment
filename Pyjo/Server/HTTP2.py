@@ -857,6 +857,20 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         # WebSocket, whose handshake succeeds with a 101, as of HTTP/1.1, which the stream answers with a 200
         if stream.get('websocket') and tx.req.is_handshake:
             ws = stream['ws'] = Pyjo.Transaction.WebSocket.new(handshake=tx)
+
+            # The inactivity timeout and the abort of the WebSocket are the ones of its stream, also as its action sets
+            # them before the response of its handshake
+            def abort(ws: Any) -> None:
+                if (this := ref()) is not None:
+                    this._abort(stream)
+
+            def inactivity_timeout(ws: Any) -> None:
+                if (this := ref()) is not None and not stream.get('ended'):
+                    stream['active'] = time.monotonic()
+                    this._watch()
+
+            ws.on('abort', abort)
+            ws.on('inactivity_timeout', inactivity_timeout)
             daemon.emit('request', server_handshake(ws))
 
         # HTTP
@@ -1108,19 +1122,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             if (this := ref()) is not None:
                 this._write(stream)
 
-        def abort(ws: Any) -> None:
-            if (this := ref()) is not None:
-                this._abort(stream)
-
-        def inactivity_timeout(ws: Any) -> None:
-            if (this := ref()) is not None and not stream.get('ended'):
-                stream['active'] = time.monotonic()
-                this._watch()
-
         stream['resume'] = resume
         ws.on('resume', resume)
-        ws.on('abort', abort)
-        ws.on('inactivity_timeout', inactivity_timeout)
         self._watch()
         if early := stream.pop('early', b''):
             ws.server_read(early)
