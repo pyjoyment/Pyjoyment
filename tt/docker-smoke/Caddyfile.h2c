@@ -6,3 +6,14 @@
 :8080 {
 	reverse_proxy h2c://app:3000
 }
+
+# HTTP/2 over TLS, without the fallback to HTTP/1.1, to the built-in
+# certificate of the application
+:8081 {
+	reverse_proxy https://app:3443 {
+		transport http {
+			versions 2
+			tls_insecure_skip_verify
+		}
+	}
+}
