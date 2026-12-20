@@ -327,6 +327,14 @@ with subtest('to_bytes'):
     data = msg.to_bytes()
     is_ok(data, b'GET / HTTP/1.1\x0d\x0aHost: \x0d\x0a\x0d\x0a', 'message')
 
+with subtest('trailers'):
+    msg = Pyjo.Message.Request.new()
+    trailers = msg.trailers
+    isa_ok(trailers, Pyjo.Headers.object, 'trailers')
+
+    trailers = msg.content.trailers
+    ok(trailers is msg.trailers, 'longer version')
+
 with subtest('upload'):
     msg = Pyjo.Message.Request.new()
     msg.parse(UPLOAD)

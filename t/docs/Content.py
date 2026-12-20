@@ -148,6 +148,16 @@ with subtest('headers'):
     content.headers = Pyjo.Headers.new()
     ok(content.headers is not headers, 'set')
 
+with subtest('trailers'):
+    content = Pyjo.Content.Single.new()
+    trailers = content.trailers
+    isa_ok(trailers, Pyjo.Headers.object, 'default')
+    content.trailers.header('Grpc-Status', '0')
+    content.write_chunk(b'')
+    like_ok(content.get_body_chunk(0), rb'0\x0d\x0aGrpc-Status: 0\x0d\x0a\x0d\x0a\Z', 'last chunk')
+    content.trailers = Pyjo.Headers.new()
+    ok(content.trailers is not trailers, 'set')
+
 with subtest('body_contains'):
     content = Pyjo.Content.Single.new()
     content.asset.add_chunk(b'foo bar baz')

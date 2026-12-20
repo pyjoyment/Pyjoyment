@@ -719,6 +719,20 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         # Renamed from Mojolicious: to_string, as the message is rendered as bytes
         return self.build_start_line() + self.build_headers() + self.build_body()
 
+    # Not in Mojolicious: the trailing headers apart
+    @property
+    def trailers(self) -> Pyjo.Headers.object:
+        """::
+
+            trailers = msg.trailers
+
+        Message trailers, usually a :mod:`Pyjo.Headers` object. ::
+
+            # Longer version
+            trailers = msg.content.trailers
+        """
+        return self.content.trailers
+
     def upload(self, name: str) -> Pyjo.Upload.object | None:
         """::
 

@@ -172,6 +172,17 @@ def too_long(c):
     c.write(b'Waiting forever!')
 
 
+# Not in Mojolicious: trailing headers after the last chunk
+@get('/trailers')
+def trailers(c):
+    def end(c):
+        c.res.trailers.header('Grpc-Status', '0')
+        c.write_chunk(b'')
+
+    c.res.headers.trailer = 'Grpc-Status'
+    c.write_chunk(b'one ', lambda c: c.write_chunk(b'two', end))
+
+
 t = Pyjo.Test.Pyjo.new()
 
 with subtest('Stream without delay and finish'):
@@ -376,6 +387,12 @@ with subtest('Rendering of template'):
         collect()
     ok(not stash.get('writing'), 'finish event timing is right')
     ok(stash.get('destroyed'), 'controller has been destroyed')
+
+# Not in Mojolicious: trailing headers after the last chunk
+with subtest('Trailing headers'):
+    t.get_ok('/trailers').status_is(200).header_is('Trailer', 'Grpc-Status').content_is('one two')
+    is_ok(t.tx.res.trailers.header('Grpc-Status'), '0', 'trailing header')
+    is_ok(t.tx.res.headers.header('Grpc-Status'), '0', 'merged into the headers')
 
 with subtest('Request timeout'):
     t.ua.request_timeout = 0.5
