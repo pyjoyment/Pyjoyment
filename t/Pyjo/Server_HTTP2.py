@@ -447,8 +447,15 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         for id in range(1, 203, 2):
             client.get(id, path='/wait')
         is_ok(client.response(201)[2], REFUSED_STREAM, 'stream 101 refused')
+
+        # A stream that the server resets, as of MadeYouReset, frees its slot with the cancellation of its action
+        client.send(frame(type=WINDOW_UPDATE, stream=1, increment=0))
+        ok(client.wait(lambda: client.reset(1) == PROTOCOL_ERROR and cancelled), 'action of the reset stream cancelled')
+        client.get(203, path='/wait')
+        client.wait(lambda: False, timeout=0.1)
+        is_ok(client.reset(203), None, 'its slot taken by a new stream')
         client.close()
-        client.wait(lambda: len(cancelled) == 100)
+        client.wait(lambda: len(cancelled) == 101)
 
     # Over the limit of the resets, before the one of the requests of a connection
     daemon.max_requests = 10000
