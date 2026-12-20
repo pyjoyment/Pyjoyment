@@ -328,7 +328,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 self._trace(message)
             self._close()
         elif not self._streams:
-            self._close()
+            self._close(linger=True)
 
     def read(self, chunk: bytes) -> None:
         """::
@@ -424,10 +424,26 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if not stream.get('dispatched') and (end or tx.req.error):
             self._request(stream)
 
-    def _close(self) -> None:
+    # The end of the connection once what has been written is, and after the last response of a GOAWAY without an
+    # error, with what the client still sends read and discarded until it closes, as _linger of the daemon does for
+    # HTTP/1.1, as a close with unread data, as the WINDOW_UPDATE frames that the client sends for the last response,
+    # resets the connection, which loses the response on Windows
+    def _close(self, linger: bool = False) -> None:
         self._closing = True
-        if (daemon := self._daemon()) is not None and (stream := daemon.ioloop.stream(self.id)) is not None:
-            stream.close_gracefully()
+        if (daemon := self._daemon()) is None or (stream := daemon.ioloop.stream(self.id)) is None:
+            return
+        if not linger:
+            return stream.close_gracefully()
+        ref, id = weakref.ref(daemon), self.id
+
+        def written(*args: Any) -> None:
+            if (daemon := ref()) is not None:
+                daemon._linger(id)  # pyright: ignore[reportPrivateUsage]
+
+        if stream.is_writing:
+            stream.once('drain', written)
+        else:
+            written()
 
     # The frames that cost the server work without data, and the streams that are reset, in 10 seconds
     def _count(self, kind: str, max: int) -> bool:
@@ -504,7 +520,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if self._closing:
             return
         if self._goaway and not self._streams:
-            return self._close()
+            return self._close(linger=True)
         if not self._streams and (daemon := self._daemon()) is not None:
             self._unwatch()
             if (handle := daemon.ioloop.stream(self.id)) is not None:
