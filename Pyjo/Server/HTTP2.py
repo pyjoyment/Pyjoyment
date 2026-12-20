@@ -383,8 +383,9 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
         stream['received'] += len(data)
 
-        # The rest of a request whose transaction runs already, as one that is too large, is counted and discarded
-        if stream.get('dispatched'):
+        # The rest of a request whose transaction runs already, as one that is too large, is counted and discarded, but
+        # the body of one that streams into its action
+        if stream.get('dispatched') and not tx.stream_request:
             pass
         elif stream['chunked']:
             if data:
@@ -451,13 +452,13 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             stream['remote'] = stream['inbox_end'] = True
         self._inbox[frame.stream] = stream
 
-    # The data of a stream that the chunk had, to its request, and the WINDOW_UPDATE frame of the stream that gives back
-    # what has been read, while the stream goes on
     # The fields of headers, without those of a connection, which HTTP/2 has none of
     @staticmethod
     def _fields(headers: Pyjo.Headers.object) -> list[tuple[str, str]]:
         return [(name.lower(), value) for name, value in headers.to_list() if name.lower() not in _CONNECTION]
 
+    # The data of a stream that the chunk had, to its request, and the WINDOW_UPDATE frame of the stream that gives back
+    # what has been read, while the stream goes on
     def _flush(self, stream: dict[str, Any]) -> bytes:
         parts = stream.pop('inbox', None)
         end = stream.pop('inbox_end', False)
@@ -569,9 +570,9 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 self._send(window)
             self._inbox.pop(id, None)
             tx: Pyjo.Transaction.HTTP.object = current['tx']
-            if not current.get('dispatched'):
+            if not current.get('dispatched') or tx.stream_request:
                 # Trailers that are too large are answered as headers that are, without the action
-                if too_large:
+                if too_large and not current.get('dispatched'):
                     tx.res.code = 431
                     current['remote'] = True
                     return self._respond(current)
@@ -649,6 +650,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if end:
             if stream['length']:
                 return self._reset(id, PROTOCOL_ERROR, f'Content-Length {stream["length"]} of 0 octets')
+            self._request(stream)
+
+        # A request whose body streams into its action, which the application has chosen in the event body of its
+        # content, runs once its headers are complete
+        elif tx.stream_request:
             self._request(stream)
 
     def _build_tx(self, daemon: 'Pyjo.Server.Daemon.object') -> Pyjo.Transaction.HTTP.object:

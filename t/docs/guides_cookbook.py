@@ -677,6 +677,14 @@ with subtest('Streaming multipart uploads'):
         ok(len(sizes) > 1, 'chunks')
         is_ok(sum(sizes), 300000, 'all bytes')
 
+with subtest('Streaming request body'):
+    with cookbook('stream_request') as t:
+        t.post_ok('/upload', b'x' * 300000).status_is(200).content_is('300000 octets uploaded')
+        tx = t.ua.build_tx('POST', '/echo')
+        for chunk in (b'Hello ', b'World!', b''):
+            tx.req.content.write_chunk(chunk)
+        t.request_ok(tx).status_is(200).content_is('Hello World!')
+
 with subtest('REST web services'):
     # Request a resource and make sure there were no connection errors
     with Pyjo.UserAgent.new() as ua, remote(ua):

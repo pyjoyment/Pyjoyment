@@ -449,6 +449,16 @@ of a WebSocket every so many seconds.
     llm = r.under('/llm', {'inactivity_timeout': 600, 'request_timeout': 120})
     llm.post('/complete').to('llm#complete')
 
+The value ``stream_request`` runs the action of a route as soon as the
+headers of its request are complete, while its body arrives, which the action
+reads with ``async for chunk in c.req.content``, as the cookbook shows in
+:ref:`cookbook-streaming-request-body`.
+
+.. code-block:: python
+
+    # An upload that the action reads as it arrives
+    r.post('/upload', {'stream_request': True}).to('files#upload')
+
 Namespaces
 ~~~~~~~~~~
 

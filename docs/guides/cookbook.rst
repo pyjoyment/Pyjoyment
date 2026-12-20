@@ -1912,6 +1912,30 @@ development.
     :language: python
     :caption: myapp.py
 
+.. _cookbook-streaming-request-body:
+
+Streaming request body
+~~~~~~~~~~~~~~~~~~~~~~
+
+The action of a route runs once the whole request has arrived, but the one of
+a route with the value ``stream_request`` runs as soon as its headers are
+complete, and reads the body as it arrives, from the iterator of its content,
+with ``async for``. The body goes to the iterator only, and the limit of
+``max_request_size`` does not apply to it, so that a long upload, or a stream
+of messages of a client, does not fill the memory. The response can start
+before the end of the request, and on HTTP/2 both go on at once, as a
+bidirectional stream of gRPC does.
+
+.. literalinclude:: cookbook/stream_request.py
+    :language: python
+    :caption: myapp.py
+
+The route is matched by the headers of the request before the hooks
+``before_dispatch`` and ``before_routes``, which, as the callbacks of
+:ref:`under <routing-under>`, see the request without its body. A response
+that ends before the request closes its connection on HTTP/1.1, and resets
+the stream of the request on HTTP/2.
+
 More event loops
 ~~~~~~~~~~~~~~~~
 

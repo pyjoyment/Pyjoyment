@@ -225,6 +225,14 @@ def request_trailers(c):
     )
 
 
+@r.post('/bidi', {'stream_request': True})
+async def bidi(c):
+    async for chunk in c.req.content:
+        c.write_chunk(chunk)
+    c.res.trailers.header('Grpc-Status', '0').header('X-Checksum', c.req.trailers.header('X-Checksum') or '')
+    c.write_chunk(b'')
+
+
 @r.get('/slow')
 def slow(c):
     c.render_later()
@@ -382,6 +390,24 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         is_ok(client.response(17)[0][':status'], '431', 'trailers over SETTINGS_MAX_HEADER_LIST_SIZE')
         client.get(19)
         is_ok(client.response(19)[0][':status'], '200', 'the connection goes on')
+        client.close()
+
+    with subtest('A request whose body streams into its action, both ways at once'):
+        client = Client(port=port)
+        fields = [(':method', 'POST'), (':scheme', 'http'), (':path', '/bidi')]
+        client.request(1, fields, body=b'one ', end=False)
+        ok(client.wait(lambda: client.bodies.get(1) == b'one '), 'first chunk answered before the next one')
+        client.data(1, b'two', end=True)
+        headers, body, reset = client.response(1)
+        is_ok((headers[':status'], body, reset), ('200', b'one two', None), 'response')
+        is_deeply_ok(client.headers[1][1:], [{'grpc-status': '0', 'x-checksum': ''}], 'trailers of the response')
+
+        # With the trailers of the request, and with Content-Length
+        client.request(3, [*fields, ('content-length', '5')], body=b'Hello', end=False)
+        client.request(3, [('x-checksum', 'abc')])
+        headers, body, reset = client.response(3)
+        is_ok(body, b'Hello', 'body with Content-Length')
+        is_ok(client.headers[3][-1].get('x-checksum'), 'abc', 'trailers of the request')
         client.close()
 
     with subtest('Request timeout and abort of a stream'):

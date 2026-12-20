@@ -62,6 +62,11 @@ with subtest('drain'):
     content.on('drain', lambda content, offset: content.write_chunk(str(time.time()).encode()))
     ok(content.get_body_chunk(0), 'chunk written on drain')
 
+with subtest('finish'):
+    content = Pyjo.Content.Single.new()
+    content.on('finish', lambda content: ...)
+    ok(content.has_subscribers('finish'), 'subscribed')
+
 with subtest('read'):
     content = Pyjo.Content.Single.new()
     content.on('read', lambda content, chunk: ...)
@@ -157,6 +162,21 @@ with subtest('trailers'):
     like_ok(content.get_body_chunk(0), rb'0\x0d\x0aGrpc-Status: 0\x0d\x0a\x0d\x0a\Z', 'last chunk')
     content.trailers = Pyjo.Headers.new()
     ok(content.trailers is not trailers, 'set')
+
+with subtest('__aiter__'):
+    # A body that has arrived whole, which the iterator gives without waiting
+    async def chunks(content):
+        return [chunk async for chunk in content]
+
+    def run(coroutine):
+        try:
+            coroutine.send(None)
+        except StopIteration as e:
+            return e.value
+
+    content = Pyjo.Content.Single.new().parse(b'Content-Length: 12\x0d\x0a\x0d\x0aHello World!')
+    is_deeply_ok(run(chunks(content)), [b'Hello World!'], 'chunks')
+    is_ok(content.asset.size, 0, 'not kept')
 
 with subtest('body_contains'):
     content = Pyjo.Content.Single.new()

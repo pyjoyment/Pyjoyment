@@ -186,6 +186,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         Request can be performed through a proxy server.
         """
 
+        self._fixed = False
         self._params: Pyjo.Parameters.object | None = None
         self._request_id = request_id
         self._start_buffer: bytes | None = None
@@ -480,8 +481,11 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             super().parse(b'')
 
         # Check if we can fix things that require all headers
-        if not self.is_finished:
+        # Unlike Mojolicious: once the headers are complete, also before the end of the body, for an action that runs
+        # while its body arrives, where Mojo fixes them at the end of the request
+        if self._fixed or not (self.is_finished or self.content.is_parsing_body):
             return self
+        self._fixed = True
 
         # Base URL
         base = self.url.base

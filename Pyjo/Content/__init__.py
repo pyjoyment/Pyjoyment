@@ -55,6 +55,16 @@ Emitted once all data has been written. ::
 
     content.on('drain', lambda content, offset: content.write_chunk(str(time.time()).encode()))
 
+finish
+~~~~~~
+::
+
+    content.on('finish', lambda content: ...)
+
+Emitted once the content of a message has been parsed whole, or its message
+has ended with an error, for an iterator of its body. Note that this event is
+**EXPERIMENTAL** and may change without warning!
+
 read
 ~~~~
 ::
@@ -91,8 +101,10 @@ Ported from `Mojo::Content <https://github.com/mojolicious/mojo/blob/v9.55/lib/M
 of Mojolicious 9.55.
 """
 
+import Pyjo.Asset.Memory
 import Pyjo.EventEmitter
 import Pyjo.Headers
+import Pyjo.Promise
 
 from Pyjo.SSE import build_event, parse_event
 
@@ -102,7 +114,8 @@ import os
 import re
 import zlib
 
-from collections.abc import Callable, Iterator, Mapping
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from typing import Any, Self
 
 
@@ -211,6 +224,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._state: str | None = None
         self._too_many_parts = False
         self._trailers: Pyjo.Headers.object | None = None
+        self._chunks_iterator: _Chunks | None = None
 
     @property
     def max_buffer_size(self) -> int:
@@ -266,6 +280,32 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
     @headers.setter
     def headers(self, value: Pyjo.Headers.object) -> None:
         self._headers = value
+
+    # Not in Mojolicious: the body as it arrives, for an action that runs before its end
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        """::
+
+            async for chunk in content:
+                ...
+
+        The chunks of the body as they arrive, first the one that has been
+        read already, until the end of the content. The body goes to the
+        iterator only, as the event ``read`` of the content does not keep it
+        anymore, and the limit of the size of its message does not apply, so
+        that a long stream does not fill the memory. Multipart content is
+        parsed into its parts, and cannot be iterated. Note that this method
+        is **EXPERIMENTAL** and may change without warning! ::
+
+            # The body of a request whose route has the value stream_request
+            async for chunk in c.req.content:
+                c.write_chunk(chunk)
+            c.write_chunk(b'')
+        """
+        if self._chunks_iterator is None:
+            if self.is_multipart:
+                raise TypeError('Multipart content is parsed into its parts, and cannot be iterated')
+            self._chunks_iterator = _Chunks(self)
+        return self._chunks_iterator
 
     # Not in Mojolicious: the trailing headers apart, which Mojolicious only merges into the headers
     @property
@@ -868,6 +908,45 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         if self._state != 'headers' and not self._body:
             self._body = True
             self.emit('body')
+
+
+# The chunks of a body as they arrive, after the one that the content keeps already, which it keeps no more
+class _Chunks:
+    def __init__(self, content: Pyjo_Content) -> None:
+        self._chunks: deque[bytes] = deque()
+        self._finished = content.is_finished
+        self._waiting: Pyjo.Promise.object | None = None
+        asset: Any = getattr(content, 'asset', None)
+        if asset is not None and asset.size:
+            self._chunks.append(asset.slurp())
+            content.asset = Pyjo.Asset.Memory.new()  # pyright: ignore[reportAttributeAccessIssue]
+        content.unsubscribe('read').on('read', self._read)
+        content.once('finish', self._finish)
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> bytes:
+        while not self._chunks:
+            if self._finished:
+                raise StopAsyncIteration
+            self._waiting = waiting = Pyjo.Promise.new()
+            await waiting
+        return self._chunks.popleft()
+
+    def _read(self, content: Pyjo_Content, chunk: bytes) -> None:
+        if len(chunk):
+            self._chunks.append(bytes(chunk))
+            self._wake()
+
+    def _finish(self, content: Pyjo_Content) -> None:
+        self._finished = True
+        self._wake()
+
+    def _wake(self) -> None:
+        if (waiting := self._waiting) is not None:
+            self._waiting = None
+            waiting.resolve()
 
 
 new = Pyjo_Content.new

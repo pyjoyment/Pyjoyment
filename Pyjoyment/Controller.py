@@ -955,8 +955,8 @@ class Pyjoyment_Controller(_Base):
         ``action``, ``app``, ``cb``, ``controller``, ``data``, ``extends``,
         ``format``, ``handler``, ``heartbeat``, ``inactivity_timeout``, ``inline``,
         ``json``, ``layout``, ``namespace``, ``path``, ``request_timeout``,
-        ``status``, ``template``, ``text``, ``toml``, ``variant`` and
-        ``yaml``. Note that all stash values with a ``mojo.*`` prefix are
+        ``status``, ``stream_request``, ``template``, ``text``, ``toml``,
+        ``variant`` and ``yaml``. Note that all stash values with a ``mojo.*`` prefix are
         reserved for internal use. ::
 
             # Remove value

@@ -828,7 +828,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
                 ws.closed()
 
         # Close connection if necessary
-        if tx.error or not tx.keep_alive:
+        # Not in Mojolicious: also after a response that ends before its request, whose body streams into its action
+        if tx.error or not tx.keep_alive or not tx.req.is_finished:
             if (req := tx.req).error or not req.is_finished:
                 return self._linger(id)
             return self._remove(id)

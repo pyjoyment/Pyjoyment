@@ -478,6 +478,8 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         if self._finished:
             return self
         self._finished = True
+        # Not in Mojolicious: the end of the content, for an iterator of its body
+        self.content.emit('finish')
         return self.emit('finish')
 
     def fix_headers(self) -> Self:
@@ -650,7 +652,11 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         max = self.max_message_size
         content = self.content
         gz = content._gz is not None  # pyright: ignore[reportPrivateUsage]
-        if max and (max < self._raw_size or gz and max < content._gz_total):  # pyright: ignore[reportPrivateUsage]
+        # Not in Mojolicious: a body that goes to an iterator, which keeps none of it, has no limit
+        iterated = content._chunks_iterator is not None  # pyright: ignore[reportPrivateUsage]
+        if (
+            max and not iterated and (max < self._raw_size or gz and max < content._gz_total)  # pyright: ignore[reportPrivateUsage]
+        ):
             return self._limit_exceeded('Maximum message size exceeded')
 
         # Check header size

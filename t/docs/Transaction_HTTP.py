@@ -126,6 +126,19 @@ with subtest('new'):
     tx = Pyjo.Transaction.HTTP.new(req=Pyjo.Message.Request.new())
     isa_ok(tx.req, Pyjo.Message.Request.object, 'request')
 
+with subtest('stream_request'):
+    tx = Pyjo.Transaction.HTTP.new()
+    boolean = tx.stream_request
+    is_ok(boolean, False, 'default')
+
+    tx.req.content.once('body', lambda content: setattr(tx, 'stream_request', True))
+    requests = []
+    tx.on('request', lambda tx: requests.append(tx.req.is_finished))
+    tx.server_read(b'POST / HTTP/1.1\x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0aHe')
+    is_deeply_ok(requests, [False], 'request before the end of its body')
+    tx.server_read(b'llo')
+    is_deeply_ok(requests, [False], 'once')
+
 with subtest('previous'):
     tx = Pyjo.Transaction.HTTP.new()
     previous = tx.previous
