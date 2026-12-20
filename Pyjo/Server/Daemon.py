@@ -56,7 +56,8 @@ server in front of it, on the listen locations ``fcgi://`` and
 ``fcgi+unix://``, with :mod:`Pyjo.Server.FastCGI`, and HTTP/2 without TLS,
 with prior knowledge, as a reverse proxy speaks it to an application, on
 ``h2c://`` and ``h2c+unix://``, and over TLS on ``https://`` with the
-parameter ``alpn``, with :mod:`Pyjo.Server.HTTP2`.
+parameter ``alpn``, and only HTTP/2 over TLS on ``h2://``, with
+:mod:`Pyjo.Server.HTTP2`.
 
 TLS support comes from :mod:`ssl` of the standard library, and can be
 disabled with the ``PYJO_NO_TLS`` environment variable, as name resolution
@@ -381,6 +382,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             # HTTP/2 without TLS, for a reverse proxy in front of the application
             daemon.listen = ['h2c://127.0.0.1:8080']
 
+            # Only HTTP/2 over TLS, which closes a connection without h2 of ALPN
+            daemon.listen = ['h2://*:8443']
+
             # File descriptor, as used by systemd
             daemon.listen = ['http://127.0.0.1?fd=3']
 
@@ -417,7 +421,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             each in a parameter of its own or separated with commas, which
             ``PYJO_LISTEN`` does not allow, as it separates the locations
             with them. A connection that negotiates ``h2`` speaks HTTP/2,
-            with :mod:`Pyjo.Server.HTTP2`, and any other one HTTP/1.1.
+            with :mod:`Pyjo.Server.HTTP2`, and any other one HTTP/1.1. A
+            location ``h2://`` has ``h2`` alone.
 
         ca
             ::
@@ -884,8 +889,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # A Pyjo.URL stringifies, as a Mojo::URL does for Mojo::URL->new
         url = Pyjo.URL.new(str(listen))
         proto = url.protocol
-        # Not in Mojolicious: FastCGI, with Pyjo.Server.FastCGI, and HTTP/2 without TLS, with Pyjo.Server.HTTP2
-        if proto not in ('http', 'https', 'http+unix', 'fcgi', 'fcgi+unix', 'h2c', 'h2c+unix'):
+        # Not in Mojolicious: FastCGI, with Pyjo.Server.FastCGI, and HTTP/2 with Pyjo.Server.HTTP2, without TLS and with
+        # TLS only
+        if proto not in ('http', 'https', 'http+unix', 'fcgi', 'fcgi+unix', 'h2', 'h2c', 'h2c+unix'):
             raise Pyjo.Exception.new(f'Invalid listen location "{listen}"')
         fcgi = proto.startswith('fcgi')
         h2c = proto.startswith('h2c')
@@ -912,10 +918,12 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             options.setdefault('tls_cert', {})[''] = cert
         if key := query.param('key'):
             options.setdefault('tls_key', {})[''] = key
-        tls = options['tls'] = proto == 'https'
+        tls = options['tls'] = proto in ('https', 'h2')
         # Not in Mojolicious: the protocols of ALPN, of which h2 is HTTP/2 with Pyjo.Server.HTTP2, as a parameter of its
-        # own for each, as PYJO_LISTEN separates the locations with commas, or separated with commas
+        # own for each, as PYJO_LISTEN separates the locations with commas, or separated with commas, and h2 alone of h2://
         alpn = [name for value in query.every_param('alpn') for name in value.split(',') if name]
+        if proto == 'h2':
+            alpn = ['h2']
         if tls and alpn:
             options['tls_alpn'] = alpn
 
@@ -939,14 +947,18 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         def server(loop: Pyjo.IOLoop.object, stream: Pyjo.IOLoop.Stream.object, id: str) -> None:
             if (this := ref()) is None:
                 return
+            # Not in Mojolicious: HTTP/2 with h2 of ALPN, which h2:// requires
+            negotiated = alpn and isinstance(handle := stream.handle, ssl.SSLSocket) and handle.selected_alpn_protocol()
+            if proto == 'h2' and negotiated != 'h2':
+                if DEBUG:
+                    warn(f'-- Close {id} without h2 of ALPN ({_peer(stream.handle)})\n')
+                return stream.close()
             this._connections[id] = {'tls': tls}
             # Not in Mojolicious: FastCGI, whose records Pyjo.Server.FastCGI reads and writes
             if fcgi:
                 this._connections[id]['fcgi'] = Pyjo.Server.FastCGI.new(this, id)
             # Not in Mojolicious: HTTP/2, whose frames Pyjo.Server.HTTP2 reads and writes, without TLS or with h2 of ALPN
-            if h2c or (
-                alpn and isinstance(handle := stream.handle, ssl.SSLSocket) and handle.selected_alpn_protocol() == 'h2'
-            ):
+            if h2c or negotiated == 'h2':
                 this._connections[id]['h2'] = Pyjo.Server.HTTP2.new(this, id)
             if DEBUG:
                 warn(f'-- Accept {id} ({_peer(stream.handle)})\n')

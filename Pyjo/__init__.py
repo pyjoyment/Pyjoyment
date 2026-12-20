@@ -72,6 +72,14 @@ environment variable. ::
 
     $ PYJO_INSECURE=1 python -m Pyjo 'g("https://127.0.0.1:3000").body'
 
+HTTP/2 over TLS is negotiated with ALPN when the ``PYJO_ALPN`` environment
+variable lists ``h2``, a URL ``h2://`` requires it, and a URL ``h2c://``
+speaks it without TLS, with prior knowledge. ::
+
+    $ PYJO_ALPN=h2,http/1.1 python -m Pyjo 'g("https://example.com").version'
+    $ python -m Pyjo 'g("h2://example.com").version'
+    $ python -m Pyjo 'g("h2c://127.0.0.1:3000").body'
+
 If it is not already defined, ``python -m Pyjo`` will set the
 ``PYJO_LOG_LEVEL`` environment variable to ``fatal``.
 

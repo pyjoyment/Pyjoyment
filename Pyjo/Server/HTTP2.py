@@ -44,6 +44,13 @@ one HTTP/1.1. ::
     $ ./myapp.py daemon -l 'https://*:8443?alpn=h2&alpn=http/1.1'
     $ curl --insecure --http2 https://127.0.0.1:8443/
 
+A listen location ``h2://`` is HTTP/2 over TLS only: it offers ``h2`` alone
+with ALPN, and closes a connection that does not negotiate it, as the URL
+``h2://`` of :mod:`Pyjo.UserAgent` requires HTTP/2 of the server. ::
+
+    $ ./myapp.py daemon -l 'h2://*:8443'
+    $ curl --insecure --http2 https://127.0.0.1:8443/
+
 The streams of a connection are requests at the same time, each with its own
 transaction, and the content of their responses can come later, as with
 HTTP/1.1. The request is built from the pseudo-headers and the headers of its
@@ -173,7 +180,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
     """
     :mod:`Pyjo.Server.HTTP2` is the HTTP/2 side of a connection of
     :mod:`Pyjo.Server.Daemon`, which makes it for the connections of its
-    listen locations ``h2c://`` and ``h2c+unix://``.
+    listen locations ``h2c://``, ``h2c+unix://`` and ``h2://``, and of
+    ``https://`` with ``h2`` of ALPN.
     """
 
     def __init__(self, daemon: 'Pyjo.Server.Daemon.object', id: str) -> None:
@@ -320,7 +328,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 self._trace(message)
             self._close()
         elif not self._streams:
-            self._close()
+            self._close(linger=True)
 
     def read(self, chunk: bytes) -> None:
         """::
@@ -416,10 +424,26 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if not stream.get('dispatched') and (end or tx.req.error):
             self._request(stream)
 
-    def _close(self) -> None:
+    # The end of the connection once what has been written is, and after the last response of a GOAWAY without an
+    # error, with what the client still sends read and discarded until it closes, as _linger of the daemon does for
+    # HTTP/1.1, as a close with unread data, as the WINDOW_UPDATE frames that the client sends for the last response,
+    # resets the connection, which loses the response on Windows
+    def _close(self, linger: bool = False) -> None:
         self._closing = True
-        if (daemon := self._daemon()) is not None and (stream := daemon.ioloop.stream(self.id)) is not None:
-            stream.close_gracefully()
+        if (daemon := self._daemon()) is None or (stream := daemon.ioloop.stream(self.id)) is None:
+            return
+        if not linger:
+            return stream.close_gracefully()
+        ref, id = weakref.ref(daemon), self.id
+
+        def written(*args: Any) -> None:
+            if (daemon := ref()) is not None:
+                daemon._linger(id)  # pyright: ignore[reportPrivateUsage]
+
+        if stream.is_writing:
+            stream.once('drain', written)
+        else:
+            written()
 
     # The frames that cost the server work without data, and the streams that are reset, in 10 seconds
     def _count(self, kind: str, max: int) -> bool:
@@ -496,7 +520,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if self._closing:
             return
         if self._goaway and not self._streams:
-            return self._close()
+            return self._close(linger=True)
         if not self._streams and (daemon := self._daemon()) is not None:
             self._unwatch()
             if (handle := daemon.ioloop.stream(self.id)) is not None:
@@ -550,8 +574,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             self._window_update(frame)
         elif type == RST_STREAM:
             self._rst_stream(frame)
+        # A GOAWAY of the client asks the server to start no streams, which it never does, and nothing else, as RFC 9113
+        # 6.8 says, so that the streams in progress end and PING frames are answered until the client closes the
+        # connection, or its timeout
         elif type == GOAWAY:
-            self.goaway()
+            self._count('control frames', self.max_control_frames)
         elif type == PRIORITY:
             self._count('control frames', self.max_control_frames)
         elif type == PUSH_PROMISE:

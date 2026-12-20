@@ -912,6 +912,20 @@ with subtest('Long requests of the user agent'):
         like_ok(str(reason[0]), r'^Too slow', 'the time passed first')
         is_deeply_ok(llm._connections, {}, 'connection of the request closed')
 
+with subtest('HTTP/2'):
+    app = Pyjoyment.new()
+    app.log.level = 'fatal'
+    app.routes.get('/', lambda c: c.render(text=f'HTTP/{c.req.version}'))
+    ua = Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])
+    ua.server.app = app
+    url = ua.server.url('h2c')
+    is_ok(ua.get(url.to_str()).result.text, 'HTTP/2', 'HTTP/2 with prior knowledge')
+    ua.close()
+
+    t = Pyjo.Test.Pyjo.new(app)
+    t.ua.server.url('h2c')
+    t.get_ok('/').status_is(200).content_is('HTTP/2')
+
 with subtest('Non-blocking'):
     # Concurrent non-blocking requests
     with Pyjo.UserAgent.new() as ua, remote(ua):

@@ -242,6 +242,13 @@ with subtest('new'):
     ua = Pyjo.UserAgent.new(max_redirects=3, request_timeout=5)
     is_ok(ua.request_timeout, 5, 'ua.request_timeout')
 
+with subtest('alpn'):
+    protocols = ua.alpn
+    is_ok(protocols, None, 'none')
+    ua.alpn = ['h2', 'http/1.1']
+    is_deeply_ok(ua.alpn, ['h2', 'http/1.1'], 'ua.alpn')
+    ua.alpn = None
+
 with subtest('ca'):
     ca = ua.ca
     is_ok(ca, None, 'ca')

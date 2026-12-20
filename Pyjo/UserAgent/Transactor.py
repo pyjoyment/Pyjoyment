@@ -263,7 +263,8 @@ class Pyjo_UserAgent_Transactor(Pyjo.Base.object):
         url = req.url
         proto = url.protocol or 'http'
         host = url.ihost
-        port = url.port if url.port is not None else (443 if proto == 'https' else 80)
+        # Not in Mojolicious: h2, HTTP/2 only over TLS
+        port = url.port if url.port is not None else (443 if proto in ('https', 'h2') else 80)
 
         # Proxy for normal HTTP requests
         socks = False
@@ -319,7 +320,7 @@ class Pyjo_UserAgent_Transactor(Pyjo.Base.object):
 
         # WebSocket and/or HTTPS
         url = req.url
-        if not req.is_handshake and url.protocol != 'https':
+        if not req.is_handshake and url.protocol not in ('https', 'h2'):
             return None
 
         # CONNECT request (expect a bad response)
@@ -363,8 +364,17 @@ class Pyjo_UserAgent_Transactor(Pyjo.Base.object):
             location.base = req.url
             location = location.to_abs()
         proto = location.protocol
-        if (proto != 'http' and proto != 'https') or not location.host:
+        # Not in Mojolicious: h2c, HTTP/2 with prior knowledge, and h2, HTTP/2 only over TLS, which a redirect to
+        # https of the same host keeps
+        if proto not in ('http', 'https', 'h2', 'h2c') or not location.host:
             return None
+        url = req.url
+        if (
+            proto == 'https'
+            and url.protocol == 'h2'
+            and (location.ihost, location.port or 443) == (url.ihost, url.port or 443)
+        ):
+            location.scheme = 'h2'
 
         # Clone request if necessary (QUERY is safe and idempotent, so it keeps its content like 307 and 308)
         new = Pyjo.Transaction.HTTP.new()
@@ -751,7 +761,11 @@ def _bytes(value: Anything, charset: str | None) -> bytes:
 def _proxy(tx: Pyjo.Transaction.object, proto: str, host: str | None, port: int) -> tuple[str, str | None, int]:
     req = tx.req
     if req.via_proxy and (proxy := req.proxy) is not None:
-        return proxy.protocol, proxy.ihost, proxy.port if proxy.port is not None else (443 if proto == 'https' else 80)
+        return (
+            proxy.protocol,
+            proxy.ihost,
+            proxy.port if proxy.port is not None else (443 if proto in ('https', 'h2') else 80),
+        )
 
     return proto, host, port
 

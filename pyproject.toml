@@ -358,6 +358,7 @@ strict = [
   "Pyjo/Upload.py",
   "Pyjo/UserAgent/__init__.py",
   "Pyjo/UserAgent/CookieJar.py",
+  "Pyjo/UserAgent/HTTP2.py",
   "Pyjo/UserAgent/Proxy.py",
   "Pyjo/UserAgent/Server.py",
   "Pyjo/UserAgent/Transactor.py",

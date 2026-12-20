@@ -256,7 +256,8 @@ class Pyjo_UserAgent_CookieJar(Pyjo.Base.object):
                     new.append(cookie)
 
                     # Taste cookie
-                    if cookie.secure and url.protocol != 'https':
+                    # Not in Mojolicious: h2, HTTP/2 only over TLS
+                    if cookie.secure and url.protocol not in ('https', 'h2'):
                         continue
                     if not _path(cookie.path or '', path):
                         continue
