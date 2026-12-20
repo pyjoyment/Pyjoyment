@@ -1,5 +1,8 @@
 import Pyjo.IOLoop
+import Pyjo.IOLoop.TLS
+import Pyjo.Promise
 import Pyjo.Reactor.Asyncio
+import Pyjo.UserAgent
 
 from Pyjo.Test import *
 
@@ -178,6 +181,36 @@ with tempfile.TemporaryDirectory() as dir:
             status, headers, body = server.request('GET', '/hello')
             is_ok(status, 200, 'right status')
             is_ok(body, b'Hello ASGI!', 'right content')
+        except Exception:
+            diag(server.output())
+            raise
+        finally:
+            server.close()
+
+    # HTTP/2 of Hypercorn with TLS, with the certificate of the servers of Pyjoyment, and its WebSockets with the
+    # extended CONNECT of RFC 8441, which the user agent speaks on the connection of the request
+    with subtest('Hypercorn over HTTP/2'):
+        tls = ['--certfile', Pyjo.IOLoop.TLS.CERT, '--keyfile', Pyjo.IOLoop.TLS.KEY]
+        server = Server(dir, [PYTHON, '-m', 'hypercorn', 'app:app', *tls, '--bind', '127.0.0.1:{port}'])
+        try:
+            ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True, alpn=['h2', 'http/1.1'])
+            url = f'https://127.0.0.1:{server.port}'
+            results = []
+            ua.get_p(f'{url}/foo?a=1').then(results.append, results.append).wait()
+            tx = results.pop()
+            is_ok((tx.res.code, tx.res.version), (200, '2'), 'HTTP/2')
+            is_ok(tx.res.body, b"GET /foo {'a': '1'} b''", 'right content')
+
+            ua.websocket_p(f'wss://127.0.0.1:{server.port}/ws').then(results.append, results.append).wait()
+            ws = results.pop()
+            is_ok(getattr(ws, 'connection', None), tx.connection, f'WebSocket on the connection of HTTP/2 ({ws})')
+            message = Pyjo.Promise.new()
+            ws.on('message', lambda ws, msg: message.resolve(msg))
+            ws.send('hi')
+            Pyjo.Promise.race(message, Pyjo.Promise.timeout(5)).then(results.append, results.append).wait()
+            is_deeply_ok(results, ['echo: hi'], 'WebSocket message')
+            ws.finish()
+            ua.close()
         except Exception:
             diag(server.output())
             raise
