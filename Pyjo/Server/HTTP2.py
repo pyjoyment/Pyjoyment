@@ -44,6 +44,13 @@ one HTTP/1.1. ::
     $ ./myapp.py daemon -l 'https://*:8443?alpn=h2&alpn=http/1.1'
     $ curl --insecure --http2 https://127.0.0.1:8443/
 
+A listen location ``h2://`` is HTTP/2 over TLS only: it offers ``h2`` alone
+with ALPN, and closes a connection that does not negotiate it, as the URL
+``h2://`` of :mod:`Pyjo.UserAgent` requires HTTP/2 of the server. ::
+
+    $ ./myapp.py daemon -l 'h2://*:8443'
+    $ curl --insecure --http2 https://127.0.0.1:8443/
+
 The streams of a connection are requests at the same time, each with its own
 transaction, and the content of their responses can come later, as with
 HTTP/1.1. The request is built from the pseudo-headers and the headers of its
@@ -173,7 +180,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
     """
     :mod:`Pyjo.Server.HTTP2` is the HTTP/2 side of a connection of
     :mod:`Pyjo.Server.Daemon`, which makes it for the connections of its
-    listen locations ``h2c://`` and ``h2c+unix://``.
+    listen locations ``h2c://``, ``h2c+unix://`` and ``h2://``, and of
+    ``https://`` with ``h2`` of ALPN.
     """
 
     def __init__(self, daemon: 'Pyjo.Server.Daemon.object', id: str) -> None:
