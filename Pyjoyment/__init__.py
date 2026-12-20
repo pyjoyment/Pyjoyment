@@ -654,6 +654,16 @@ class Pyjoyment_App(_Base):
         tx = Pyjo.Transaction.HTTP.new()
         if (max := self.max_request_size) is not None:
             tx.req.max_message_size = max
+
+        # Not in Mojolicious: the action of a route with the value stream_request runs once the headers of the request
+        # are complete, while its body arrives, which the route that the headers match tells
+        app, transaction = weakref.ref(self), weakref.ref(tx)
+
+        def body(content: Any) -> None:
+            if (this := app()) is not None and (tx := transaction()) is not None:
+                this._stream_request(tx)
+
+        tx.req.content.once('body', body)
         self.plugins.emit_hook('after_build_tx', tx, self)
 
         return tx
@@ -749,6 +759,29 @@ class Pyjoyment_App(_Base):
         :attr:`routes`, takes the same arguments.
         """
         return self.routes.get(*args, **constraints)
+
+    # The route of a request with a body, which its headers match before the hooks, and whose value stream_request
+    # makes the transaction hand the request to the application at once, with its body as it arrives
+    def _stream_request(self, tx: Pyjo.Transaction.HTTP.object) -> None:
+        content = tx.req.content
+        length = content.headers.content_length or ''
+        if not (content.is_chunked or (length.isdigit() and int(length) > 0)):
+            return
+        c = self.build_controller(tx)
+        try:
+            self.routes.match(c)
+        except Exception:
+            # The dispatch of the whole request matches it again, and reports what fails
+            return
+        stream = c.stash().get('stream_request')
+        for frame in c.match.stack:
+            if 'stream_request' in frame:
+                stream = frame['stream_request']
+        if not stream:
+            return
+        tx.stream_request = True
+        if hasattr(content, 'auto_upgrade'):
+            content.auto_upgrade = False  # pyright: ignore[reportAttributeAccessIssue]
 
     def handler(self, tx: Any) -> None:
         """::
