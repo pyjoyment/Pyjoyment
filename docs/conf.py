@@ -1,5 +1,6 @@
 # Sphinx configuration: https://www.sphinx-doc.org/en/master/usage/configuration.html
 
+import builtins
 import functools
 import importlib.util
 import inspect
@@ -94,6 +95,19 @@ def skip_alias(app, what, name, obj, skip, options):
     return True if found is obj else None
 
 
+# A builtin type of an annotation, as `type` of `type[C]`, is no link: without the
+# inventory of Python, its target would be a name of the API, as the method `type`
+# of Pyjo.DOM or the attribute `type` of Pyjo.HTTP2.Frame, wrong for one of them
+# and ambiguous for two
+BUILTINS = {name for name, value in vars(builtins).items() if isinstance(value, type)}
+
+
+def unlink_builtins(app, doctree):
+    for node in list(doctree.findall(lambda node: node.tagname == 'pending_xref')):
+        if node.get('refdomain') == 'py' and node.get('reftype') == 'class' and node.get('reftarget') in BUILTINS:
+            node.replace_self(node.children)
+
+
 # The attribute `__weakref__` that Python makes for a class without `__slots__`
 # is not an API of the class, but `:special-members:` without a list documents it
 def skip_weakref(app, what, name, obj, skip, options):
@@ -116,6 +130,7 @@ def source_link(app, pagename, templatename, context, doctree):
 
 
 def setup(app):
+    app.connect('doctree-read', unlink_builtins)
     app.connect('autodoc-skip-member', skip_alias)
     app.connect('autodoc-skip-member', skip_weakref)
     app.connect('html-page-context', source_link)

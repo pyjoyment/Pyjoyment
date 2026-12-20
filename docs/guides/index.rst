@@ -309,6 +309,7 @@ This is the class hierarchy of the :mod:`Pyjoyment` distribution.
     - :mod:`Pyjo.Home`
 
   - :mod:`Pyjo.GetOpt`
+  - :mod:`Pyjo.HTTP2.Frame`
   - :mod:`Pyjo.HTTP2.HPACK`
   - :mod:`Pyjo.Headers`
   - :mod:`Pyjo.Iterator`
