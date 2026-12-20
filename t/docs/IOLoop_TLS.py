@@ -75,10 +75,14 @@ with subtest('negotiate'):
     tls3 = Pyjo.IOLoop.TLS.new(pair3[0])
     tls3.on('error', lambda tls, err: errors.append(err))
     tls3.negotiate(address='mojolicious.org', tls_context=ssl.create_default_context())
+    pair4 = socket.socketpair()
+    tls4 = Pyjo.IOLoop.TLS.new(pair4[0])
+    tls4.on('error', lambda tls, err: errors.append(err))
+    tls4.negotiate(server=True, tls_alpn=['h2', 'http/1.1'])
     is_deeply_ok(errors, [], 'started')
     Pyjo.IOLoop.reset()
-    del tls, tls2, tls3
-    for sockets in (pair, pair2, pair3):
+    del tls, tls2, tls3, tls4
+    for sockets in (pair, pair2, pair3, pair4):
         for sock in sockets:
             sock.close()
 

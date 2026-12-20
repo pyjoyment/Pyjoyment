@@ -180,6 +180,17 @@ class Pyjo_IOLoop_TLS(Pyjo.EventEmitter.object):
 
             Negotiate TLS from the server-side, defaults to the client-side.
 
+        tls_alpn
+            ::
+
+                tls_alpn=['h2', 'http/1.1']
+
+            Protocols to negotiate with ALPN, in the order of preference of
+            the server, whose choice
+            :meth:`ssl.SSLSocket.selected_alpn_protocol` of the handle gives
+            once TLS has been negotiated. With ``h2``, the context does not
+            renegotiate TLS 1.2, as HTTP/2 requires.
+
         tls_ca
             ::
 
@@ -300,6 +311,7 @@ def _expand(options: dict[str, Any]) -> ssl.SSLContext:
     if ca is not None and not os.path.isfile(ca):
         ca = None
     cert, key = options.get('tls_cert'), options.get('tls_key')
+    alpn: list[str] = [str(name) for name in options.get('tls_alpn') or ()]
 
     if options.get('server'):
 
@@ -313,6 +325,9 @@ def _expand(options: dict[str, Any]) -> ssl.SSLContext:
             if ca is not None:
                 context.load_verify_locations(ca)
                 context.verify_mode = ssl.CERT_REQUIRED
+            # Not in Mojolicious: ALPN of each context, as OpenSSL selects the protocol with the context of the name
+            # that SNI switches to
+            _alpn(context, alpn)
             return context
 
         certs, keys = _named(cert), _named(key)
@@ -338,7 +353,18 @@ def _expand(options: dict[str, Any]) -> ssl.SSLContext:
         context.load_cert_chain(cert, key)
     if not options.get('tls_hostname', options.get('address')):
         context.check_hostname = False
+    _alpn(context, alpn)
     return context
+
+
+# Not in Mojolicious: the protocols of ALPN, which IO::Socket::SSL takes as SSL_alpn_protocols of tls_options, and
+# HTTP/2 over TLS 1.2 without renegotiation, as RFC 9113 9.2.1 requires
+def _alpn(context: ssl.SSLContext, alpn: list[str]) -> None:
+    if not alpn:
+        return
+    context.set_alpn_protocols(alpn)
+    if 'h2' in alpn:
+        context.options |= ssl.OP_NO_RENEGOTIATION
 
 
 # Not in Mojolicious: the context that negotiate makes of the options, for a server that changes it, as
