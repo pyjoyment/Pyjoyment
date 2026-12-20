@@ -109,6 +109,10 @@ port 0 instead, which `ports()` gives.
   Mangum as an event function of AWS Lambda with `Pyjo.App.Lambda`, and the
   server of the MCP SDK of the example `mount_mcp.py`, which the client of the
   SDK calls, on the daemon and without sessions on the workers of prefork, and
+  a minimal service of gRPC on the routes of Pyjoyment over HTTP/2, which the
+  client of grpcio and `Pyjo.UserAgent` call with messages of bytes, without
+  Protobuf, so that the core is known to give what a distribution of gRPC
+  needs, and
   the example `aws/s3.py` with aiobotocore, the asynchronous AWS SDK, against
   a mock of S3 on the daemon in the same event loop, and the project of Django
   of `docs/guides/django`, the examples of Django and the code of the skill

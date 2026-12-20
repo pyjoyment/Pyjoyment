@@ -101,6 +101,8 @@ servers = [
   "websockets>=17.4",
   "werkzeug>=3.1.9",
   "starlette>=1.11.0",
+  # The client of the test of a service of gRPC, where it has wheels, as a build of its sources takes long
+  "grpcio>=1.86.1; python_version < '3.15' and implementation_name == 'cpython'",
 ]
 # Not dependencies of the package: pytest, which the tests in t/Pyjo/Test_pytest_plugin.py run the plugin
 # Pyjo.Test.pytest_plugin with, and pytest-xdist, which runs the test scripts at the same time
