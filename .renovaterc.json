@@ -90,12 +90,15 @@
       "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}"
     },
     {
-      "description": "Renovate hints in a comment before a variable *_VERSION of .versions.env.",
+      "description": "Renovate hints in a comment before a variable *_VERSION of .versions.env, or before an ARG *_VERSION of a Dockerfile of the Docker Smoke Test, as the version of h2spec, which it builds from its source.",
       "customType": "regex",
       "extractVersionTemplate": "^v?(?<version>.*)$",
-      "managerFilePatterns": ["/^\\.versions\\.env$/"],
+      "managerFilePatterns": [
+        "/^\\.versions\\.env$/",
+        "/^tt/docker-smoke/Dockerfile\\.[^/]+$/"
+      ],
       "matchStrings": [
-        "#\\s*renovate:\\s+datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(\\s+versioning=(?<versioning>\\S+))?\\s*\\n[A-Z0-9_]+_VERSION=(?<currentValue>\\S+)"
+        "#\\s*renovate:\\s+datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(\\s+versioning=(?<versioning>\\S+))?\\s*\\n(?:ARG\\s+)?[A-Z0-9_]+_VERSION=(?<currentValue>\\S+)"
       ],
       "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}"
     }
