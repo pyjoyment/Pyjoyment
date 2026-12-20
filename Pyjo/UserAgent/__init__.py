@@ -194,6 +194,7 @@ import Pyjo.Reactor
 import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
 import Pyjo.UserAgent.CookieJar
+import Pyjo.UserAgent.HTTP2
 import Pyjo.UserAgent.Proxy
 import Pyjo.UserAgent.Server
 import Pyjo.UserAgent.Transactor
@@ -302,6 +303,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
     def __init__(
         self,
         *,
+        alpn: list[str] | None = None,
         ca: str | None = None,
         cert: str | None = None,
         connect_timeout: float | None = None,
@@ -329,6 +331,26 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         """
         super().__init__()
         env = os.environ
+
+        # Not in Mojolicious: the protocols that TLS offers with ALPN, as the parameter alpn of a listen location
+        self.alpn = alpn
+        """::
+
+            protocols = ua.alpn
+            ua.alpn = ['h2', 'http/1.1']
+
+        Protocols that a connection of TLS offers to the server with ALPN, in
+        the order of preference, as the parameter ``alpn`` of a listen location
+        of :mod:`Pyjo.Server.Daemon`, none by default. A server that chooses
+        ``h2`` speaks HTTP/2 with :mod:`Pyjo.UserAgent.HTTP2`, and one that
+        chooses ``http/1.1``, or none, HTTP/1.1, also with
+        :attr:`tls_context`, whose protocols of ALPN it sets. A URL ``h2c://``
+        speaks HTTP/2 without TLS, with prior knowledge. Note that this
+        attribute is **EXPERIMENTAL** and may change without warning! ::
+
+            # HTTP/2 when the server can
+            ua = Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])
+        """
 
         # Left out from Mojolicious: the example with set_defaults of IO::Socket::SSL, which ssl does not have
         self.ca = ca if ca is not None else env.get('PYJO_CA_FILE')
@@ -552,6 +574,12 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         self._connections: dict[str, dict[str, Any]] = {}
         self._pid: int | None = None
         self._queue: dict[Pyjo.IOLoop.object, list[tuple[str, str]]] = {}
+
+        # Not in Mojolicious: the connections of HTTP/2 of each endpoint, the ones that are being made, whose protocol
+        # the requests of the endpoint wait for, and the endpoints whose servers have chosen HTTP/1.1
+        self._http2: dict[tuple[Pyjo.IOLoop.object, str], str] = {}
+        self._pending: dict[tuple[Pyjo.IOLoop.object, str], str] = {}
+        self._http1: set[tuple[Pyjo.IOLoop.object, str]] = set()
 
     # Common HTTP methods
     delete = _Request('DELETE', False)
@@ -877,6 +905,14 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             for id, c in list(ua._connections.items()):
                 if c.get('cb') is cb:
                     ua._error(id, 'Request cancelled')
+                # Not in Mojolicious: a stream of HTTP/2, and a request that waits for a connection
+                elif (h2 := c.get('h2')) is not None:
+                    h2.cancel('Request cancelled', cb=cb)
+                elif waiting := [request for request in c.get('waiting', ()) if request[1] is cb]:
+                    for request in waiting:
+                        c['waiting'].remove(request)
+                        request[0].res.error = {'message': 'Request cancelled'}
+                        ua._done(c['ioloop'], request[0], request[1], True)
 
         promise = Pyjo.Promise.new(cancel=cancel)
         self.start(tx, done)
@@ -965,6 +1001,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         self._pid = None
         for id in list(self._connections):
             self._finish(id, True, True)
+        self._http2, self._pending, self._http1 = {}, {}, set()
         return self
 
     def _connect(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.object, handle: Any = None) -> str:
@@ -972,7 +1009,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         proto, host, port = t.endpoint(tx) if handle is not None else t.peer(tx)
 
         options: dict[str, Any] = {'timeout': self.connect_timeout}
-        if proto == 'http+unix':
+        if proto in ('http+unix', 'h2c+unix'):
             options['path'] = host
         else:
             options['address'], options['port'] = host, port
@@ -995,7 +1032,13 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         # TLS
         if options.setdefault('tls', proto == 'https'):
             options['tls_ca'], options['tls_cert'], options['tls_key'] = self.ca, self.cert, self.key
+            # Not in Mojolicious: ALPN, without h2 for a WebSocket, which HTTP/2 does not have, also of tls_context
+            alpn = [name for name in self.alpn or () if name != 'h2' or not tx.req.is_handshake]
+            if alpn:
+                options['tls_alpn'] = alpn
             context = self.tls_context
+            if context is not None and alpn:
+                context.set_alpn_protocols(alpn)
             # Unlike Mojolicious: no verification changes the context, where Mojo sets SSL_verify_mode of tls_options
             if self.insecure:
                 if context is None:
@@ -1070,8 +1113,22 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         return id
 
     def _connection(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback) -> str | None:
-        # Reuse connection
+        # Not in Mojolicious: a stream of a connection of HTTP/2, or the connection that is being made, whose protocol
+        # the request waits for
         proto, host, port = self.transactor.endpoint(tx)
+        key = (loop, f'{proto}:{host}:{port}')
+        http2 = self._is_http2(proto, tx, key)
+        if http2:
+            if (id := self._http2.get(key)) is not None and (h2 := self._connections.get(id, {}).get('h2')) is not None:
+                if h2.is_available:
+                    self._addresses(tx, loop.stream(id))
+                    h2.start(tx, cb, self.request_timeout or 0)
+                    return id
+            if (id := self._pending.get(key)) is not None and (c := self._connections.get(id)) is not None:
+                c.setdefault('waiting', []).append((tx, cb))
+                return id
+
+        # Reuse connection
         if id := self._dequeue(loop, f'{proto}:{host}:{port}', True):
             if DEBUG:
                 warn(f'-- Reusing connection {id} ({proto}://{host}:{port})\n')
@@ -1087,15 +1144,58 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             return id
 
         # New connection
-        if proto not in ('http', 'https', 'http+unix'):
+        if proto not in ('http', 'https', 'http+unix', 'h2c', 'h2c+unix'):
             tx.res.error = {'message': f'Unsupported protocol: {proto}'}
             return loop.next_tick(lambda loop: cb(self, tx))
         id = self._connect(loop, tx)
         if DEBUG:
             warn(f'-- Connect {id} ({proto}://{host}:{port})\n')
         self._connections[id] = {'cb': cb, 'ioloop': loop, 'tx': tx}
+        if http2:
+            self._pending[key] = id
 
         return id
+
+    # Not in Mojolicious: the end of a transaction of a stream of HTTP/2, or of one that has waited for a connection,
+    # with its cookies, its redirect and its callback, as of _finish
+    def _done(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback, close: bool) -> None:
+        res = tx.res
+        if close and not res.code and not res.error:
+            res.error = {'message': 'Premature connection close'}
+        res.finish()
+        tx.closed()
+        self.cookie_jar.collect(tx)
+        if res.is_error:
+            res.error = {'message': res.message or '', 'code': res.code or 0}
+        new = self.transactor.redirect(tx)
+        if new is not None and len(tx.redirects()) < self.max_redirects:
+            self._start(loop, new, cb)
+            return
+        cb(self, tx)
+
+    # Not in Mojolicious: a request of HTTP/2 again, which the server has not processed, on another connection
+    def _start_again(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback) -> None:
+        if not self._connection(loop, tx, cb):
+            return
+        if (t := self.request_timeout) and (id := tx.connection) is not None:
+            c = self._connections.get(id, {})
+            if c.get('tx') is tx and not c.get('timeout'):
+                ref = weakref.ref(self)
+                c['timeout'] = loop.timer(t, lambda loop: _call(ref, '_error', id, 'Request timeout'))
+
+    # Not in Mojolicious: a request that can go over HTTP/2, with prior knowledge or with ALPN, but a WebSocket
+    def _is_http2(self, proto: str, tx: Pyjo.Transaction.HTTP.object, key: tuple[Pyjo.IOLoop.object, str]) -> bool:
+        req = tx.req
+        if req.is_handshake or req.method.upper() == 'CONNECT':
+            return False
+        if proto in ('h2c', 'h2c+unix'):
+            return True
+        return proto == 'https' and 'h2' in (self.alpn or ()) and key not in self._http1
+
+    def _unregister(self, id: str) -> None:
+        for registry in (self._http2, self._pending):
+            for key in [key for key, value in registry.items() if value == id]:
+                del registry[key]
 
     def _dequeue(self, loop: Pyjo.IOLoop.object, name: str, test: bool = False) -> str | None:
         old = self._queue.setdefault(loop, [])
@@ -1118,6 +1218,10 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         return found
 
     def _error(self, id: str, err: Any) -> None:
+        # Not in Mojolicious: the requests of a connection of HTTP/2
+        if (h2 := self._connections.get(id, {}).get('h2')) is not None:
+            h2.closed(str(err))
+            return self._remove(id)
         if (tx := self._connections.get(id, {}).get('tx')) is not None:
             tx.res.error = {'message': str(err)}
         self._finish(id, True)
@@ -1128,6 +1232,18 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             return None
         if (timeout := c.pop('timeout', None)) is not None and (loop := c.get('ioloop')) is not None:
             loop.remove(timeout)
+
+        # Not in Mojolicious: the requests of a connection of HTTP/2, and the ones that have waited for a connection
+        # that has not been made
+        if (h2 := c.get('h2')) is not None:
+            h2.closed()
+            return self._remove(id)
+        for tx, cb in c.pop('waiting', ()):
+            error = c['tx'].res.error if c.get('tx') is not None else None
+            tx.res.error = error or {'message': 'Premature connection close'}
+            self._done(c['ioloop'], tx, cb, True)
+        self._unregister(id)
+
         if (old := c.get('tx')) is None:
             return self._reuse(id, close)
 
@@ -1170,14 +1286,28 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
 
     def _process(self, id: str) -> None:
         c = self._connections[id]
-        stream = c['ioloop'].stream(id)
+        loop = c['ioloop']
+        stream = loop.stream(id)
         stream.timeout = self.inactivity_timeout
         tx = c['tx']
-        tx.connection = id
+
+        # Not in Mojolicious: HTTP/2, with prior knowledge or chosen by the server with ALPN, and the requests that have
+        # waited for the protocol of the connection
+        proto, host, port = self.transactor.endpoint(tx)
+        key = (loop, f'{proto}:{host}:{port}')
+        if self._pending.get(key) == id:
+            del self._pending[key]
         handle = stream.handle
-        if handle.family != getattr(socket, 'AF_UNIX', None):
-            tx.local_address, tx.local_port = _address(handle.getsockname)
-            tx.remote_address, tx.remote_port = _address(handle.getpeername)
+        alpn = handle.selected_alpn_protocol() if isinstance(handle, ssl.SSLSocket) else None
+        if self._is_http2(proto, tx, key) and (proto != 'https' or alpn == 'h2'):
+            return self._process_http2(id, key)
+        if proto == 'https' and 'h2' in (self.alpn or ()) and not tx.req.is_handshake:
+            self._http1.add(key)
+        for waiting, cb in c.pop('waiting', ()):
+            self._start_again(loop, waiting, cb)
+
+        tx.connection = id
+        self._addresses(tx, stream)
 
         ref = weakref.ref(self)
 
@@ -1187,7 +1317,35 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         tx.on('resume', resume)
         self._write(id)
 
+    # Not in Mojolicious: a connection of HTTP/2, which the requests that have waited for it, and the next ones to the
+    # same endpoint, go as its streams
+    def _process_http2(self, id: str, key: tuple[Pyjo.IOLoop.object, str]) -> None:
+        c = self._connections[id]
+        loop = c['ioloop']
+        if (timeout := c.pop('timeout', None)) is not None:
+            loop.remove(timeout)
+        requests = [(c.pop('tx'), c.pop('cb')), *c.pop('waiting', ())]
+        h2 = c['h2'] = Pyjo.UserAgent.HTTP2.new(self, id, loop)
+        if self.max_connections:
+            self._http2[key] = id
+        stream = loop.stream(id)
+        for tx, cb in requests:
+            self._addresses(tx, stream)
+            h2.start(tx, cb, self.request_timeout or 0)
+
+    # The addresses of the connection of a transaction
+    @staticmethod
+    def _addresses(tx: Pyjo.Transaction.HTTP.object, stream: Pyjo.IOLoop.Stream.object) -> None:
+        handle = stream.handle
+        if handle.family != getattr(socket, 'AF_UNIX', None):
+            tx.local_address, tx.local_port = _address(handle.getsockname)
+            tx.remote_address, tx.remote_port = _address(handle.getpeername)
+
     def _read(self, id: str, chunk: bytes) -> None:
+        # Not in Mojolicious: the frames of a connection of HTTP/2
+        if (h2 := self._connections.get(id, {}).get('h2')) is not None:
+            return h2.read(chunk)
+
         # Corrupted connection
         if (tx := self._connections.get(id, {}).get('tx')) is None:
             return self._remove(id)
@@ -1205,6 +1363,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         return self._start(c['ioloop'], new, c.pop('cb'))
 
     def _remove(self, id: str) -> None:
+        self._unregister(id)
         if (c := self._connections.pop(id, None)) is None or (loop := c.get('ioloop')) is None:
             return
         self._dequeue(loop, id)
@@ -1246,6 +1405,10 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         if not (id := self._connection(loop, tx, cb)):
             return None
 
+        # Not in Mojolicious: a stream of HTTP/2 and a request that waits for a connection have their own timeouts
+        c = self._connections.get(id, {})
+        if c.get('h2') is not None or any(request[0] is tx for request in c.get('waiting', ())):
+            return id
         if t := self.request_timeout:
             ref = weakref.ref(self)
             c = self._connections.setdefault(id, {})

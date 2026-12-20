@@ -1,0 +1,244 @@
+import os
+
+
+os.environ['PYJO_NO_NNR'] = os.environ['PYJO_NO_SOCKS'] = '1'
+
+import Pyjo.IOLoop
+import Pyjo.Promise
+import Pyjo.Server.Daemon
+import Pyjo.Test.Pyjo
+import Pyjo.UserAgent
+
+from Pyjo.Test import *
+from Pyjoyment.Lite import app, get, post
+
+import time
+
+
+# Not in Mojolicious: the client of HTTP/2 of Pyjo.UserAgent, with prior knowledge on h2c:// and with ALPN on https://
+
+app.log.level = 'fatal'
+events = []
+large = bytes(range(256)) * 16384
+
+
+@get('/hello')
+def hello(c):
+    c.render(json={'version': c.req.version, 'agent': c.req.headers.user_agent, 'cookie': c.req.headers.cookie})
+
+
+@post('/echo')
+def echo(c):
+    c.render(data=c.req.body, format='bin')
+
+
+@get('/redirect')
+def redirect(c):
+    c.cookie('session', 'abc')
+    c.redirect_to('/hello')
+
+
+@get('/large')
+def large_(c):
+    c.render(data=large, format='bin')
+
+
+@get('/trailers')
+def trailers(c):
+    c.res.trailers.header('Grpc-Status', '0')
+    c.write_chunk(b'one ', lambda c: c.write_chunk(b'two', lambda c: c.write_chunk(b'')))
+
+
+@post('/trailers', {'stream_request': True})
+async def request_trailers(c):
+    size = 0
+    async for chunk in c.req.content:
+        size += len(chunk)
+    c.render(json={'size': size, 'checksum': c.req.trailers.header('X-Checksum')})
+
+
+@post('/bidi', {'stream_request': True})
+async def bidi(c):
+    async for chunk in c.req.content:
+        c.write_chunk(chunk.upper())
+    c.write_chunk(b'')
+
+
+@get('/forever')
+async def forever(c):
+    try:
+        await Pyjo.Promise.timer(10)
+    finally:
+        events.append('cancelled')
+
+
+t = Pyjo.Test.Pyjo.new(app)
+url = t.ua.server.url('h2c')
+
+# A tick of the event loop waits for an event, which a request that waits does not give
+ticker = Pyjo.IOLoop.recurring(0.01, lambda loop: None)
+
+
+def wait(done, timeout=5):
+    start = time.monotonic()
+    while not done() and time.monotonic() - start < timeout:
+        Pyjo.IOLoop.one_tick()
+    return done()
+
+
+def fetch(ua, url):
+    results = []
+    ua.get_p(url).then(results.append, results.append).wait()
+    return results[0]
+
+
+def connections(ua):
+    return {id for id, c in ua._connections.items() if c.get('h2') is not None}
+
+
+with subtest('Requests with prior knowledge'):
+    t.get_ok('/hello').status_is(200).json_is('/version', '2').json_like('/agent', r'Pyjoyment')
+    is_ok(t.tx.res.version, '2', 'version of the response')
+    is_ok(url.scheme, 'h2c', 'URL of the server')
+    t.post_ok('/echo', large).status_is(200)
+    ok(t.tx.res.body == large, 'body over the windows both ways')
+    t.head_ok('/hello').status_is(200).content_is('')
+    t.get_ok('/missing').status_is(404)
+    t.get_ok('/large').status_is(200)
+    ok(t.tx.res.body == large, 'large response')
+
+with subtest('Redirects and cookies'):
+    t.ua.max_redirects = 1
+    t.get_ok('/redirect').status_is(200).json_is('/cookie', 'session=abc').json_is('/version', '2')
+    is_ok(len(t.tx.redirects()), 1, 'redirect')
+    t.ua.max_redirects = 0
+
+with subtest('Streams of one connection, more than the server takes at once'):
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+    results = []
+    Pyjo.Promise.all(*[ua.get_p(url.clone().set(path='/hello')) for _ in range(150)]).then(
+        lambda *txs: results.extend(tx for tx, *_ in txs)
+    ).wait()
+    is_ok(len(results), 150, 'responses')
+    ok(all(tx.res.code == 200 for tx in results), 'all successful')
+    is_ok(len({tx.connection for tx in results}), 1, 'one connection')
+    ua.close()
+
+with subtest('Trailers both ways'):
+    t.get_ok('/trailers').status_is(200).content_is('one two')
+    is_ok(t.tx.res.trailers.header('Grpc-Status'), '0', 'trailers of the response')
+    tx = t.ua.build_tx('POST', '/trailers')
+    tx.req.content.write_chunk(b'Hello')
+    tx.req.trailers.header('X-Checksum', 'abc')
+    tx.req.content.write_chunk(b'')
+    t.request_ok(tx).status_is(200).json_is('/size', 5).json_is('/checksum', 'abc')
+
+with subtest('Both ways at once'):
+    tx = t.ua.build_tx('POST', '/bidi')
+    tx.req.content.write_chunk(b'abc ')
+    chunks = []
+    tx.res.content.unsubscribe('read').on('read', lambda content, chunk: chunk and chunks.append(chunk))
+    finished = []
+    t.ua.start(tx, lambda ua, tx: finished.append(tx))
+    ok(wait(lambda: chunks == [b'ABC ']), 'first chunk answered before the next one')
+    tx.req.content.write_chunk(b'def', lambda content, *args: content.write_chunk(b''))
+    tx.resume()
+    ok(wait(lambda: finished), 'end')
+    is_deeply_ok(chunks, [b'ABC ', b'DEF'], 'chunks')
+    is_ok(tx.error, None, 'no error')
+
+with subtest('Backpressure of a response that an iterator takes'):
+    tx = t.ua.build_tx('GET', '/large')
+    content = tx.res.content
+    chunks = aiter(content)
+    finished = []
+    t.ua.start(tx, lambda ua, tx: finished.append(tx))
+    wait(lambda: content.progress > 0)
+    wait(lambda: False, 0.3)
+    ok(content.progress < 2 * 1048576, f'response read up to the buffer while the iterator waits ({content.progress})')
+
+    async def take():
+        body = b''
+        async for chunk in chunks:
+            body += chunk
+        return body
+
+    taken = []
+    Pyjo.IOLoop.singleton.reactor.run_coroutine(take(), taken.append, lambda e: taken.append(e))
+    ok(wait(lambda: taken and finished), 'whole response once taken')
+    ok(taken[0] == large, 'right content')
+
+with subtest('Request timeout and cancellation of a stream'):
+    events.clear()
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, request_timeout=0.3)
+    results = {}
+    ua.get_p(url.clone().set(path='/hello')).then(lambda tx: results.setdefault('first', tx)).wait()
+    ua.get_p(url.clone().set(path='/forever')).catch(lambda err: results.setdefault('forever', err))
+    ua.get_p(url.clone().set(path='/hello')).then(lambda tx: results.setdefault('other', tx))
+    ok(wait(lambda: len(results) == 3), 'results')
+    is_ok(results['forever'], 'Request timeout', 'request timeout')
+    is_ok(results['other'].res.code, 200, 'another stream')
+    is_ok(len({results['first'].connection, results['other'].connection}), 1, 'on the same connection')
+    ok(wait(lambda: events == ['cancelled']), 'action cancelled by the reset of the stream')
+
+    events.clear()
+    ua.request_timeout = 0
+    promise = ua.get_p(url.clone().set(path='/forever'))
+    cancelled = []
+    promise.catch(cancelled.append)
+    wait(lambda: False, 0.2)
+    promise.cancel()
+    ok(wait(lambda: cancelled), 'cancelled')
+    is_ok(cancelled[0], 'Request cancelled', 'rejected')
+    ok(wait(lambda: events == ['cancelled']), 'action cancelled')
+    is_ok(len(connections(ua)), 1, 'the connection goes on')
+    ua.close()
+
+with subtest('GOAWAY of the server after its last stream'):
+    with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], max_requests=4, silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        results = []
+        Pyjo.Promise.all(*[ua.get_p(f'h2c://127.0.0.1:{port}/hello') for _ in range(10)]).then(
+            lambda *txs: results.extend(tx for tx, *_ in txs)
+        ).wait()
+        is_ok(len(results), 10, 'responses')
+        ok(all(tx.res.code == 200 for tx in results), 'all successful, the ones after the last stream again')
+        ok(len({tx.connection for tx in results}) >= 3, 'on new connections')
+        ua.close()
+
+with subtest('The server closes the connection'):
+    with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        errors = []
+        ua.get_p(f'h2c://127.0.0.1:{port}/forever').catch(errors.append)
+        wait(lambda: connections(ua) and daemon._connections)
+        for id in list(daemon._connections):
+            Pyjo.IOLoop.remove(id)
+        ok(wait(lambda: errors), 'error')
+        is_ok(errors[0], 'Premature connection close', 'premature connection close')
+        is_ok(connections(ua), set(), 'connection removed')
+        ua.close()
+
+with subtest('ALPN on TLS'):
+    listen = ['https://127.0.0.1?alpn=h2&alpn=http/1.1', 'https://127.0.0.1']
+    with Pyjo.Server.Daemon.new(app=app, listen=listen, silent=True) as daemon:
+        h2, http1 = daemon.start().ports()
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True, alpn=['h2', 'http/1.1'])
+        tx = fetch(ua, f'https://127.0.0.1:{h2}/hello')
+        is_deeply_ok((tx.res.code, tx.res.json('/version')), (200, '2'), 'HTTP/2 that the server chooses')
+        tx = fetch(ua, f'https://127.0.0.1:{http1}/hello')
+        is_deeply_ok((tx.res.code, tx.res.json('/version')), (200, '1.1'), 'HTTP/1.1 of a server without ALPN')
+        tx = fetch(ua, f'https://127.0.0.1:{http1}/hello')
+        is_ok(tx.res.json('/version'), '1.1', 'again')
+        ua.close()
+
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True)
+        tx = fetch(ua, f'https://127.0.0.1:{h2}/hello')
+        is_ok(tx.res.json('/version'), '1.1', 'HTTP/1.1 without alpn')
+        ua.close()
+
+Pyjo.IOLoop.remove(ticker)
+
+done_testing()

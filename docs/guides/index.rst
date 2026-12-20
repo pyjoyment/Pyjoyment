@@ -334,6 +334,7 @@ This is the class hierarchy of the :mod:`Pyjoyment` distribution.
   - :mod:`Pyjo.URL.Template`
   - :mod:`Pyjo.Upload`
   - :mod:`Pyjo.UserAgent.CookieJar`
+  - :mod:`Pyjo.UserAgent.HTTP2`
   - :mod:`Pyjo.UserAgent.Proxy`
   - :mod:`Pyjo.UserAgent.Server`
   - :mod:`Pyjo.UserAgent.Transactor`
