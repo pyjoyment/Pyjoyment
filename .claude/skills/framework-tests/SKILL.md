@@ -289,9 +289,10 @@ the requests of many connections of curl `--parallel` on its connections of
 HTTP/2 to the application, with responses and requests larger than the windows
 of a stream and of the connection, which routes of its own add to the script,
 with one that tells the version of HTTP that reaches the application, and its
-variant `kubernetes` runs a Lite script with the plugin Health in the manifests of `generate kubernetes` on a cluster of kind of
-its own, with a kubeconfig of its own, which the node of `KIND_NODE_IMAGE` of
-the workflow mounts the temporary directory of: `dev` with the application in
+variant `kubernetes` runs a Lite script with the plugin Health in the manifests
+of `generate kubernetes` on a cluster of kind of its own, with a kubeconfig of
+its own, which the node of `KIND_NODE_IMAGE` of the workflow mounts the
+temporary directory of: `dev` with the application in
 a ConfigMap and a change of it in a new one, `dev` with `--host-path` reloaded
 when the script changes, and `prod` on the image of `generate dockerfile`,
 loaded with `kind load`, rolled out again without a failed request. The
