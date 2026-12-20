@@ -1920,9 +1920,12 @@ Streaming request body
 The action of a route runs once the whole request has arrived, but the one of
 a route with the value ``stream_request`` runs as soon as its headers are
 complete, and reads the body as it arrives, from the iterator of its content,
-with ``async for``. The body goes to the iterator only, and the limit of
-``max_request_size`` does not apply to it, so that a long upload, or a stream
-of messages of a client, does not fill the memory. The response can start
+with ``async for``. The body goes to the iterator only, from its first chunk,
+and the limit of ``max_request_size`` does not apply to it, so that a long
+upload, or a stream of messages of a client, does not fill the memory: the
+chunks that wait for the action past the buffer of the content, 256 KiB,
+stop the reading of the request, of its connection on HTTP/1.1 and of its
+stream on HTTP/2, until the action takes them. The response can start
 before the end of the request, and on HTTP/2 both go on at once, as a
 bidirectional stream of gRPC does.
 

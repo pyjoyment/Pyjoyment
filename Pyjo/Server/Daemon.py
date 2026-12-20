@@ -752,6 +752,24 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
                 _call(ref, '_write', id)
 
             tx.on('resume', resume)
+
+            # Not in Mojolicious: a body that streams into its action, whose chunks wait for it, stops the reading of
+            # the connection until the action takes them
+            if tx.stream_request:
+
+                def backpressure(content: Any, full: bool) -> None:
+                    if (this := ref()) is None or (c := this._connections.get(id)) is None:
+                        return
+                    if (stream := this.ioloop.stream(id)) is None:
+                        return
+                    if full:
+                        c['paused'] = True
+                        stream.stop()
+                    elif c.pop('paused', False):
+                        stream.start()
+
+                tx.req.content.on('backpressure', backpressure)
+
             this._write(id)
 
         # Kept alive if we have more than one request on the connection
@@ -807,6 +825,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
         # Finish transaction
         c.pop('tx').closed()
+        # Not in Mojolicious: the reading of the connection again, which the backpressure of a body has stopped
+        if c.pop('paused', False) and (stream := self.ioloop.stream(id)) is not None:
+            stream.start()
 
         # Upgrade connection to WebSocket
         if (ws := c.pop('next', None)) is not None:

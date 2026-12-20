@@ -379,6 +379,14 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._send(Pyjo.HTTP2.Frame.new(type=RST_STREAM, stream=stream['id'], error=CANCEL).to_bytes())
         self._end(stream)
 
+    # The window of a stream whose body waits for its action, which it gets back once the action has taken it
+    def _backpressure(self, stream: dict[str, Any], full: bool) -> None:
+        stream['paused'] = full
+        if full or not (withheld := stream.pop('withheld', 0)) or stream['remote'] or self._closing:
+            return
+        stream['recv_window'] += withheld
+        self._send(Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=withheld).to_bytes())
+
     def _body(self, stream: dict[str, Any], data: bytes, end: bool) -> None:
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
         stream['received'] += len(data)
@@ -467,6 +475,9 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             return b''
         self._body(stream, b''.join(parts) if len(parts) > 1 else parts[0], end)
         if not consumed or end or stream.get('ended'):
+            return b''
+        if stream.get('paused'):
+            stream['withheld'] = stream.get('withheld', 0) + consumed
             return b''
         stream['recv_window'] += consumed
         return Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=consumed).to_bytes()
@@ -744,6 +755,17 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
         stream['resume'] = resume
         tx.on('resume', resume)
+
+        # A body that streams into its action, whose chunks wait for it, keeps the window of the stream until the
+        # action takes them, by its id, as the content of the request refers to the stream
+        if tx.stream_request:
+            id = stream['id']
+
+            def backpressure(content: Any, full: bool) -> None:
+                if (this := ref()) is not None and (current := this._streams.get(id)) is not None:
+                    this._backpressure(current, full)
+
+            tx.req.content.on('backpressure', backpressure)
         daemon.emit('request', tx)
         self._write(stream)
 
