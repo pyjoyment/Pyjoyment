@@ -4,7 +4,7 @@ import Pyjo.Server.Daemon
 import Pyjo.UserAgent
 
 from Pyjo.Test import *
-from Pyjoyment.Lite import app, group, hook, post, under
+from Pyjoyment.Lite import app, group, helper, post, under
 
 import importlib.util
 import re
@@ -57,15 +57,16 @@ def deadline(c):
     return True
 
 
-# The deadline that passes, which request_timeout answers with an empty 504, and gRPC with DEADLINE_EXCEEDED in the
-# trailers of a 200, Trailers-Only, as the distribution would answer it in the hook after_dispatch, before the response
-# is written
-@hook('after_dispatch')
+# The deadline that passes, which gRPC answers with DEADLINE_EXCEEDED in the trailers, of a 200 before the response,
+# Trailers-Only, and at the end of a response that has started, as the distribution would replace reply.timeout
+@helper('reply.timeout')
 def deadline_exceeded(c):
-    if c.req.url.path.contains('/test.Echo') and c.res.code == 504:
-        c.res.code = 200
-        c.res.headers.content_type = 'application/grpc'
-        c.res.trailers.header('grpc-status', '4').header('grpc-message', 'Deadline exceeded')
+    c.res.trailers.header('grpc-status', '4').header('grpc-message', 'Deadline exceeded')
+    if c.res.content.is_dynamic:
+        return c.finish()
+    c.res.headers.content_type = 'application/grpc'
+    c.res.body = b''
+    return c.rendered(200)
 
 
 with group():
@@ -112,8 +113,21 @@ with group():
         c.res.trailers.header('grpc-status', '0')
         c.write_chunk(b'')
 
+    @post('/Stall')
+    async def stall(c):
+        c.request_timeout(0.2)
+        c.res.headers.content_type = 'application/grpc'
+        c.write_chunk(message(b'first'))
+        try:
+            await Pyjo.Promise.timer(5)
+        finally:
+            events.append('stalled')
+
     @post('/Wait')
     async def wait(c):
+        # The deadline of the server before the one of the client
+        if next(messages(bytearray(c.req.body)), b'') == b'server':
+            c.request_timeout(0.2)
         try:
             await Pyjo.Promise.timer(5)
             reply(c, b'late')
@@ -146,6 +160,17 @@ def run(calls):
     return results
 
 
+def stall(channel):
+    # The messages of a stream before its deadline, and its status
+    received = []
+    try:
+        for data in channel.unary_stream('/test.Echo/Stall')(b'', timeout=5):
+            received.append(data)
+    except grpc.RpcError as e:
+        return received, e.code(), e.details()
+    return received, None
+
+
 def bidi(channel):
     # The next message only once the answer of the one before has come, both ways at once
     answered = threading.Event()
@@ -175,6 +200,8 @@ with subtest('The client of grpcio'):
             ),
             'bidi': bidi,
             'deadline': lambda channel: channel.unary_unary('/test.Echo/Wait')(b'', timeout=0.3),
+            'deadline of the server': lambda channel: channel.unary_unary('/test.Echo/Wait')(b'server', timeout=5),
+            'deadline of a stream': stall,
         }
     )
     is_ok(results['unary'], b'HELLO', 'unary')
@@ -182,11 +209,21 @@ with subtest('The client of grpcio'):
     is_deeply_ok(results['server streaming'], [b'1', b'2', b'3'], 'server streaming')
     is_ok(results['client streaming'], b'42', 'client streaming')
     is_deeply_ok(results['bidi'], [b'ONE', b'TWO', b'THREE'], 'both ways at once')
-    is_ok(results['deadline'][0], grpc.StatusCode.DEADLINE_EXCEEDED, 'deadline')
+    is_ok(results['deadline'][0], grpc.StatusCode.DEADLINE_EXCEEDED, 'deadline of the client')
+    is_deeply_ok(
+        results['deadline of the server'],
+        (grpc.StatusCode.DEADLINE_EXCEEDED, 'Deadline exceeded'),
+        'deadline of the server, Trailers-Only of reply.timeout',
+    )
+    is_deeply_ok(
+        results['deadline of a stream'],
+        ([b'first'], grpc.StatusCode.DEADLINE_EXCEEDED, 'Deadline exceeded'),
+        'deadline of the server after a message, in the trailers of reply.timeout',
+    )
     start = time.monotonic()
-    while 'cancelled' not in events and time.monotonic() - start < 5:
+    while len(events) < 3 and time.monotonic() - start < 5:
         Pyjo.IOLoop.one_tick()
-    is_deeply_ok(events, ['cancelled'], 'action cancelled at the deadline')
+    is_deeply_ok(sorted(events), ['cancelled', 'cancelled', 'stalled'], 'actions cancelled at the deadlines')
 
 with subtest('Cancellation of a call'):
     events.clear()
