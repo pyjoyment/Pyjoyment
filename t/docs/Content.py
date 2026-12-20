@@ -53,6 +53,11 @@ with subtest('body'):
     content.parse(b'X-No-MultiPart: 1\x0d\x0aContent-Type: multipart/mixed; boundary=foo\x0d\x0a\x0d\x0a')
     is_ok(content.auto_upgrade, False, 'no upgrade')
 
+with subtest('backpressure'):
+    content = Pyjo.Content.Single.new()
+    content.on('backpressure', lambda content, full: ...)
+    ok(content.has_subscribers('backpressure'), 'subscribed')
+
 with subtest('drain'):
     content = Pyjo.Content.Single.new()
     content.on('drain', lambda content, offset: ...)

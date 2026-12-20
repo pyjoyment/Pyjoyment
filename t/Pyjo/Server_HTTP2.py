@@ -233,6 +233,20 @@ async def bidi(c):
     c.write_chunk(b'')
 
 
+gate = {}
+
+
+@r.post('/gated', {'stream_request': True})
+async def gated(c):
+    chunks = aiter(c.req.content)
+    gate['promise'] = Pyjo.Promise.new()
+    await gate['promise']
+    size = 0
+    async for chunk in chunks:
+        size += len(chunk)
+    c.render(text=str(size))
+
+
 @r.get('/slow')
 def slow(c):
     c.render_later()
@@ -408,6 +422,34 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         headers, body, reset = client.response(3)
         is_ok(body, b'Hello', 'body with Content-Length')
         is_ok(client.headers[3][-1].get('x-checksum'), 'abc', 'trailers of the request')
+        client.close()
+
+    with subtest('Backpressure of a body that streams into its action'):
+        client = Client(port=port)
+        body = bytes(4 * 1048576)
+        client.request(1, [(':method', 'POST'), (':scheme', 'http'), (':path', '/gated')], end=False)
+        client.wait(lambda: 'promise' in gate)
+
+        def send(timeout):
+            # DATA frames as long as the server gives the window of the stream
+            global sent
+            while sent < len(body) and client.wait(
+                lambda: min(client.window, client.windows.get(1, 65535)) > 0, timeout
+            ):
+                size = min(16384, client.window, client.windows.get(1, 65535), len(body) - sent)
+                client.window -= size
+                client.windows[1] = client.windows.get(1, 65535) - size
+                last = sent + size >= len(body)
+                client.send(frame(type=DATA, stream=1, flags=END_STREAM if last else 0, data=body[sent : sent + size]))
+                sent += size
+
+        sent = 0
+        send(0.5)
+        ok(sent < 2 * 1048576, f'the window of the stream kept while the action does not take the body ({sent})')
+        gate.pop('promise').resolve()
+        send(10)
+        headers, received, reset = client.response(1)
+        is_ok((headers[':status'], received, reset), ('200', b'4194304', None), 'whole body once taken')
         client.close()
 
     with subtest('Request timeout and abort of a stream'):

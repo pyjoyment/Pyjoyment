@@ -32,6 +32,18 @@ Events
 :mod:`Pyjo.Content` inherits all events from :mod:`Pyjo.EventEmitter` and can
 emit the following new ones.
 
+backpressure
+~~~~~~~~~~~~
+::
+
+    content.on('backpressure', lambda content, full: ...)
+
+Emitted when the chunks of the body that wait in its iterator pass
+:attr:`~Pyjo_Content.max_buffer_size`, with ``True``, and when the iterator
+has taken them below it again, with ``False``, for the server of the request,
+which stops reading it meanwhile. Note that this event is **EXPERIMENTAL** and
+may change without warning!
+
 body
 ~~~~
 ::
@@ -112,6 +124,7 @@ import builtins
 import codecs
 import os
 import re
+import weakref
 import zlib
 
 from collections import deque
@@ -292,7 +305,10 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         read already, until the end of the content. The body goes to the
         iterator only, as the event ``read`` of the content does not keep it
         anymore, and the limit of the size of its message does not apply, so
-        that a long stream does not fill the memory. Multipart content is
+        that a long stream does not fill the memory. The chunks that wait for
+        the iterator past :attr:`max_buffer_size` make the server stop
+        reading the request until they are taken, with the event
+        ``backpressure``. Multipart content is
         parsed into its parts, and cannot be iterated. Note that this method
         is **EXPERIMENTAL** and may change without warning! ::
 
@@ -911,14 +927,19 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
 
 
 # The chunks of a body as they arrive, after the one that the content keeps already, which it keeps no more
+# The chunks of a body as they arrive, after the one that the content keeps already, which it keeps no more, and the
+# backpressure of their size, past the buffer of the content, which the content refers to weakly, as it keeps them
 class _Chunks:
     def __init__(self, content: Pyjo_Content) -> None:
         self._chunks: deque[bytes] = deque()
+        self._content = weakref.ref(content)
         self._finished = content.is_finished
+        self._full = False
+        self._size = 0
         self._waiting: Pyjo.Promise.object | None = None
         asset: Any = getattr(content, 'asset', None)
         if asset is not None and asset.size:
-            self._chunks.append(asset.slurp())
+            self._add(content, asset.slurp())
             content.asset = Pyjo.Asset.Memory.new()  # pyright: ignore[reportAttributeAccessIssue]
         content.unsubscribe('read').on('read', self._read)
         content.once('finish', self._finish)
@@ -932,11 +953,23 @@ class _Chunks:
                 raise StopAsyncIteration
             self._waiting = waiting = Pyjo.Promise.new()
             await waiting
-        return self._chunks.popleft()
+        chunk = self._chunks.popleft()
+        self._size -= len(chunk)
+        if self._full and (content := self._content()) is not None and self._size < content.max_buffer_size:
+            self._full = False
+            content.emit('backpressure', False)
+        return chunk
+
+    def _add(self, content: Pyjo_Content, chunk: bytes) -> None:
+        self._chunks.append(chunk)
+        self._size += len(chunk)
+        if not self._full and not self._finished and self._size >= content.max_buffer_size:
+            self._full = True
+            content.emit('backpressure', True)
 
     def _read(self, content: Pyjo_Content, chunk: bytes) -> None:
         if len(chunk):
-            self._chunks.append(bytes(chunk))
+            self._add(content, bytes(chunk))
             self._wake()
 
     def _finish(self, content: Pyjo_Content) -> None:
