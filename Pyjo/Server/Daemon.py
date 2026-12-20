@@ -713,6 +713,12 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
         ref = weakref.ref(self)
 
+        # Not in Mojolicious: a transaction that is aborted ends its connection, after what has been written to it
+        @tx.on('abort')
+        def abort(tx: Pyjo.Transaction.HTTP.object) -> None:
+            if (this := ref()) is not None and (stream := this.ioloop.stream(id)) is not None:
+                stream.close_gracefully()
+
         @tx.on('request')
         def request(tx: Pyjo.Transaction.HTTP.object) -> None:
             if (this := ref()) is None:

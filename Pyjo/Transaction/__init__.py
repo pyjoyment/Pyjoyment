@@ -30,6 +30,16 @@ Events
 :mod:`Pyjo.Transaction` inherits all events from :mod:`Pyjo.EventEmitter` and
 can emit the following new ones.
 
+abort
+~~~~~
+::
+
+    tx.on('abort', lambda tx: ...)
+
+Emitted when the transaction is aborted with :meth:`~Pyjo_Transaction.abort`,
+for the server of its connection, which ends it. Note that this event is
+**EXPERIMENTAL** and may change without warning!
+
 connection
 ~~~~~~~~~~
 ::
@@ -57,6 +67,7 @@ of Mojolicious 9.49.
 
 import Pyjo.EventEmitter
 import Pyjo.Exception
+import Pyjo.IOLoop
 import Pyjo.Message
 import Pyjo.Message.Request
 import Pyjo.Message.Response
@@ -249,6 +260,29 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
     @res.setter
     def res(self, value: Pyjo.Message.Response.object) -> None:
         self._res = value
+
+    # Not in Mojolicious: the end of one transaction, where Mojolicious closes its connection, which on HTTP/2 has other
+    # transactions
+    def abort(self) -> Self:
+        """::
+
+            tx = tx.abort()
+
+        End the transaction before its response has ended, as when its time
+        is over: the server of its connection closes the connection, after
+        what has been written to it, on HTTP/1.1, and resets its stream with
+        ``CANCEL`` on HTTP/2, whose other streams go on. A transaction that
+        no server takes care of, with the event ``abort``, closes its
+        connection. Note that this method is **EXPERIMENTAL** and may change
+        without warning!
+        """
+        if self.is_finished:
+            return self
+        if self.has_subscribers('abort'):
+            return self.emit('abort')
+        if (id := self.connection) is not None and (stream := Pyjo.IOLoop.stream(id)) is not None:
+            stream.close_gracefully()
+        return self
 
     def client_read(self, chunk: bytes) -> Anything:
         """::

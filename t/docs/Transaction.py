@@ -40,6 +40,11 @@ with subtest('Synopsis'):
 
     isa_ok(MyTransaction.new(), Pyjo.Transaction.object, 'subclass')
 
+with subtest('abort'):
+    tx = Pyjo.Transaction.HTTP.new()
+    tx.on('abort', lambda tx: ...)
+    ok(tx.has_subscribers('abort'), 'subscribed')
+
 with subtest('connection'):
     tx = Pyjo.Transaction.HTTP.new()
     tx.on('connection', lambda tx, connection: ...)
@@ -166,6 +171,15 @@ with subtest('res'):
     isa_ok(dom, Pyjo.DOM.object, 'DOM')
     bar = tx.res.dom('div.bar').first().text
     is_ok(bar, 'Bar', 'text')
+
+with subtest('abort'):
+    tx = Pyjo.Transaction.HTTP.new()
+    aborted = []
+    tx.on('abort', lambda tx: aborted.append(True))
+    tx = tx.abort()
+    is_deeply_ok(aborted, [True], 'for the server')
+    tx.closed().abort()
+    is_deeply_ok(aborted, [True], 'not when finished')
 
 with subtest('client_read'):
     tx = MyTransaction.new()

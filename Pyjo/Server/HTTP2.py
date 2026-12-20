@@ -366,6 +366,15 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if windows and not self._closing:
             self._send(bytes(windows))
 
+    # A transaction that is aborted resets its stream, which the resets of the client do not count, and the other
+    # streams go on
+    def _abort(self, stream: dict[str, Any]) -> None:
+        if stream.get('ended'):
+            return
+        self._trace(f'Stream {stream["id"]} aborted')
+        self._send(Pyjo.HTTP2.Frame.new(type=RST_STREAM, stream=stream['id'], error=CANCEL).to_bytes())
+        self._end(stream)
+
     def _body(self, stream: dict[str, Any], data: bytes, end: bool) -> None:
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
         stream['received'] += len(data)
@@ -597,6 +606,13 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._streams[id] = stream
         self._watch(daemon)
         tx = stream['tx'] = self._build_tx(daemon)
+        ref = weakref.ref(self)
+
+        def abort(tx: Any) -> None:
+            if (this := ref()) is not None:
+                this._abort(stream)
+
+        tx.on('abort', abort)
 
         if too_large:
             tx.res.code = 431
