@@ -16,6 +16,7 @@ script, which shows the same thing in Perl.
 | `lambda_stream/` | the same, with the responses that AWS Lambda streams through a Function URL                            |
 | `lambda_zip/`    | the same, on a custom runtime with the ZIP files of `generate lambda-zip`                              |
 | `ua/`            | the user agent: requests, web scraping, and a server and a user agent in one event loop                |
+| `test_service/`  | a test of `Pyjo.Test` that runs again and again as a service, with its results in the log              |
 
 ## Running
 
@@ -78,6 +79,17 @@ as a function of its own whose responses Lambda streams, as
 Pyjoyment in a layer of its own, of `generate lambda-zip`, which the functions
 of the same Python share, or which a layer of Pyjoyment that is published
 already replaces.
+
+The application of `test_service/` runs the scenario of `github.py`, a test
+script that `pyjo-prove` runs too, every minute, and logs a line for each step
+with its result and its time; `TEST_SERVICE_INTERVAL` changes the seconds
+between the runs, `TEST_SERVICE_SCENARIO` the test script, and `GITHUB_TOKEN`
+raises the limit of the API of GitHub of 60 requests an hour:
+
+```sh
+uv run python -m Pyjo.Prove -v examples/test_service/github.py
+uv run python examples/test_service/service.py daemon
+```
 
 The tests in [`t/examples/`](../t/examples), in the same groups, check some of
 the scripts, and the documentation shows them on its page of examples.
