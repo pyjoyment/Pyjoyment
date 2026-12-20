@@ -669,6 +669,19 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
 
     daemon.max_requests = None
 
+    with subtest('GOAWAY of the client'):
+        client = Client(port=port)
+        client.get(1, path='/slow')
+        client.send(frame(type=GOAWAY, last_stream=0, error=0xFF))
+        client.send(frame(type=PING, data=b'h2spec  '))
+        ok(client.wait(lambda: any(f.type == PING and f.ack for f in client.frames)), 'PING answered')
+        is_ok(client.response(1)[1], b'slow', 'the stream in progress ends')
+        client.get(3)
+        is_ok(client.response(3)[0][':status'], '200', 'and a new one')
+        is_ok(next((f for f in client.frames if f.type == GOAWAY), None), None, 'no GOAWAY of the server')
+        ok(not client.closed, 'connection open')
+        client.close()
+
     with subtest('PING flood'):
         client = Client(port=port)
         client.send(frame(type=PING, data=bytes(8)) * 1100)

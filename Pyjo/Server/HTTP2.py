@@ -574,8 +574,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             self._window_update(frame)
         elif type == RST_STREAM:
             self._rst_stream(frame)
+        # A GOAWAY of the client asks the server to start no streams, which it never does, and nothing else, as RFC 9113
+        # 6.8 says, so that the streams in progress end and PING frames are answered until the client closes the
+        # connection, or its timeout
         elif type == GOAWAY:
-            self.goaway()
+            self._count('control frames', self.max_control_frames)
         elif type == PRIORITY:
             self._count('control frames', self.max_control_frames)
         elif type == PUSH_PROMISE:
