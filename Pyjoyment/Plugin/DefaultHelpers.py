@@ -457,6 +457,27 @@ parent directories. ::
     c.res.headers.content_type = 'application/myapp'
     c.reply.static('foo.txt')
 
+reply.timeout ::
+
+    c = c.reply.timeout()
+
+Answer a request whose time of ``request_timeout`` is over, after its actions
+have been cancelled: an empty ``504`` response when the response has not
+started yet, or the transaction aborted with
+:meth:`~Pyjo.Transaction.Pyjo_Transaction.abort` when it has, as a stream,
+which closes its connection, or resets its stream on HTTP/2. A plugin
+replaces it for a protocol that answers a timeout otherwise. ::
+
+    # The deadline of gRPC, with its status in the trailers
+    @app.helper('reply.timeout')
+    def timeout(c):
+        c.res.trailers.header('grpc-status', '4')
+        if c.res.content.is_dynamic:
+            return c.finish()
+        c.res.headers.content_type = 'application/grpc'
+        c.res.body = b''
+        return c.rendered(200)
+
 reply.txt_exception ::
 
     c = c.reply.txt_exception('Oops!')
@@ -479,7 +500,8 @@ request that waits for a model of language, which the value
 ``request_timeout`` of the stash of a route sets before its first action.
 When it passes, the actions that are coroutine functions are cancelled where
 they wait, with the requests of :mod:`Pyjo.UserAgent` that they wait for, and
-the request gets an empty ``504`` response, or the transaction is aborted with
+the helper ``reply.timeout`` answers the request: with an empty ``504``
+response, or the transaction aborted with
 :meth:`~Pyjo.Transaction.Pyjo_Transaction.abort` when the response has started
 already, as a stream, which closes its connection, or resets its stream on
 HTTP/2. A later call replaces the time. ::
@@ -760,6 +782,7 @@ class Pyjoyment_Plugin_DefaultHelpers(Pyjoyment.Plugin.object):
         app.helper('reply.json_not_found', _json_not_found)
         app.helper('reply.txt_exception', _txt_exception)
         app.helper('reply.txt_not_found', _txt_not_found)
+        app.helper('reply.timeout', _timeout)
 
         app.helper('timing.begin', _timing_begin)
         app.helper('timing.elapsed', _timing_elapsed)
@@ -1162,13 +1185,21 @@ def _expire(c: 'Controller', timeout: float) -> None:
         if (promise := action()) is not None:
             promise.cancel()
 
+    c.helpers.reply.timeout()
+
+
+# Not in Mojolicious: the answer to a request whose time is over, which a plugin replaces for a protocol that answers a
+# timeout otherwise, as gRPC with DEADLINE_EXCEEDED
+def _timeout(c: 'Controller') -> 'Controller':
     # A response that has not started yet, or the end of the transaction, as of its connection, or of its stream on
     # HTTP/2
-    if not stash.get('mojo.finished') and not c.res.content.is_dynamic and not tx.is_websocket:
+    if (tx := c.tx) is None:
+        return c
+    if not c.stash().get('mojo.finished') and not c.res.content.is_dynamic and not tx.is_websocket:
         c.res.body = b''
-        c.rendered(504)
-    else:
-        tx.abort()
+        return c.rendered(504)
+    tx.abort()
+    return c
 
 
 def _respond_to(c: 'Controller', *args: dict[str, Any], **values: Any) -> 'Controller':
@@ -1316,6 +1347,7 @@ class ReplyHelpers:
     json_not_found = Helper(_json_not_found)
     txt_exception = Helper(_txt_exception)
     txt_not_found = Helper(_txt_not_found)
+    timeout = Helper(_timeout)
 
 
 class TimingHelpers:
