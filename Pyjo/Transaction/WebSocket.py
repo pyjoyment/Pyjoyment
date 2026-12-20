@@ -678,10 +678,15 @@ class _Heartbeat:
             self.pong = None
             self.loop.remove(pong)
 
-    # The connection of a peer that has not answered
+    # The connection of a peer that has not answered, or the stream of HTTP/2 that the WebSocket has, which a server
+    # ends with abort, without the other streams of its connection
     def gone(self) -> None:
         self.pong = None
-        if (ws := self.ws()) is not None and (connection := ws.connection) is not None:
+        if (ws := self.ws()) is None:
+            return
+        if ws.has_subscribers('abort'):
+            ws.abort()
+        elif (connection := ws.connection) is not None:
             self.loop.remove(connection)
 
     def ping(self) -> None:

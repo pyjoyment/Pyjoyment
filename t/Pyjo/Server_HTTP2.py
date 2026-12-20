@@ -28,14 +28,17 @@ from Pyjo.HTTP2.Frame import (
     REFUSED_STREAM,
     RST_STREAM,
     SETTINGS,
+    SETTINGS_ENABLE_CONNECT_PROTOCOL,
     SETTINGS_INITIAL_WINDOW_SIZE,
     SETTINGS_MAX_CONCURRENT_STREAMS,
     SETTINGS_MAX_HEADER_LIST_SIZE,
     WINDOW_UPDATE,
 )
 from Pyjo.Test import *
+from Pyjo.WebSocket import WS_CLOSE, WS_PING, WS_TEXT, build_frame, parse_frame
 
 import os
+import struct
 import tempfile
 import time
 
@@ -308,6 +311,7 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
                 SETTINGS_MAX_CONCURRENT_STREAMS: 100,
                 SETTINGS_INITIAL_WINDOW_SIZE: 1048576,
                 SETTINGS_MAX_HEADER_LIST_SIZE: 65536,
+                SETTINGS_ENABLE_CONNECT_PROTOCOL: 1,
             },
             'settings',
         )
@@ -856,6 +860,142 @@ with subtest('Backpressure of a proxy on the window of its stream'):
         headers, body, reset = client.response(1)
         is_ok((headers[':status'], len(body), reset), ('200', len(large), None), 'whole response once it opens')
         ok(body == large, 'right content')
+        client.close()
+
+with subtest('WebSocket with the extended CONNECT of RFC 8441'):
+    finished = {}
+
+    @r.websocket('/ws')
+    def ws(c):
+        def message(c, msg):
+            if msg == 'bye':
+                return c.finish(1000, 'bye')
+            c.send(f'echo {msg} {c.req.version} {c.req.method}')
+
+        c.on('message', message)
+        c.on('finish', lambda c, code, reason: finished.update({c.param('id'): code}))
+
+    @r.websocket('/ws/later')
+    async def ws_later(c):
+        await Pyjo.Promise.timer(0.2)
+        c.on('message', lambda c, msg: c.send(f'later {msg}'))
+
+    @r.websocket('/ws/denied')
+    def ws_denied(c):
+        c.render(text='denied', status=403)
+
+    @r.websocket('/ws/gone')
+    def ws_gone(c):
+        c.tx.heartbeat(0.1, 0.1)
+        c.on('message', lambda c, msg: None)
+        c.on('finish', lambda c, code, reason: finished.update({'gone': code}))
+
+    def connect(client, id, path='/ws', method='CONNECT', protocol='websocket'):
+        fields = [
+            (':method', method),
+            (':protocol', protocol),
+            (':scheme', 'http'),
+            (':authority', 'example.com'),
+            (':path', path),
+            ('sec-websocket-version', '13'),
+        ]
+        return client.request(id, fields, end=False)
+
+    def message(text=None, op=WS_TEXT, payload=b''):
+        return build_frame(True, 1, 0, 0, 0, op, text.encode() if text is not None else payload)
+
+    def messages(client, id):
+        buffer = bytearray(client.bodies.get(id, b''))
+        frames = []
+        while isinstance(frame := parse_frame(buffer, 262144), tuple):
+            frames.append((frame[4], bytes(frame[5])))
+        return frames
+
+    def answered(client):
+        # A round trip of the connection, after which the server has answered what came before
+        count = sum(f.type == PING for f in client.frames)
+        client.send(frame(type=PING, data=bytes(8)))
+        client.wait(lambda: sum(f.type == PING for f in client.frames) > count)
+
+    with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        client = Client(port=port)
+
+        # The handshake, and the messages both ways, while the other streams of the connection go on
+        connect(client, 1, '/ws?id=1')
+        client.wait(lambda: 1 in client.headers)
+        headers = client.headers[1][0]
+        is_ok(headers[':status'], '200', 'handshake answered with 200')
+        ok(not {'upgrade', 'connection', 'sec-websocket-accept', 'content-length'} & set(headers), 'no fields of 101')
+        ok(not client.ended(1), 'stream goes on')
+        client.data(1, message('hi'), end=False)
+        client.wait(lambda: messages(client, 1))
+        is_deeply_ok(messages(client, 1), [(WS_TEXT, b'echo hi 2 GET')], 'message answered')
+        is_ok(client.get(3).response(3)[0][':status'], '200', 'another stream at the same time')
+        client.data(1, message('again'), end=False)
+        client.wait(lambda: len(messages(client, 1)) > 1)
+        is_ok(messages(client, 1)[1], (WS_TEXT, b'echo again 2 GET'), 'next message')
+
+        # The close frame of the client, and the end of its side, which the server answers with its own
+        client.data(1, message(op=WS_CLOSE, payload=struct.pack('>H', 1000)))
+        ok(client.wait(lambda: client.ended(1)), 'stream ended')
+        is_ok(messages(client, 1)[-1], (WS_CLOSE, struct.pack('>H', 1000)), 'close frame answered')
+        is_ok(client.reset(1), None, 'not reset')
+        client.wait(lambda: '1' in finished)
+        is_ok(finished.get('1'), 1000, 'finished with the code of the client')
+
+        # The close frame of the server, whose stream the answer of the client ends without a reset
+        connect(client, 5, '/ws?id=5')
+        client.data(5, message('bye'), end=False)
+        ok(client.wait(lambda: client.ended(5)), 'stream ended by the server')
+        is_ok(messages(client, 5), [(WS_CLOSE, struct.pack('>H', 1000) + b'bye')], 'close frame of the server')
+        client.data(5, message(op=WS_CLOSE, payload=struct.pack('>H', 1000)))
+        answered(client)
+        is_ok(client.reset(5), None, 'answer of the client taken without a reset')
+        is_ok(finished.get('5'), 1000, 'finished with the code of the server')
+
+        # The end of the side of the client without a close frame, as a connection of HTTP/1.1 that is closed
+        connect(client, 7, '/ws?id=7')
+        client.wait(lambda: 7 in client.headers)
+        client.data(7, b'')
+        ok(client.wait(lambda: client.ended(7)), 'stream ended')
+        is_ok(client.reset(7), None, 'not reset')
+        client.wait(lambda: '7' in finished)
+        is_ok(finished.get('7'), 1006, 'finished without a close frame')
+
+        # A stream that the client resets
+        connect(client, 9, '/ws?id=9')
+        client.wait(lambda: 9 in client.headers)
+        client.send(frame(type=RST_STREAM, stream=9, error=CANCEL))
+        client.wait(lambda: '9' in finished)
+        is_ok(finished.get('9'), 1006, 'reset stream finished')
+
+        # The frames that the client sends before the response of the handshake
+        connect(client, 11, '/ws/later')
+        client.data(11, message('early'), end=False)
+        client.wait(lambda: messages(client, 11))
+        is_ok(client.headers[11][0][':status'], '200', 'handshake answered later')
+        is_deeply_ok(messages(client, 11), [(WS_TEXT, b'later early')], 'frames before it answered')
+        client.send(frame(type=RST_STREAM, stream=11, error=CANCEL))
+
+        # A handshake that the application refuses
+        headers, body, _ = connect(client, 13, '/ws/denied').response(13)
+        is_ok((headers[':status'], body), ('403', b'denied'), 'refused handshake')
+        ok('sec-websocket-accept' not in headers, 'no challenge')
+
+        # Another protocol than WebSocket, and the pseudo-header of the protocol on a request that is not CONNECT
+        is_ok(connect(client, 15, protocol='connect-udp').response(15)[0][':status'], '501', 'other protocol')
+        is_ok(connect(client, 17, method='GET').response(17)[2], PROTOCOL_ERROR, ':protocol of GET malformed')
+
+        # The heartbeat of a WebSocket whose client does not answer resets its stream, not the connection
+        connect(client, 19, '/ws/gone')
+        ok(client.wait(lambda: client.ended(19)), 'stream ended')
+        is_ok(client.reset(19), CANCEL, 'stream reset')
+        is_ok(messages(client, 19)[0][0], WS_PING, 'after a ping')
+        client.wait(lambda: 'gone' in finished)
+        is_ok(finished.get('gone'), 1006, 'finished')
+        is_ok(client.get(21).response(21)[0][':status'], '200', 'the connection goes on')
+        ok(not client.closed, 'connection not closed')
         client.close()
 
 with subtest('UNIX domain socket'):

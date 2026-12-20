@@ -8,7 +8,7 @@ import Pyjo.Promise
 import Pyjo.Test.Pyjo
 
 from Pyjo.Test import *
-from Pyjoyment.Lite import app, get
+from Pyjoyment.Lite import app, get, websocket
 
 
 # Not in Mojolicious: an action that is a coroutine function is cancelled where it waits when its connection closes
@@ -93,6 +93,15 @@ async def stream(c):
         events.append('stream cancelled')
 
 
+@websocket('/ws')
+async def ws(c):
+    c.on('message', lambda c, msg: c.send(msg))
+    try:
+        await Pyjo.Promise.timer(5)
+    finally:
+        events.append('websocket cancelled')
+
+
 def gone(path, name):
     # A request whose client goes away once the action has started
     client = t.ua.get_p(path)
@@ -143,6 +152,14 @@ with subtest('A stream whose client has gone'):
     reason = gone('/events', 'stream')
     is_deeply_ok(reason, ['Request cancelled'], 'client gone')
     is_deeply_ok(events, ['stream cancelled'], 'cancelled')
+
+with subtest('A WebSocket that closes while its action waits'):
+    events.clear()
+    with app.log.capture('error') as logs:
+        t.websocket_ok('/ws').send_ok('hi').message_ok().message_is('hi').finish_ok()
+        settle()
+    is_deeply_ok(events, ['websocket cancelled'], 'cancelled')
+    is_deeply_ok(list(logs), [], 'no exception')
 
 with subtest('A request after a redirect'):
     events.clear()
