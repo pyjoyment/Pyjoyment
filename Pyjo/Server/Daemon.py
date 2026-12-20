@@ -53,7 +53,9 @@ Pyjo.Server.Daemon - Non-blocking I/O HTTP and WebSocket server
 I/O HTTP and WebSocket server, with IPv6, TLS, SNI, Comet (long polling),
 keep-alive and multiple event loop support. It also speaks FastCGI to a web
 server in front of it, on the listen locations ``fcgi://`` and
-``fcgi+unix://``, with :mod:`Pyjo.Server.FastCGI`.
+``fcgi+unix://``, with :mod:`Pyjo.Server.FastCGI`, and HTTP/2 without TLS,
+with prior knowledge, as a reverse proxy speaks it to an application, on
+``h2c://`` and ``h2c+unix://``, with :mod:`Pyjo.Server.HTTP2`.
 
 TLS support comes from :mod:`ssl` of the standard library, and can be
 disabled with the ``PYJO_NO_TLS`` environment variable, as name resolution
@@ -123,6 +125,7 @@ import Pyjo.IOLoop.TLS
 import Pyjo.Reactor
 import Pyjo.Server
 import Pyjo.Server.FastCGI
+import Pyjo.Server.HTTP2
 import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
 import Pyjo.Transaction.WebSocket
@@ -371,6 +374,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
             # FastCGI on UNIX domain socket "/tmp/myapp.sock"
             daemon.listen = ['fcgi+unix://%2Ftmp%2Fmyapp.sock']
+
+            # HTTP/2 without TLS, for a reverse proxy in front of the application
+            daemon.listen = ['h2c://127.0.0.1:8080']
 
             # File descriptor, as used by systemd
             daemon.listen = ['http://127.0.0.1?fd=3']
@@ -750,6 +756,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
     def _close(self, id: str) -> None:
         if (fcgi := self._connections.get(id, {}).get('fcgi')) is not None:
             fcgi.closed()
+        if (h2 := self._connections.get(id, {}).get('h2')) is not None:
+            h2.closed()
         if (tx := self._connections.get(id, {}).get('tx')) is not None:
             tx.closed()
         # Not in Mojolicious: the WebSocket of a handshake whose response has not been written, which Mojo drops without
@@ -823,10 +831,11 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # A Pyjo.URL stringifies, as a Mojo::URL does for Mojo::URL->new
         url = Pyjo.URL.new(str(listen))
         proto = url.protocol
-        # Not in Mojolicious: FastCGI, with Pyjo.Server.FastCGI
-        if proto not in ('http', 'https', 'http+unix', 'fcgi', 'fcgi+unix'):
+        # Not in Mojolicious: FastCGI, with Pyjo.Server.FastCGI, and HTTP/2 without TLS, with Pyjo.Server.HTTP2
+        if proto not in ('http', 'https', 'http+unix', 'fcgi', 'fcgi+unix', 'h2c', 'h2c+unix'):
             raise Pyjo.Exception.new(f'Invalid listen location "{listen}"')
         fcgi = proto.startswith('fcgi')
+        h2c = proto.startswith('h2c')
 
         query = url.query
         options: dict[str, Any] = {'backlog': self.backlog}
@@ -834,7 +843,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             options['fd'] = int(fd)
         for name in ('single_accept', 'reuse'):
             options[name] = (value := query.param(name)) is not None and value not in ('', '0')
-        if proto in ('http+unix', 'fcgi+unix'):
+        if proto in ('http+unix', 'fcgi+unix', 'h2c+unix'):
             options['path'] = url.host
         else:
             if (host := url.host) != '*':
@@ -876,6 +885,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             # Not in Mojolicious: FastCGI, whose records Pyjo.Server.FastCGI reads and writes
             if fcgi:
                 this._connections[id]['fcgi'] = Pyjo.Server.FastCGI.new(this, id)
+            # Not in Mojolicious: HTTP/2, whose frames Pyjo.Server.HTTP2 reads and writes
+            if h2c:
+                this._connections[id]['h2'] = Pyjo.Server.HTTP2.new(this, id)
             if DEBUG:
                 warn(f'-- Accept {id} ({_peer(stream.handle)})\n')
             stream.timeout = this.inactivity_timeout
@@ -924,6 +936,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # Make sure we have a transaction
         if (fcgi := c.get('fcgi')) is not None:
             return fcgi.read(chunk)
+        if (h2 := c.get('h2')) is not None:
+            return h2.read(chunk)
         if (tx := c.get('tx')) is None:
             tx = c['tx'] = self._build_tx(id, c)
         if DEBUG:

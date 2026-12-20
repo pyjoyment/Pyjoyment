@@ -329,6 +329,7 @@ strict = [
   "Pyjo/Server/CGI.py",
   "Pyjo/Server/Daemon.py",
   "Pyjo/Server/FastCGI.py",
+  "Pyjo/Server/HTTP2.py",
   "Pyjo/Server/Hot/__init__.py",
   "Pyjo/Server/Hot/__main__.py",
   "Pyjo/Server/Lambda.py",
