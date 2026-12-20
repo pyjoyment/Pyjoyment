@@ -140,6 +140,22 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
             print(tx.previous.req.url.path)
         """
 
+        self.stream_request = False
+        """::
+
+            boolean = tx.stream_request
+            tx.stream_request = True
+
+        Server-side, the event ``request`` comes once the headers of the
+        request are complete, while its body arrives, to an action that reads
+        it as it comes, with the iterator of
+        :class:`~Pyjo.Content.Pyjo_Content`, and whose response can start
+        before the end of the request, which an application sets in the event
+        ``body`` of the content of the request, as :mod:`Pyjoyment` does for a
+        route with the value ``stream_request``. Note that this attribute is
+        **EXPERIMENTAL** and may change without warning!
+        """
+
         # The state of the reader and of the writer, as the keys of Mojo's hash
         self._handled = False
         self._http_state: str | None = None
@@ -277,7 +293,8 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
             req.parse(chunk)
 
         # Generate response
-        if req.is_finished and not self._handled:
+        # Not in Mojolicious: also once the headers are complete, for a request whose body streams into its action
+        if (req.is_finished or self.stream_request) and not self._handled:
             self._handled = True
             self.emit('request')
 
