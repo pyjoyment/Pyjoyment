@@ -1,0 +1,17 @@
+# h2spec, built from its source, as its image and the binaries of its releases
+# are only for x86-64, and the runners of CI are of ARM
+FROM golang:1.27.5-alpine AS build
+
+# renovate: datasource=github-releases depName=summerwind/h2spec
+ARG H2SPEC_VERSION=2.6.0
+
+RUN apk add --no-cache git \
+  && git clone --depth 1 --branch "v${H2SPEC_VERSION}" https://github.com/summerwind/h2spec /src \
+  && cd /src \
+  && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.VERSION=${H2SPEC_VERSION}" -o /h2spec ./cmd/h2spec
+
+FROM scratch
+
+COPY --from=build /h2spec /h2spec
+
+ENTRYPOINT ["/h2spec"]

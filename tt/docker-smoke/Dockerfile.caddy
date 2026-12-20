@@ -1,4 +1,5 @@
-# Caddy in front of the application, which speaks FastCGI to it
+# Caddy in front of the application, which speaks FastCGI or HTTP/2 to it,
+# with the Caddyfile of the variant
 FROM caddy:2.11.9-alpine
 
 COPY Caddyfile /etc/caddy/Caddyfile
