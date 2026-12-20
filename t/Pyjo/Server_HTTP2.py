@@ -890,7 +890,7 @@ with subtest('WebSocket with the extended CONNECT of RFC 8441'):
         c.on('message', lambda c, msg: None)
         c.on('finish', lambda c, code, reason: finished.update({'gone': code}))
 
-    def connect(client, id, path='/ws', method='CONNECT', protocol='websocket'):
+    def connect(client, id, path='/ws', method='CONNECT', protocol='websocket', headers=()):
         fields = [
             (':method', method),
             (':protocol', protocol),
@@ -898,6 +898,7 @@ with subtest('WebSocket with the extended CONNECT of RFC 8441'):
             (':authority', 'example.com'),
             (':path', path),
             ('sec-websocket-version', '13'),
+            *headers,
         ]
         return client.request(id, fields, end=False)
 
@@ -995,6 +996,15 @@ with subtest('WebSocket with the extended CONNECT of RFC 8441'):
         client.wait(lambda: 'gone' in finished)
         is_ok(finished.get('gone'), 1006, 'finished')
         is_ok(client.get(21).response(21)[0][':status'], '200', 'the connection goes on')
+
+        # The key of a handshake of HTTP/1.1 that a proxy passes on, as Envoy does, which gets its challenge
+        connect(client, 23, '/ws?id=23', headers=[('sec-websocket-key', 'dGhlIHNhbXBsZSBub25jZQ==')])
+        client.wait(lambda: 23 in client.headers)
+        headers = client.headers[23][0]
+        is_ok(headers.get('sec-websocket-accept'), 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=', 'challenge of the key')
+        ok('content-length' not in headers, 'no Content-Length')
+        client.send(frame(type=RST_STREAM, stream=23, error=CANCEL))
+
         ok(not client.closed, 'connection not closed')
         client.close()
 
