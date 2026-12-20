@@ -185,6 +185,9 @@ with subtest('listen'):
 
     # Or even a custom certificate authority
     daemon.listen = ['https://*:3000?cert=/x/server.crt&key=/y/server.key&ca=/z/ca.crt']
+
+    # HTTP/2 over TLS for the clients that negotiate it, HTTP/1.1 for the others
+    daemon.listen = ['https://*:3000?alpn=h2&alpn=http/1.1']
     is_ok(len(daemon.listen), 1, 'locations')
 
 with subtest('max_clients'):

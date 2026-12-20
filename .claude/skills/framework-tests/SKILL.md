@@ -278,8 +278,9 @@ variant
 `PYJO_LISTEN`, behind Caddy in a container of its own on the same network,
 whose image `Dockerfile.caddy` pins, so that Renovate bumps it, and checks the
 pages through Caddy, its variant `h2c` runs the same script listening for
-HTTP/2 with prior knowledge, with `PYJO_LISTEN=h2c://`, which curl requests
-directly, and checks it with h2spec, which `Dockerfile.h2spec` builds from its
+HTTP/2 with prior knowledge, with `PYJO_LISTEN=h2c://`, and over TLS, with
+`https://` and `alpn`, which curl requests directly, with HTTP/2 and, over TLS,
+HTTP/1.1, and checks both with h2spec, which `Dockerfile.h2spec` builds from its
 source, as its image and its releases are for x86-64 only, of the version of
 its `ARG`, which Renovate bumps from the comment before it, its variant
 `h2c-caddy` runs it behind the same Caddy with `Caddyfile.h2c`, whose
