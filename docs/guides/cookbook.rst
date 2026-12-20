@@ -2272,6 +2272,39 @@ The drain callback passed to :meth:`Pyjo.Content.Pyjo_Content.write` will be
 executed whenever the entire previous chunk of data has actually been
 written.
 
+HTTP/2
+~~~~~~
+
+:mod:`Pyjo.UserAgent` speaks HTTP/2 over TLS when the server chooses it with
+ALPN, of the protocols of its attribute ``alpn``, as the parameter ``alpn`` of
+a listen location of the daemon, and without TLS with prior knowledge, to a
+URL ``h2c://``, as the listen location ``h2c://`` of the daemon.
+
+.. code-block:: python
+
+    import Pyjo.UserAgent
+
+    # HTTP/2 when the server chooses it, and HTTP/1.1 otherwise
+    ua = Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])
+    print(ua.get('https://example.com').result.version)
+
+    # HTTP/2 with prior knowledge
+    print(ua.get('h2c://127.0.0.1:3000/').result.text)
+
+The requests to the same host go as streams of one connection at the same
+time, the body of a request can stream as its response arrives, both ways at
+once, and an iterator of the content of a response, ``async for chunk in
+tx.res.content``, keeps the window of its stream until it takes the body.
+WebSockets and requests through a proxy of HTTP go over HTTP/1.1. The server
+of the application of a user agent speaks HTTP/2 too, for the tests of an
+application over HTTP/2.
+
+.. code-block:: python
+
+    t = Pyjo.Test.Pyjo.new(app)
+    t.ua.server.url('h2c')
+    t.get_ok('/').status_is(200)
+
 Non-blocking
 ~~~~~~~~~~~~
 
