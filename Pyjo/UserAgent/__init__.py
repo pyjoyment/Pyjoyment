@@ -1040,7 +1040,8 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         # Not in Mojolicious: TLS of h2, which offers h2 alone with ALPN
         if options.setdefault('tls', proto in ('https', 'h2')):
             options['tls_ca'], options['tls_cert'], options['tls_key'] = self.ca, self.cert, self.key
-            # Not in Mojolicious: ALPN, without h2 for a WebSocket, which HTTP/2 does not have, also of tls_context
+            # Not in Mojolicious: ALPN, also of tls_context, without h2 for a WebSocket, which goes over HTTP/2 only on a
+            # connection whose server has told that it takes it
             alpn = [name for name in self.alpn or () if name != 'h2' or not tx.req.is_handshake]
             if proto == 'h2':
                 alpn = ['h2']
@@ -1193,14 +1194,22 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
                 ref = weakref.ref(self)
                 c['timeout'] = loop.timer(t, lambda loop: _call(ref, '_error', id, 'Request timeout'))
 
-    # Not in Mojolicious: a request that can go over HTTP/2, with prior knowledge or with ALPN, but a WebSocket
+    # Not in Mojolicious: a request that can go over HTTP/2, with prior knowledge or with ALPN, and a WebSocket with ALPN
+    # only on a connection of HTTP/2 whose server takes the extended CONNECT of RFC 8441, as a browser does, which goes
+    # over a connection of HTTP/1.1 of its own otherwise
     def _is_http2(self, proto: str, tx: Pyjo.Transaction.HTTP.object, key: tuple[Pyjo.IOLoop.object, str]) -> bool:
         req = tx.req
-        if req.is_handshake or req.method.upper() == 'CONNECT':
+        if req.method.upper() == 'CONNECT':
             return False
         if proto in ('h2', 'h2c', 'h2c+unix'):
             return True
-        return proto == 'https' and 'h2' in (self.alpn or ()) and key not in self._http1
+        if proto != 'https' or 'h2' not in (self.alpn or ()):
+            return False
+        if req.is_handshake:
+            id = self._http2.get(key)
+            h2 = self._connections.get(id, {}).get('h2') if id is not None else None
+            return h2 is not None and h2.is_available and h2.enable_connect_protocol
+        return key not in self._http1
 
     def _unregister(self, id: str) -> None:
         for registry in (self._http2, self._pending):

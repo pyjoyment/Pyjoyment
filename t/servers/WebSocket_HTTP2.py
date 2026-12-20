@@ -1,20 +1,27 @@
 import Pyjo.IOLoop
+import Pyjo.Promise
 import Pyjo.Server.Daemon
+import Pyjo.UserAgent
 
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, websocket
 
 import importlib.util
+import os
 import socket
+import sys
+import tempfile
+import textwrap
 import threading
 
 
 # Not in Mojolicious: WebSockets over HTTP/2 with the extended CONNECT of RFC 8441, which the client of the libraries
 # h2 and wsproto of the dependency group "servers" speaks, as Hypercorn does with them, so that the server is known to
-# speak it as another implementation does, and not only as the client of t/Pyjo/Server_HTTP2.py
+# speak it as another implementation does, and not only as the client of t/Pyjo/Server_HTTP2.py, and the client of
+# Pyjo.UserAgent, which speaks it to Hypercorn
 
-if not importlib.util.find_spec('h2') or not importlib.util.find_spec('wsproto'):
-    plan(skip_all='needs the dependency group "servers", without h2 and wsproto')
+if missing := [m for m in ('h2', 'hypercorn', 'wsproto') if not importlib.util.find_spec(m)]:
+    plan(skip_all=f'needs the dependency group "servers", without {", ".join(missing)}')
 
 import h2.config  # noqa: E402
 import h2.connection  # noqa: E402
@@ -136,5 +143,53 @@ with subtest('The client of h2 and wsproto'):
     is_deeply_ok(finished, [1000], 'WebSocket finished with the code of the client')
 
 daemon.stop()
+
+# An application of ASGI alone, which Hypercorn serves over HTTP/2 with prior knowledge
+ASGI = """
+async def app(scope, receive, send):
+    if scope['type'] == 'websocket':
+        await receive()
+        await send({'type': 'websocket.accept'})
+        while (event := await receive())['type'] == 'websocket.receive':
+            if event.get('text') == 'bye':
+                return await send({'type': 'websocket.close', 'code': 4000, 'reason': 'Bye!'})
+            await send({'type': 'websocket.send', 'text': f"echo {event.get('text')} {scope['http_version']}"})
+    elif scope['type'] == 'http':
+        await receive()
+        await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+        await send({'type': 'http.response.body', 'body': scope['http_version'].encode()})
+"""
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
+Server = importlib.import_module('ServerProcess').Server
+
+with subtest('Pyjo.UserAgent and Hypercorn'):
+    with tempfile.TemporaryDirectory() as dir:
+        with open(os.path.join(dir, 'app.py'), 'w') as file:
+            file.write(textwrap.dedent(ASGI))
+        server = Server(dir, [sys.executable, '-m', 'hypercorn', 'app:app', '--bind', '127.0.0.1:{port}'])
+        try:
+            ua = Pyjo.UserAgent.new()
+            url = f'h2c://127.0.0.1:{server.port}'
+            is_ok(ua.get(f'{url}/').result.body, b'2', 'request of HTTP/2')
+            results = []
+            ua.websocket_p(f'{url}/echo').then(results.append, results.append).wait()
+            ws = results.pop()
+            ok(getattr(ws, 'is_websocket', False), f'WebSocket ({ws})')
+            is_ok(ws.handshake.res.version, '2', 'over HTTP/2')
+            closes, finished = [], Pyjo.Promise.new()
+            ws.on('message', lambda ws, msg: results.append(msg))
+            ws.on('finish', lambda ws, code, reason: (closes.append((code, reason)), finished.resolve()))
+            ws.send('hello')
+            ws.send('bye')
+            Pyjo.Promise.race(finished, Pyjo.Promise.timeout(5)).catch(lambda err: None).wait()
+            is_deeply_ok(results, ['echo hello 2'], 'message both ways')
+            is_deeply_ok(closes, [(4000, 'Bye!')], 'closed by the server')
+            ua.close()
+        except Exception:
+            diag(server.output())
+            raise
+        finally:
+            server.close()
 
 done_testing()

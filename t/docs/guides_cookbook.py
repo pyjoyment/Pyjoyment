@@ -916,6 +916,7 @@ with subtest('HTTP/2'):
     app = Pyjoyment.new()
     app.log.level = 'fatal'
     app.routes.get('/', lambda c: c.render(text=f'HTTP/{c.req.version}'))
+    app.routes.websocket('/echo', lambda c: c.on('message', lambda c, msg: c.send(f'echo: {msg}')))
     ua = Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])
     ua.server.app = app
     url = ua.server.url('h2c')
@@ -925,6 +926,8 @@ with subtest('HTTP/2'):
     t = Pyjo.Test.Pyjo.new(app)
     t.ua.server.url('h2c')
     t.get_ok('/').status_is(200).content_is('HTTP/2')
+    t.websocket_ok('/echo').send_ok('Hi!').message_ok().message_is('echo: Hi!').finish_ok()
+    is_ok(t.tx.handshake.res.version, '2', 'WebSocket over HTTP/2')
 
 with subtest('Non-blocking'):
     # Concurrent non-blocking requests
