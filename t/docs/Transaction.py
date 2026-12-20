@@ -55,6 +55,11 @@ with subtest('finish'):
     tx.on('finish', lambda tx: ...)
     ok(tx.has_subscribers('finish'), 'subscribed')
 
+with subtest('inactivity_timeout'):
+    tx = Pyjo.Transaction.HTTP.new()
+    tx.on('inactivity_timeout', lambda tx: ...)
+    ok(tx.has_subscribers('inactivity_timeout'), 'subscribed')
+
 with subtest('new'):
     tx = Pyjo.Transaction.HTTP.new()
     isa_ok(tx, Pyjo.Transaction.object, 'transaction')
@@ -67,6 +72,16 @@ with subtest('original_remote_address'):
     is_ok(address, None, 'default')
     tx.original_remote_address = '127.0.0.1'
     is_ok(tx.original_remote_address, '127.0.0.1', 'set')
+
+with subtest('inactivity_timeout'):
+    tx = Pyjo.Transaction.HTTP.new()
+    timeouts = []
+    tx.on('inactivity_timeout', lambda tx: timeouts.append(tx.inactivity_timeout))
+    timeout = tx.inactivity_timeout
+    is_ok(timeout, None, 'the one of the server')
+    tx.inactivity_timeout = 300
+    is_ok(tx.inactivity_timeout, 300, 'set')
+    is_deeply_ok(timeouts, [300], 'for the server')
 
 with subtest('kept_alive'):
     tx = Pyjo.Transaction.HTTP.new()
