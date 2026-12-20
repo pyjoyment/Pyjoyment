@@ -205,6 +205,26 @@ def chunked(c):
     )
 
 
+@r.get('/trailers/<kind>')
+def trailers(c):
+    c.res.trailers.header('Grpc-Status', '0').header('Grpc-Message', 'OK')
+    if c.stash('kind') == 'chunked':
+        return c.write_chunk(b'one ', lambda c: c.write_chunk(b'two', lambda c: c.write_chunk(b'')))
+    c.render(data=b'body' if c.stash('kind') == 'body' else b'', format='bin')
+
+
+@r.post('/trailers')
+def request_trailers(c):
+    c.render(
+        json={
+            'body': c.req.text,
+            'trailers': c.req.trailers.to_dict(),
+            'header': c.req.headers.header('X-Checksum'),
+            'te': c.req.headers.te,
+        }
+    )
+
+
 @r.get('/slow')
 def slow(c):
     c.render_later()
@@ -290,6 +310,53 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         headers, received, reset = client.response(3)
         is_ok(headers[':status'], '200', 'status')
         ok(received == body, 'body of 200000 octets without Content-Length, over the windows')
+        client.close()
+
+    with subtest('Trailers'):
+        client = Client(port=port)
+        trailers = {'grpc-status': '0', 'grpc-message': 'OK'}
+
+        def frames(id, type):
+            return [f for f in client.frames if f.stream == id and f.type == type]
+
+        # After a chunked body and after one that is not chunked, as the last HEADERS frame
+        for id, kind, body in ((1, 'chunked', b'one two'), (3, 'body', b'body')):
+            client.get(id, path=f'/trailers/{kind}')
+            headers, received, reset = client.response(id)
+            is_ok(received, body, f'{kind}: body')
+            ok('grpc-status' not in headers and 'transfer-encoding' not in headers, f'{kind}: headers without them')
+            is_deeply_ok(client.headers[id][1:], [trailers], f'{kind}: trailers after the body')
+            ok(not any(f.end_stream for f in frames(id, DATA)), f'{kind}: no DATA frame ends the stream')
+            ok(frames(id, HEADERS)[-1].end_stream, f'{kind}: the trailers end the stream')
+
+        # Trailers-Only, in the HEADERS frame of a response without a body
+        client.get(5, path='/trailers/empty')
+        headers, received, reset = client.response(5)
+        is_ok(headers[':status'], '200', 'empty: status')
+        is_ok(headers.get('grpc-status'), '0', 'empty: trailers with the headers')
+        is_ok(len(client.headers[5]), 1, 'empty: one field block')
+        ok(frames(5, HEADERS)[0].end_stream and not frames(5, DATA), 'empty: the headers end the stream')
+
+        # Trailers of a request, with Content-Length and without, and TE: trailers
+        fields = [(':method', 'POST'), (':scheme', 'http'), (':path', '/trailers'), ('te', 'trailers')]
+        for id, length in ((7, [('content-length', '5')]), (9, [])):
+            client.request(id, [*fields, *length], body=b'Hello', end=False)
+            client.request(id, [('x-checksum', 'abc')])
+            headers, received, reset = client.response(id)
+            is_deeply_ok(
+                Pyjo.JSON.decode_json(received),
+                {'body': 'Hello', 'trailers': {'x-checksum': 'abc'}, 'header': 'abc', 'te': 'trailers'},
+                f'trailers of a request{" with Content-Length" if length else ""}',
+            )
+        for id, field in ((11, (':path', '/')), (13, ('connection', 'close')), (15, ('Upper', 'case'))):
+            client.request(id, fields, body=b'Hello', end=False)
+            client.request(id, [field])
+            is_ok(client.response(id)[2], PROTOCOL_ERROR, f'malformed trailers {field[0]}')
+        client.request(17, fields, body=b'Hello', end=False)
+        client.request(17, [(f'x-trailer-{i}', 'a' * 100) for i in range(500)])
+        is_ok(client.response(17)[0][':status'], '431', 'trailers over SETTINGS_MAX_HEADER_LIST_SIZE')
+        client.get(19)
+        is_ok(client.response(19)[0][':status'], '200', 'the connection goes on')
         client.close()
 
     with subtest('Responses over the windows'):

@@ -742,6 +742,8 @@ with subtest('Parse HTTP 1.1 chunked request with trailing headers'):
     is_ok(req.headers.content_length, '13', 'right "Content-Length" value')
     is_ok(req.content.asset.size, 13, 'right size')
     is_ok(req.content.asset.slurp(), b'abcdabcdefghi', 'right content')
+    # Not in Mojolicious: the trailing headers apart
+    is_deeply_ok(req.trailers.to_dict(), {'X-Trailer1': 'test', 'X-Trailer2': '123'}, 'right trailers')
 
 with subtest('Parse HTTP 1.1 chunked request with trailing headers (different variation)'):
     req = Pyjo.Message.Request.new()
@@ -1753,6 +1755,24 @@ with subtest('Build HTTP 1.1 chunked request'):
     is_ok(req.headers.host, '127.0.0.1', 'right "Host" value')
     is_ok(req.headers.transfer_encoding, None, 'no "Transfer-Encoding" value')
     is_ok(req.body, b'hello world!hello world2!\n\n', 'right content')
+
+# Not in Mojolicious: the trailing headers of the last chunk
+with subtest('Build HTTP 1.1 chunked request with trailing headers'):
+    req = Pyjo.Message.Request.new()
+    req.method = 'POST'
+    req.url.parse('http://127.0.0.1')
+    req.headers.trailer = 'X-Checksum, X-Count'
+    req.content.write_chunk(b'hello world!')
+    req.trailers.header('X-Checksum', 'abc').header('X-Count', '1')
+    req.content.write_chunk(b'')
+    data = req.to_bytes()
+    like_ok(data, rb'hello world!\x0d\x0a0\x0d\x0a(?:X-\S+: \w+\x0d\x0a){2}\x0d\x0a\Z', 'trailing headers last')
+    req = Pyjo.Message.Request.new().parse(data)
+    ok(req.is_finished, 'request is finished')
+    is_ok(req.body, b'hello world!', 'right content')
+    is_deeply_ok(req.trailers.to_dict(), {'X-Checksum': 'abc', 'X-Count': '1'}, 'right trailers')
+    is_ok(req.headers.header('X-Checksum'), 'abc', 'right "X-Checksum" value')
+    is_ok(req.headers.content_length, '12', 'right "Content-Length" value')
 
 with subtest('Build full HTTP 1.1 request with cookies'):
     req = Pyjo.Message.Request.new()

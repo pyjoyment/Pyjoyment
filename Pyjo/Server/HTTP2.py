@@ -53,6 +53,19 @@ HTTP/1.1 that are specific to a connection, and without the framing of chunked
 content. WebSockets are not available yet, as they need the extended CONNECT of
 :rfc:`8441`.
 
+The trailers of a response,
+:attr:`~Pyjo.Content.Pyjo_Content.trailers` of its content, end its stream
+as the last HEADERS frame, after any body, chunked or not, and a response
+without a body has them with its headers, in one HEADERS frame that ends the
+stream, as the Trailers-Only response of gRPC. The trailers of a request are
+the trailers of its content, and are merged into its headers, as those of
+chunked content of HTTP/1.1 are. ::
+
+    # The status of gRPC after the messages of a stream
+    tx.res.content.write_chunk(message)
+    tx.res.content.trailers.header('Grpc-Status', '0')
+    tx.res.content.write_chunk(b'')
+
 The connection keeps the flow control of HTTP/2 for its streams and for itself:
 a response is written as fast as the windows of the client allow, and only as
 much of its content is read as they let through, so that a client that does not
@@ -93,6 +106,7 @@ Classes
 
 import Pyjo.Base
 import Pyjo.Content.Single
+import Pyjo.Headers
 import Pyjo.HTTP2.Frame
 import Pyjo.HTTP2.HPACK
 import Pyjo.Transaction.HTTP
@@ -426,6 +440,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
     # The data of a stream that the chunk had, to its request, and the WINDOW_UPDATE frame of the stream that gives back
     # what has been read, while the stream goes on
+    # The fields of headers, without those of a connection, which HTTP/2 has none of
+    @staticmethod
+    def _fields(headers: Pyjo.Headers.object) -> list[tuple[str, str]]:
+        return [(name.lower(), value) for name, value in headers.to_list() if name.lower() not in _CONNECTION]
+
     def _flush(self, stream: dict[str, Any]) -> bytes:
         parts = stream.pop('inbox', None)
         end = stream.pop('inbox_end', False)
@@ -526,13 +545,26 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 return self.goaway(Pyjo.HTTP2.Frame.COMPRESSION_ERROR, e.message)
             fields, too_large = [], True
 
-        # Trailers of a request, which end its stream
+        # Trailers of a request, which end its stream, in the trailers of its content, and merged into its headers, as
+        # those of chunked content are
         if (current := self._streams.get(id)) is not None:
             if current['remote'] or not end:
                 return self._reset(id, PROTOCOL_ERROR, f'HEADERS frame on stream {id} without the end of the stream')
+            if any(not self._field(name, value) for name, value in fields):
+                return self._reset(id, PROTOCOL_ERROR, f'Malformed trailers on stream {id}')
             if (window := self._flush(current)) and not current.get('ended'):
                 self._send(window)
             self._inbox.pop(id, None)
+            tx: Pyjo.Transaction.HTTP.object = current['tx']
+            if not current.get('dispatched'):
+                # Trailers that are too large are answered as headers that are, without the action
+                if too_large:
+                    tx.res.code = 431
+                    current['remote'] = True
+                    return self._respond(current)
+                for name, value in fields:
+                    tx.req.content.trailers.add(name, value)
+                    tx.req.headers.add(name, value)
             return self._body(current, b'', True)
 
         if id % 2 == 0 or id <= self._last_stream:
@@ -618,7 +650,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                     return None
                 pseudo[name] = value
                 continue
-            if name != name.lower() or name in _CONNECTION or (name == 'te' and value != 'trailers'):
+            if not self._field(name, value):
                 return None
             headers.setdefault(name, []).append(value)
 
@@ -650,6 +682,16 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if 'HTTP_CONTENT_TYPE' in env:
             env['CONTENT_TYPE'] = env.pop('HTTP_CONTENT_TYPE')
         return env, pseudo.get(':scheme', 'http').lower()
+
+    # A field of headers or trailers, which HTTP/2 has in lowercase, without pseudo-headers and those of a connection
+    @staticmethod
+    def _field(name: str, value: str) -> bool:
+        return not (
+            name.startswith(':')
+            or name != name.lower()
+            or name in _CONNECTION
+            or (name == 'te' and value != 'trailers')
+        )
 
     def _request(self, stream: dict[str, Any]) -> None:
         stream['dispatched'] = True
@@ -791,11 +833,14 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         # Response headers, with the status as a pseudo-header
         if 'offset' not in stream:
             res.fix_headers()
-            fields = [(':status', str(res.code or 404))]
-            fields += [
-                (name.lower(), value) for name, value in res.headers.to_list() if name.lower() not in _CONNECTION
-            ]
+            fields = [(':status', str(res.code or 404)), *self._fields(res.headers)]
             empty = tx.is_empty or res.code == 431
+
+            # A response without a body ends with its headers, which its trailers join, as the Trailers-Only response
+            # of gRPC
+            if not empty and not res.content.is_dynamic and not res.body_size:
+                empty = True
+                fields += self._fields(res.content.trailers)
             frames = Pyjo.HTTP2.Frame.split_headers(
                 id, self._encoder.encode(fields), max_size=self._max_frame_size, end_stream=empty
             )
@@ -816,7 +861,9 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 return
             stream['offset'] += len(chunk)
             if not len(chunk):
-                self._send(Pyjo.HTTP2.Frame.new(type=DATA, stream=id, flags=END_STREAM).to_bytes())
+                self._send(
+                    self._trailers(stream) or Pyjo.HTTP2.Frame.new(type=DATA, stream=id, flags=END_STREAM).to_bytes()
+                )
                 return self._finish(stream)
             data = stream['unchunk'].parse(chunk) if stream['unchunk'] is not None else chunk
             if stream['unchunk'] is not None and stream['unchunk'].finished:
@@ -830,13 +877,14 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         pending = memoryview(stream['pending'])
         data, stream['pending'] = pending[:window], pending[window:]
         end = bool(stream.get('last')) and not len(stream['pending'])
-        frames = Pyjo.HTTP2.Frame.data_frames(id, data, self._max_frame_size, end_stream=end)
+        trailers = self._trailers(stream) if end else b''
+        frames = Pyjo.HTTP2.Frame.data_frames(id, data, self._max_frame_size, end_stream=end and not trailers)
         self._send_window -= len(data)
         stream['send_window'] -= len(data)
         if len(data):
             stream['active'] = time.monotonic()
         if end:
-            self._send(frames)
+            self._send(frames + trailers)
             return self._finish(stream)
 
         # The next chunk once these are written, as the stream of the connection drains
@@ -847,6 +895,16 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if len(stream['pending']):
             return self._send(frames)
         self._send(frames, written)
+
+    # The trailers of a response, as the HEADERS frames that end its stream, or nothing without them
+    def _trailers(self, stream: dict[str, Any]) -> bytes:
+        tx: Pyjo.Transaction.HTTP.object = stream['tx']
+        if not (fields := self._fields(tx.res.content.trailers)):
+            return b''
+        frames = Pyjo.HTTP2.Frame.split_headers(
+            stream['id'], self._encoder.encode(fields), max_size=self._max_frame_size, end_stream=True
+        )
+        return b''.join(frame.to_bytes() for frame in frames)
 
     def _finish(self, stream: dict[str, Any]) -> None:
         # The response has ended; a request that goes on is reset, so that the client stops sending it

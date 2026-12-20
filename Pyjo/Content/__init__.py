@@ -210,6 +210,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._sse_start = True
         self._state: str | None = None
         self._too_many_parts = False
+        self._trailers: Pyjo.Headers.object | None = None
 
     @property
     def max_buffer_size(self) -> int:
@@ -265,6 +266,34 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
     @headers.setter
     def headers(self, value: Pyjo.Headers.object) -> None:
         self._headers = value
+
+    # Not in Mojolicious: the trailing headers apart, which Mojolicious only merges into the headers
+    @property
+    def trailers(self) -> Pyjo.Headers.object:
+        """::
+
+            trailers = content.trailers
+            content.trailers = Pyjo.Headers.new()
+
+        Trailing headers, which the last chunk of :meth:`write_chunk` sends
+        after the body, and which the parser takes from the last chunk of a
+        chunked body, and merges into :attr:`headers` too, as Mojolicious does.
+        Content that is not chunked has no place for them in HTTP/1.1, but
+        :mod:`Pyjo.Server.HTTP2` sends them after any body, and with the
+        headers of a response without a body. ::
+
+            # End a stream of chunks with the status of gRPC
+            content.trailers.header('Grpc-Status', '0')
+            content.write_chunk(b'')
+        """
+        if self._trailers is None:
+            headers = self.headers
+            self._trailers = Pyjo.Headers.new(max_line_size=headers.max_line_size, max_lines=headers.max_lines)
+        return self._trailers
+
+    @trailers.setter
+    def trailers(self, value: Pyjo.Headers.object) -> None:
+        self._trailers = value
 
     def body_contains(self, chunk: bytes) -> bool:
         """::
@@ -610,7 +639,8 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         optional drain callback will be executed once all data has been
         written. Calling this method without a chunk of data will finalize the
         :attr:`headers` and allow for dynamic content to be written later. You
-        can write an empty chunk of data at any time to end the stream. ::
+        can write an empty chunk of data at any time to end the stream, with
+        the :attr:`trailers` that are set by then. ::
 
             # Make sure previous chunk of data has been written before continuing
             content.write_chunk(
@@ -655,7 +685,9 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
     def _build_chunk(self, chunk: bytes) -> bytes:
         # End
         if not len(chunk):
-            return b'\x0d\x0a0\x0d\x0a\x0d\x0a'
+            # Not in Mojolicious: the trailing headers
+            trailers = self._trailers.to_bytes() if self._trailers is not None else b''
+            return b'\x0d\x0a0\x0d\x0a' + (trailers + b'\x0d\x0a' if trailers else b'') + b'\x0d\x0a'
 
         # First chunk has no leading CRLF
         crlf = b'\x0d\x0a' if self._chunks else b''
@@ -730,6 +762,8 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             self._state, self._limit = 'finished', True
 
     def _parse_chunked_trailing_headers(self) -> None:
+        # Not in Mojolicious: the trailing headers apart too
+        self.trailers.parse(self._pre_buffer)
         headers = self.headers.parse(self._pre_buffer)
         self._pre_buffer = bytearray()
         if not headers.is_finished:
