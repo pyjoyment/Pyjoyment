@@ -57,8 +57,25 @@ HTTP/1.1. The request is built from the pseudo-headers and the headers of its
 stream, and its body from its DATA frames, with the limits of the request of
 HTTP/1.1, as ``max_message_size``. The response goes without the headers of
 HTTP/1.1 that are specific to a connection, and without the framing of chunked
-content. WebSockets are not available yet, as they need the extended CONNECT of
-:rfc:`8441`.
+content.
+
+WebSockets go over streams with the extended CONNECT of :rfc:`8441`, which the
+server offers with ``SETTINGS_ENABLE_CONNECT_PROTOCOL``, as browsers use it,
+next to the other streams of the connection, also on ``h2://`` and
+``h2c://``, which have no HTTP/1.1 for them. The application gets the request
+of the stream as the handshake of HTTP/1.1, a ``GET`` with ``Upgrade:
+websocket``, so that its routes, its actions and :mod:`Pyjo.App.ASGI` are the
+same, and its ``101`` is the ``200`` of the stream, whose DATA frames carry the
+frames of the WebSocket. The close frames end the stream as the WebSocket ends
+its connection of HTTP/1.1, with ``END_STREAM``, a client that ends its side
+without one ends the WebSocket as a closed connection does, with ``1006``,
+and a stream that is reset, by the client, by an inactivity timeout or by
+:meth:`~Pyjo.Transaction.Pyjo_Transaction.abort`, as of a heartbeat that the
+client has not answered, ends the WebSocket alone. Another protocol of the
+extended CONNECT gets ``501 Not Implemented``. ::
+
+    $ ./myapp.py daemon -l 'h2://*:8443'
+    # new WebSocket('wss://localhost:8443/echo') of a browser
 
 The trailers of a response,
 :attr:`~Pyjo.Content.Pyjo_Content.trailers` of its content, end its stream
@@ -120,6 +137,7 @@ import Pyjo.Headers
 import Pyjo.HTTP2.Frame
 import Pyjo.HTTP2.HPACK
 import Pyjo.Transaction.HTTP
+import Pyjo.Transaction.WebSocket
 
 from Pyjo.HTTP2.Frame import (
     CANCEL,
@@ -140,6 +158,7 @@ from Pyjo.HTTP2.Frame import (
     REFUSED_STREAM,
     RST_STREAM,
     SETTINGS,
+    SETTINGS_ENABLE_CONNECT_PROTOCOL,
     SETTINGS_HEADER_TABLE_SIZE,
     SETTINGS_INITIAL_WINDOW_SIZE,
     SETTINGS_MAX_CONCURRENT_STREAMS,
@@ -148,6 +167,7 @@ from Pyjo.HTTP2.Frame import (
     STREAM_CLOSED,
     WINDOW_UPDATE,
 )
+from Pyjo.WebSocket import server_handshake
 
 import time
 import weakref
@@ -172,8 +192,12 @@ _CONNECTION_WINDOW = 4194304
 # leaves out
 _CONNECTION = frozenset(('connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'))
 
-# The pseudo-headers of a request
-_PSEUDO = frozenset((':method', ':scheme', ':authority', ':path'))
+# The pseudo-headers of a request, with the one of the extended CONNECT of RFC 8441
+_PSEUDO = frozenset((':method', ':scheme', ':authority', ':path', ':protocol'))
+
+# The headers of a WebSocket handshake of HTTP/1.1 that a response of the extended CONNECT leaves out, as its 200 has no
+# content and no challenge
+_HANDSHAKE = frozenset(('content-length', 'sec-websocket-accept'))
 
 
 class Pyjo_Server_HTTP2(Pyjo.Base.object):
@@ -257,6 +281,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._last_stream = 0
         self._requests = 0
         self._streams: dict[int, dict[str, Any]] = {}
+        self._closed: dict[int, None] = {}
         self._inbox: dict[int, dict[str, Any]] = {}
         self._block: dict[str, Any] | None = None
         self._decoder = Pyjo.HTTP2.HPACK.new(max_header_list_size=self.max_header_list_size)
@@ -275,6 +300,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             (SETTINGS_MAX_CONCURRENT_STREAMS, self.max_streams),
             (SETTINGS_INITIAL_WINDOW_SIZE, _STREAM_WINDOW),
             (SETTINGS_MAX_HEADER_LIST_SIZE, self.max_header_list_size),
+            (SETTINGS_ENABLE_CONNECT_PROTOCOL, 1),
         ]
         increment = _CONNECTION_WINDOW - _WINDOW
         self._send(
@@ -396,8 +422,20 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._send(Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=withheld).to_bytes())
 
     def _body(self, stream: dict[str, Any], data: bytes, end: bool) -> None:
-        tx: Pyjo.Transaction.HTTP.object = stream['tx']
         stream['received'] += len(data)
+
+        # The frames of a WebSocket, and those that come before the response of its handshake, which wait for it
+        if stream.get('upgraded'):
+            if data:
+                stream['tx'].server_read(data)
+            if end:
+                self._write(stream)
+            return
+        if stream.get('ws') is not None:
+            stream['early'] = stream.get('early', b'') + data
+            return
+
+        tx: Pyjo.Transaction.HTTP.object = stream['tx']
 
         # The rest of a request whose transaction runs already, as one that is too large, is counted and discarded, but
         # the body of one that streams into its action
@@ -468,6 +506,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if (stream := self._streams.get(frame.stream)) is None:
             if frame.stream > self._last_stream:
                 return self.goaway(PROTOCOL_ERROR, f'DATA frame on idle stream {frame.stream}')
+            # The rest of a WebSocket that the server has closed, as its answer to the close frame of the server
+            if frame.stream in self._closed:
+                if frame.end_stream:
+                    del self._closed[frame.stream]
+                return
             return self._reset(frame.stream, STREAM_CLOSED, f'DATA frame on closed stream {frame.stream}')
         if stream['remote']:
             return self._reset(frame.stream, STREAM_CLOSED, f'DATA frame on half-closed stream {frame.stream}')
@@ -516,6 +559,9 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             if (resume := stream.get('resume')) is not None:
                 tx.unsubscribe('resume', resume)
             tx.closed()
+        # The WebSocket of a handshake that has failed, or whose response has not been written
+        if (ws := stream.pop('ws', None)) is not None:
+            ws.closed()
 
         if self._closing:
             return
@@ -671,9 +717,19 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
         if (environ := self._environ(fields)) is None:
             return self._reset(id, PROTOCOL_ERROR, f'Malformed request on stream {id}')
-        env, scheme = environ
+        env, scheme, protocol = environ
+
+        # The extended CONNECT of a WebSocket is its handshake, as of HTTP/1.1, so that the routes and the applications
+        # take it as one, and the stream carries its frames; another protocol is not one the server speaks
+        if protocol is not None:
+            if protocol != 'websocket':
+                tx.res.code = 501
+                return self._respond(stream)
+            env.pop('CONTENT_LENGTH', None)
+            env.update(REQUEST_METHOD='GET', HTTP_UPGRADE='websocket', HTTP_CONNECTION='Upgrade')
+            stream['websocket'] = True
         stream['length'] = int(env['CONTENT_LENGTH']) if env.get('CONTENT_LENGTH') else None
-        stream['chunked'] = stream['length'] is None and not end
+        stream['chunked'] = stream['length'] is None and not end and not stream.get('websocket')
         if stream['chunked']:
             env['HTTP_TRANSFER_ENCODING'] = 'chunked'
         tx.req.parse(env)
@@ -691,8 +747,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             self._request(stream)
 
         # A request whose body streams into its action, which the application has chosen in the event body of its
-        # content, runs once its headers are complete
-        elif tx.stream_request:
+        # content, and a WebSocket handshake, run once their headers are complete
+        elif tx.stream_request or stream.get('websocket'):
             self._request(stream)
 
     def _build_tx(self, daemon: 'Pyjo.Server.Daemon.object') -> Pyjo.Transaction.HTTP.object:
@@ -712,7 +768,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
     # The environment of CGI that Pyjo.Message.Request parses, of the pseudo-headers and the headers of a request, or
     # None for a request that HTTP/2 calls malformed
-    def _environ(self, fields: list[tuple[str, str]]) -> tuple[dict[str, str], str] | None:
+    def _environ(self, fields: list[tuple[str, str]]) -> tuple[dict[str, str], str, str | None] | None:
         pseudo: dict[str, str] = {}
         headers: dict[str, list[str]] = {}
         for name, value in fields:
@@ -725,8 +781,12 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 return None
             headers.setdefault(name, []).append(value)
 
+        # The extended CONNECT of RFC 8441 has a scheme and a path, as any other request but CONNECT
         method = pseudo.get(':method')
-        if method is None or (method != 'CONNECT' and (':scheme' not in pseudo or not pseudo.get(':path'))):
+        protocol = pseudo.get(':protocol')
+        if method is None or (protocol is not None and method != 'CONNECT'):
+            return None
+        if (method != 'CONNECT' or protocol is not None) and (':scheme' not in pseudo or not pseudo.get(':path')):
             return None
         target = pseudo.get(':path', '')
         path, _, query = target.partition('?')
@@ -752,7 +812,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             env['CONTENT_LENGTH'] = length
         if 'HTTP_CONTENT_TYPE' in env:
             env['CONTENT_TYPE'] = env.pop('HTTP_CONTENT_TYPE')
-        return env, pseudo.get(':scheme', 'http').lower()
+        return env, pseudo.get(':scheme', 'http').lower(), protocol
 
     # A field of headers or trailers, which HTTP/2 has in lowercase, without pseudo-headers and those of a connection
     @staticmethod
@@ -793,7 +853,15 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                     this._backpressure(current, full)
 
             tx.req.content.on('backpressure', backpressure)
-        daemon.emit('request', tx)
+
+        # WebSocket, whose handshake succeeds with a 101, as of HTTP/1.1, which the stream answers with a 200
+        if stream.get('websocket') and tx.req.is_handshake:
+            ws = stream['ws'] = Pyjo.Transaction.WebSocket.new(handshake=tx)
+            daemon.emit('request', server_handshake(ws))
+
+        # HTTP
+        else:
+            daemon.emit('request', tx)
         self._write(stream)
 
     def _reset(self, id: int, error: int, message: str = '') -> None:
@@ -922,6 +990,10 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             stream['writing'] = False
 
     def _write_frames(self, stream: dict[str, Any]) -> None:
+        if stream.get('upgraded'):
+            return self._write_websocket(stream)
+        if stream.get('upgrading'):
+            return
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
         res = tx.res
         id = stream['id']
@@ -930,7 +1002,24 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         # Response headers, with the status as a pseudo-header
         if 'offset' not in stream:
             res.fix_headers()
+
+            # The 101 of a WebSocket handshake is a 200 of the extended CONNECT, whose stream goes on with the WebSocket
+            # once it is written, as the daemon upgrades a connection of HTTP/1.1, after the action has subscribed to
+            # the messages that the client has sent before it
+            if stream.get('ws') is not None and res.code == 101:
+                stream['upgrading'] = True
+                fields = [(':status', '200')]
+                fields += [field for field in self._fields(res.headers) if field[0] not in _HANDSHAKE]
+                frames = Pyjo.HTTP2.Frame.split_headers(id, self._encoder.encode(fields), max_size=self._max_frame_size)
+
+                def upgrade(handle: Any) -> None:
+                    if (this := ref()) is not None and not stream.get('ended'):
+                        this._upgrade(stream)
+
+                return self._send(b''.join(frame.to_bytes() for frame in frames), upgrade)
             fields = [(':status', str(res.code or 404)), *self._fields(res.headers)]
+            if stream.get('websocket'):
+                fields = [field for field in fields if field[0] != 'sec-websocket-accept']
             empty = tx.is_empty or res.code == 431
 
             # A response without a body ends with its headers, which its trailers join, as the Trailers-Only response
@@ -1002,6 +1091,80 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             stream['id'], self._encoder.encode(fields), max_size=self._max_frame_size, end_stream=True
         )
         return b''.join(frame.to_bytes() for frame in frames)
+
+    # The WebSocket of a handshake that has succeeded, which takes the stream, as the daemon upgrades a connection of
+    # HTTP/1.1, with the frames that the client has sent before the response
+    def _upgrade(self, stream: dict[str, Any]) -> None:
+        tx: Pyjo.Transaction.HTTP.object = stream['tx']
+        ws: Pyjo.Transaction.WebSocket.object = stream.pop('ws')
+        if (resume := stream.pop('resume', None)) is not None:
+            tx.unsubscribe('resume', resume)
+        tx.closed()
+        ws.established = True
+        stream.update(tx=ws, upgraded=True, offset=0, pending=b'', active=time.monotonic())
+        ref = weakref.ref(self)
+
+        def resume(ws: Any) -> None:
+            if (this := ref()) is not None:
+                this._write(stream)
+
+        def abort(ws: Any) -> None:
+            if (this := ref()) is not None:
+                this._abort(stream)
+
+        def inactivity_timeout(ws: Any) -> None:
+            if (this := ref()) is not None and not stream.get('ended'):
+                stream['active'] = time.monotonic()
+                this._watch()
+
+        stream['resume'] = resume
+        ws.on('resume', resume)
+        ws.on('abort', abort)
+        ws.on('inactivity_timeout', inactivity_timeout)
+        self._watch()
+        if early := stream.pop('early', b''):
+            ws.server_read(early)
+        self._write(stream)
+
+    # The frames of a WebSocket, as much as the windows let through, and the end of its stream once it has finished, or
+    # once the client has ended its side without the close frame, as a connection of HTTP/1.1 that is closed
+    def _write_websocket(self, stream: dict[str, Any]) -> None:
+        ws: Pyjo.Transaction.WebSocket.object = stream['tx']
+        id = stream['id']
+        if not len(stream['pending']):
+            stream['pending'] = ws.server_write()
+        if not len(stream['pending']):
+            if ws.is_finished or stream['remote']:
+                self._send(Pyjo.HTTP2.Frame.new(type=DATA, stream=id, flags=END_STREAM).to_bytes())
+                stream['local'] = True
+                if not stream['remote']:
+                    self._closed[id] = None
+                    while len(self._closed) > self.max_streams:
+                        del self._closed[next(iter(self._closed))]
+                self._end(stream)
+            return
+
+        window = min(self._send_window, stream['send_window'])
+        if window <= 0:
+            return
+        pending = memoryview(stream['pending'])
+        data, stream['pending'] = pending[:window], pending[window:]
+        frames = Pyjo.HTTP2.Frame.data_frames(id, data, self._max_frame_size)
+        self._send_window -= len(data)
+        stream['send_window'] -= len(data)
+        stream['active'] = time.monotonic()
+        if len(stream['pending']):
+            return self._send(frames)
+
+        # The next frames once these are written, as the stream of the connection drains, which the drain event of the
+        # WebSocket waits for, and its end after its close frame
+        ref = weakref.ref(self)
+
+        def written(handle: Any) -> None:
+            if (this := ref()) is not None:
+                this._write(stream)
+
+        self._send(frames, written)
 
     def _finish(self, stream: dict[str, Any]) -> None:
         # The response has ended; a request that goes on is reset, so that the client stops sending it
