@@ -783,6 +783,10 @@ class Pyjoyment_App(_Base):
         if hasattr(content, 'auto_upgrade'):
             content.auto_upgrade = False  # pyright: ignore[reportAttributeAccessIssue]
 
+        # The body goes to the iterator of the action from its first chunk, which the parser reads with the headers,
+        # before the action runs, without the limit of the size of the request and with its backpressure
+        aiter(content)
+
     def handler(self, tx: Any) -> None:
         """::
 

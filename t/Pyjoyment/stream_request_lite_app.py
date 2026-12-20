@@ -1,4 +1,5 @@
 import Pyjo.IOLoop
+import Pyjo.Promise
 import Pyjo.Test.Pyjo
 
 from Pyjo.Test import *
@@ -31,6 +32,21 @@ async def echo(c):
 @post('/early', {'stream_request': True})
 def early(c):
     c.render(text='Too early', status=413)
+
+
+gate = {}
+
+
+@post('/gated', {'stream_request': True})
+async def gated(c):
+    chunks = aiter(c.req.content)
+    gate['content'] = c.req.content
+    gate['promise'] = Pyjo.Promise.new()
+    await gate['promise']
+    size = 0
+    async for chunk in chunks:
+        size += len(chunk)
+    c.render(text=str(size))
 
 
 @post('/plain')
@@ -103,6 +119,48 @@ with subtest('A body with Content-Length as it arrives, without the limit of its
     client.close()
     like_ok(response, rb'^HTTP/1\.1 200 OK', 'status')
     like_ok(response, rb'"body":"a{500}b{1500}"', 'whole body of 2000 octets, over max_request_size of 1000')
+
+with subtest('Backpressure of a body that its action does not take'):
+    port = t.ua.server.url().port
+    client = socket.create_connection(('127.0.0.1', port))
+    client.setblocking(False)
+    body = b'x' * (8 * 1048576)
+    data = b'POST /gated HTTP/1.1\x0d\x0aHost: 127.0.0.1\x0d\x0aContent-Length: %d\x0d\x0a\x0d\x0a' % len(body) + body
+
+    def send(timeout):
+        # As much as the connection takes, until it takes nothing for a while
+        global sent
+        idle = time.monotonic()
+        while sent < len(data) and time.monotonic() - idle < timeout:
+            Pyjo.IOLoop.one_tick()
+            try:
+                written = client.send(data[sent : sent + 65536])
+            except BlockingIOError:
+                continue
+            sent += written
+            idle = time.monotonic()
+
+    # A tick of the event loop waits for an event, which a stopped connection does not give
+    ticker = Pyjo.IOLoop.recurring(0.01, lambda loop: None)
+    sent = 0
+    send(0.5)
+    ok('promise' in gate, 'action waits')
+    progress = gate['content'].progress
+    ok(progress < 2 * 1048576, f'connection not read while the action does not take the body ({progress})')
+    gate.pop('promise').resolve()
+    send(10)
+    is_ok(sent, len(data), 'whole request sent once taken')
+    response = b''
+    start = time.monotonic()
+    while not response.endswith(b'8388608') and time.monotonic() - start < 5:
+        Pyjo.IOLoop.one_tick()
+        try:
+            response += client.recv(65536)
+        except BlockingIOError:
+            pass
+    client.close()
+    Pyjo.IOLoop.remove(ticker)
+    like_ok(response, rb'(?s)^HTTP/1\.1 200 OK.*\x0d\x0a\x0d\x0a8388608$', 'whole body')
 
 with subtest('A response before the end of the request'):
     port = t.ua.server.url().port
