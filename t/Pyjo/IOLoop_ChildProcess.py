@@ -297,7 +297,7 @@ with subtest('Promise'):
         [
             PYTHON,
             '-c',
-            'import sys; sys.stdout.write("".join(sorted(sys.stdin))); sys.stderr.write("oops"); sys.exit(2)',
+            'import sys; sys.stdout.buffer.write(b"".join(sorted(sys.stdin.buffer))); sys.stderr.write("oops"); sys.exit(2)',
         ],
         input=b'b\na\n',
     ).then(lambda *values: results.extend(values)).wait()

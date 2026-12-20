@@ -16,9 +16,10 @@ TERMINATED = (1, None) if os.name == 'nt' else (None, signal.SIGTERM)
 SYSTEM = {'SYSTEMROOT': os.environ['SYSTEMROOT']} if os.name == 'nt' else {}
 
 # The programs of the examples, as Python, which every system of the tests has, with one write of the whole line, as
-# print writes the end of the line apart when the output is not buffered
-LS = [sys.executable, '-c', 'import sys; sys.stdout.write("total 0\\n")']
-SORT = [sys.executable, '-c', 'import sys; sys.stdout.write("".join(sorted(sys.stdin)))']
+# print writes the end of the line apart when the output is not buffered, of bytes, as the text mode of Windows writes
+# CRLF
+LS = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b"total 0\\n")']
+SORT = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b"".join(sorted(sys.stdin.buffer)))']
 
 
 # The event loop until the process closes
