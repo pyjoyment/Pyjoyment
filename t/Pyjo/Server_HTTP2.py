@@ -256,6 +256,13 @@ def abort_(c):
     c.write_chunk(b'started', lambda c: c.tx.abort())
 
 
+@r.get('/quiet')
+def quiet(c):
+    c.inactivity_timeout(0)
+    c.render_later()
+    Pyjo.IOLoop.timer(0.8, lambda loop: c.render(text='quiet'))
+
+
 @r.get('/wait')
 async def wait_(c):
     try:
@@ -709,8 +716,7 @@ with subtest('Inactivity timeout of each stream'):
         ok(not client.closed, 'the connection goes on')
         client.close()
 
-        # The timeout that an action sets, for a long poll, applies to the streams of its connection, also after
-        # another stream
+        # The timeout that an action sets, for a long poll, applies to its stream, also after another stream
         client = Client(port=port)
         client.get(1, path='/poll')
         client.wait(lambda: False, timeout=0.1)
@@ -719,6 +725,26 @@ with subtest('Inactivity timeout of each stream'):
         headers, body, error = client.response(1)
         is_ok(body, b'polled', 'long poll answered')
         is_ok(error, None, 'not reset')
+        client.close()
+
+        # Each stream has its own timeout: a long poll and a stream without a timeout, as while an application of
+        # Pyjo.App.Lambda runs, do not keep a stream with a closed window from its reset
+        client = Client(port=port, preface=False)
+        client.send(PREFACE + frame(type=SETTINGS, settings=[(SETTINGS_INITIAL_WINDOW_SIZE, 0)]))
+        client.get(1, path='/poll')
+        client.get(3, path='/quiet')
+        for id in (1, 3):
+            client.send(frame(type=WINDOW_UPDATE, stream=id, increment=1000))
+        client.get(5, path='/big')
+        start = time.monotonic()
+        while not client.ended(5) and time.monotonic() - start < 5:
+            client.send(frame(type=PING, data=bytes(8)))
+            client.wait(lambda: client.ended(5), timeout=0.1)
+        is_ok(client.reset(5), CANCEL, 'stream with a closed window reset')
+        ok(time.monotonic() - start < 0.7, 'at the timeout of the server')
+        for id, body in ((1, b'polled'), (3, b'quiet')):
+            is_ok(client.response(id)[1:], (body, None), f'{body.decode()} answered, not reset')
+        ok(not client.closed, 'the connection goes on')
         client.close()
 
 with subtest('UNIX domain socket'):

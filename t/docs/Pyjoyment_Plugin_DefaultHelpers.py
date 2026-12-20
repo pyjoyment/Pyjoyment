@@ -224,8 +224,10 @@ with subtest('flash'):
 with subtest('inactivity_timeout'):
     c = controller()
     c = c.inactivity_timeout(3600)
-    # The longer version needs a connection, so it is not run
-    ok(c, 'no connection')
+    is_ok(c.tx.inactivity_timeout, 3600, 'timeout of the transaction')
+
+    c.tx.inactivity_timeout = 3600
+    is_ok(c.tx.inactivity_timeout, 3600, 'longer version')
 
 with subtest('include'):
     c = controller()

@@ -56,6 +56,16 @@ finish
 
 Emitted when transaction is finished.
 
+inactivity_timeout
+~~~~~~~~~~~~~~~~~~
+::
+
+    tx.on('inactivity_timeout', lambda tx: ...)
+
+Emitted when :attr:`~Pyjo_Transaction.inactivity_timeout` changes, for the
+server of its connection, which applies it. Note that this event is
+**EXPERIMENTAL** and may change without warning!
+
 See also
 --------
 
@@ -128,6 +138,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         # The state of the transaction, as the keys of Mojo's hash
         self._completed = False
         self._connection: str | None = None
+        self._inactivity_timeout: float | None = None
 
     if not TYPE_CHECKING:
         # Not in Mojolicious: the transaction of a blocking request used as a decorator, as @ua.get(url) over a
@@ -138,6 +149,36 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
                 ' its transaction, a non-blocking one takes its callback as the last argument or cb=..., or is a promise'
                 ' of get_p(...)'
             )
+
+    # Not in Mojolicious: the inactivity timeout of one transaction, where Mojolicious changes the one of its connection,
+    # which on HTTP/2 has other transactions
+    @property
+    def inactivity_timeout(self) -> float | None:
+        """::
+
+            timeout = tx.inactivity_timeout
+            tx.inactivity_timeout = 300
+
+        Maximum amount of time in seconds the transaction can be inactive,
+        ``0`` for none, or ``None`` for the one of the server, which the
+        server of its connection applies: to the connection on HTTP/1.1, and
+        to its stream on HTTP/2, whose other streams keep theirs. A
+        transaction that no server takes care of, with the event
+        ``inactivity_timeout``, changes the timeout of its connection. Note
+        that this attribute is **EXPERIMENTAL** and may change without
+        warning!
+        """
+        return self._inactivity_timeout
+
+    @inactivity_timeout.setter
+    def inactivity_timeout(self, value: float | None) -> None:
+        self._inactivity_timeout = value
+        if self.has_subscribers('inactivity_timeout'):
+            self.emit('inactivity_timeout')
+        elif (
+            value is not None and (id := self.connection) is not None and (stream := Pyjo.IOLoop.stream(id)) is not None
+        ):
+            stream.timeout = value
 
     @property
     def kept_alive(self) -> bool | None:

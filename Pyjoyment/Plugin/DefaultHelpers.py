@@ -204,11 +204,12 @@ inactivity_timeout ::
 
     c = c.inactivity_timeout(3600)
 
-Use :func:`Pyjo.IOLoop.stream` to find the current connection and increase
-timeout if possible. ::
+Increase the inactivity timeout of the transaction,
+:attr:`~Pyjo.Transaction.Pyjo_Transaction.inactivity_timeout`, which the
+server applies to its connection, or to its stream on HTTP/2. ::
 
     # Longer version
-    Pyjo.IOLoop.stream(c.tx.connection).timeout = 3600
+    c.tx.inactivity_timeout = 3600
 
 include ::
 
@@ -998,10 +999,11 @@ def _heartbeat(c: 'Controller', interval: float | None = 20, timeout: float | No
     return c
 
 
+# Unlike Mojolicious: the timeout of the transaction, where Mojolicious changes the one of its connection, which on
+# HTTP/2 has other transactions
 def _inactivity_timeout(c: 'Controller', timeout: float) -> 'Controller':
-    tx: Any = c.tx
-    if stream := Pyjo.IOLoop.stream(tx.connection or ''):
-        stream.timeout = timeout
+    if (tx := c.tx) is not None:
+        tx.inactivity_timeout = timeout
     return c
 
 

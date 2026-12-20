@@ -719,6 +719,13 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             if (this := ref()) is not None and (stream := this.ioloop.stream(id)) is not None:
                 stream.close_gracefully()
 
+        # Not in Mojolicious: the inactivity timeout of the transaction is the one of its connection, or of the server
+        @tx.on('inactivity_timeout')
+        def inactivity_timeout(tx: Pyjo.Transaction.HTTP.object) -> None:
+            if (this := ref()) is not None and (stream := this.ioloop.stream(id)) is not None:
+                timeout = tx.inactivity_timeout
+                stream.timeout = this.inactivity_timeout if timeout is None else timeout
+
         @tx.on('request')
         def request(tx: Pyjo.Transaction.HTTP.object) -> None:
             if (this := ref()) is None:

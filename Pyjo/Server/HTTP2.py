@@ -79,12 +79,15 @@ counted until their transactions end and not until their streams close, so that
 a client that makes the server reset its streams does not get around them, the
 size and the frames of a field block, the streams that are reset and the frames
 of control in a period, and the windows, whose overflow ends the connection. A
-stream that makes no progress for the inactivity timeout of its connection,
-neither data of the request nor of the response, is reset with ``CANCEL``, as
-of a client that keeps the window of a response closed and its connection alive
-with other frames, and the timeout that an action sets, as
-``c.inactivity_timeout(300)`` for a long poll, applies to the streams of the
-connection until they end.
+stream that makes no progress for its inactivity timeout, neither data of the
+request nor of the response, is reset with ``CANCEL``, as of a client that keeps
+the window of a response closed and its connection alive with other frames. The
+inactivity timeout of a stream is the one of its transaction,
+:attr:`~Pyjo.Transaction.Pyjo_Transaction.inactivity_timeout`, which an action
+sets, as ``c.inactivity_timeout(300)`` for a long poll, or the one of the
+server, and the other streams of the connection keep theirs. The connection has
+no timeout of its own while it has streams, and its timeout of keep-alive
+without them.
 
 A connection ends with GOAWAY when the server stops gracefully, after the
 streams in progress, and after
@@ -252,6 +255,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._encoder = Pyjo.HTTP2.HPACK.new()
         self._counts: dict[str, list[float]] = {}
         self._timer: str | None = None
+        self._interval = 0.0
 
         # The flow control: what the client lets the server send, and what the server lets the client send
         self._send_window = _WINDOW
@@ -599,12 +603,12 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             'active': time.monotonic(),
         }
 
-        # The connection that was kept alive waits for its streams, which the timeout that an action sets, as for a
-        # long poll, applies to until they end
+        # The connection that was kept alive has no timeout of its own while it has streams, as the inactivity timeout
+        # of each, of its transaction, as of a long poll, or of the server, ends the stream, and the connection without
+        # streams has its timeout of keep-alive again
         if not self._streams and (handle := daemon.ioloop.stream(self.id)) is not None:
-            handle.timeout = daemon.inactivity_timeout
+            handle.timeout = 0
         self._streams[id] = stream
-        self._watch(daemon)
         tx = stream['tx'] = self._build_tx(daemon)
         ref = weakref.ref(self)
 
@@ -612,7 +616,14 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             if (this := ref()) is not None:
                 this._abort(stream)
 
+        def inactivity_timeout(tx: Any) -> None:
+            if (this := ref()) is not None and not stream.get('ended'):
+                stream['active'] = time.monotonic()
+                this._watch()
+
         tx.on('abort', abort)
+        tx.on('inactivity_timeout', inactivity_timeout)
+        self._watch()
 
         if too_large:
             tx.res.code = 431
@@ -782,14 +793,19 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
     # The streams that make no progress for the timeout of the connection are reset, as of a client that keeps the window
     # of a response closed and the connection alive with other frames, which the timeout of the connection does not see
+    # The inactivity timeout of a stream, of its transaction, or of the server
+    def _timeout(self, stream: dict[str, Any], daemon: 'Pyjo.Server.Daemon.object') -> float:
+        tx: Pyjo.Transaction.HTTP.object | None = stream.get('tx')
+        if tx is not None and (timeout := tx.inactivity_timeout) is not None:
+            return timeout
+        return daemon.inactivity_timeout
+
     def _idle(self) -> None:
-        if (daemon := self._daemon()) is None or (handle := daemon.ioloop.stream(self.id)) is None:
-            return
-        if not (timeout := handle.timeout):
+        if (daemon := self._daemon()) is None:
             return
         now = time.monotonic()
         for stream in list(self._streams.values()):
-            if now - stream['active'] >= timeout:
+            if (timeout := self._timeout(stream, daemon)) and now - stream['active'] >= timeout:
                 self._trace(f'Inactivity timeout of stream {stream["id"]} (see FAQ for more)')
                 self._send(Pyjo.HTTP2.Frame.new(type=RST_STREAM, stream=stream['id'], error=CANCEL).to_bytes())
                 self._end(stream)
@@ -800,16 +816,26 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             if (daemon := self._daemon()) is not None:
                 daemon.ioloop.remove(timer)
 
-    def _watch(self, daemon: 'Pyjo.Server.Daemon.object') -> None:
-        if self._timer is not None or not daemon.inactivity_timeout:
+    # A timer of the inactivity timeouts of the streams, which checks them at a quarter of the shortest one, and at
+    # least each second
+    def _watch(self) -> None:
+        if (daemon := self._daemon()) is None:
             return
+        timeouts = [timeout for stream in self._streams.values() if (timeout := self._timeout(stream, daemon)) > 0]
+        if not timeouts:
+            return self._unwatch()
+        interval = min(1.0, min(timeouts) / 4)
+        if self._timer is not None and self._interval <= interval:
+            return
+        self._unwatch()
         ref = weakref.ref(self)
 
         def idle(loop: Any) -> None:
             if (this := ref()) is not None:
                 this._idle()
 
-        self._timer = daemon.ioloop.recurring(min(1.0, daemon.inactivity_timeout / 4), idle)
+        self._interval = interval
+        self._timer = daemon.ioloop.recurring(interval, idle)
 
     def _window_update(self, frame: Pyjo.HTTP2.Frame.object) -> None:
         if not frame.stream:
