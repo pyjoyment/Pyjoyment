@@ -3,7 +3,8 @@
 # pyproject, in the image of generate dockerfile, which listens for HTTP/2 with
 # prior knowledge and over TLS with ALPN, behind Caddy, whose transport of
 # HTTP/2 of Go multiplexes the requests of many connections on its connections
-# to the application, with each of them.
+# to the application, with each of them, and which passes the WebSockets on to
+# a listen location of HTTP/1.1 of the application.
 
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -22,11 +23,11 @@ extra_cleanup() {
 
 build_h2_app
 
-# The application listens for HTTP/2 without TLS and over TLS on the network
-# that it shares with Caddy
+# The application listens for HTTP/2 without TLS and over TLS, and for the
+# WebSockets with HTTP/1.1, on the network that it shares with Caddy
 docker network create "${name}" >/dev/null
 docker run --detach --name "${name}" --network "${name}" --network-alias app \
-  --env 'PYJO_LISTEN=h2c://*:3000,https://*:3443?alpn=h2&alpn=http/1.1' "${name}" >/dev/null
+  --env 'PYJO_LISTEN=h2c://*:3000,https://*:3443?alpn=h2&alpn=http/1.1,http://*:3001' "${name}" >/dev/null
 
 # Caddy speaks HTTP/1.1 to curl, and HTTP/2 to the application without TLS on
 # its port 8080 and over TLS on its port 8081
@@ -44,7 +45,9 @@ for _ in $(seq 120); do
 done
 
 through h2c "${caddy}" 8080
+websocket_through h2c "${caddy}" 8080 1.1
 through TLS "${caddy}" 8081
+websocket_through TLS "${caddy}" 8081 1.1
 
 # Caddy keeps its connections to the application open
 stop_gracefully

@@ -3,13 +3,25 @@
 	auto_https off
 }
 
+# The WebSockets go to the listen location of HTTP/1.1 of the application, as
+# Caddy does not pass a WebSocket on over HTTP/2, as the Cookbook says
+(websockets) {
+	@websockets {
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	reverse_proxy @websockets app:3001
+}
+
 :8080 {
+	import websockets
 	reverse_proxy h2c://app:3000
 }
 
 # HTTP/2 over TLS, without the fallback to HTTP/1.1, to the built-in
 # certificate of the application
 :8081 {
+	import websockets
 	reverse_proxy https://app:3443 {
 		transport http {
 			versions 2

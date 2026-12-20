@@ -215,10 +215,11 @@ invoke_event() {
 
 # The image of a script of generate lite-app, with the pyproject.toml of
 # generate pyproject, for the variants of HTTP/2 behind a proxy: routes of its
-# own tell the version of HTTP that reaches the application, and take a
-# response and a request larger than the window of a stream, 1 MiB, and of the
-# connection, 4 MiB, of the server, before app.start(), and the image has no
-# HEALTHCHECK, whose request of HTTP/1.1 a port of HTTP/2 only does not answer
+# own tell the version of HTTP that reaches the application, also of a
+# WebSocket, and take a response and a request larger than the window of a
+# stream, 1 MiB, and of the connection, 4 MiB, of the server, before
+# app.start(), and the image has no HEALTHCHECK, whose request of HTTP/1.1 a
+# port of HTTP/2 only does not answer
 build_h2_app() {
   python -m Pyjoyment generate lite-app >/dev/null
   perl -ni -e 'print unless /^app\.start\(\)$/' myapp.py
@@ -236,6 +237,11 @@ def large(c):
 @post('/echo')
 def echo(c):
     c.render(data=c.req.body)
+
+
+@websocket('/ws')
+def ws(c):
+    c.on('message', lambda c, msg: c.send(f'{msg} {c.req.version}'))
 
 
 app.start()
@@ -323,4 +329,17 @@ through() {
     cmp -s "${work}/upload" "${file}" || fail "${test}: 20 requests of ${size} bytes in parallel echoed"
   done
   ok "${test}: 20 requests of ${size} bytes in parallel"
+}
+
+# A WebSocket of Pyjo.UserAgent through a port of the container of a proxy, to
+# the route /ws of build_h2_app, which answers with the version of HTTP that
+# reaches the application
+#
+#   websocket_through NAME CONTAINER PORT VERSION
+websocket_through() {
+  local test=$1 url answer
+  url=ws://127.0.0.1:$(docker port "$2" "$3/tcp" | perl -ne 'print $1 and last if /:(\d+)$/')/ws
+  answer=$(python "${dir}/websocket.py" "${url}") || fail "${test}: WebSocket (${answer})"
+  [[ ${answer} == "hello $4" ]] || fail "${test}: WebSocket over HTTP/${answer#hello } to the application"
+  ok "${test}: WebSocket over HTTP/$4 to the application"
 }

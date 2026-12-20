@@ -5,7 +5,7 @@
 # options that follow the variant, as its formatters. The only entry point of
 # the workflow Docker Smoke Test.
 #
-# Usage: tt/docker-smoke/smoke.sh app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|h2c-caddy|kubernetes [OPTION...]
+# Usage: tt/docker-smoke/smoke.sh app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|h2c-caddy|h2c-envoy|kubernetes [OPTION...]
 #
 #   app           generate app, run as python -m MyApp, with --user app
 #   lite          generate lite-app, with generate pyproject
@@ -24,7 +24,10 @@
 #                 and over TLS with ALPN, requested by curl, checked by h2spec
 #   h2c-caddy     the same behind Caddy, which speaks HTTP/2 to it without TLS
 #                 and over TLS, with requests of many connections and bodies
-#                 larger than the windows of HTTP/2
+#                 larger than the windows of HTTP/2, and the WebSockets over
+#                 HTTP/1.1
+#   h2c-envoy     the same behind Envoy, which speaks HTTP/2 to it without TLS,
+#                 also for the WebSockets, with the extended CONNECT
 #   kubernetes    generate lite-app, in the manifests of generate kubernetes,
 #                 dev with a ConfigMap, dev with --host-path and prod, on a
 #                 cluster of kind of its own
@@ -34,7 +37,7 @@
 
 set -euo pipefail
 
-variant=${1:?Usage: $0 app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|h2c-caddy|kubernetes}
+variant=${1:?Usage: $0 app|lite|lite-pep723|lambda|lambda-stream|lambda-image|lambda-zip|fastcgi|h2c|h2c-caddy|h2c-envoy|kubernetes}
 dir=$(cd "$(dirname "$0")" && pwd)
 
 [[ ${variant} =~ ^[a-z0-9-]+$ && -x ${dir}/${variant}.sh ]] || {
