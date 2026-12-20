@@ -103,6 +103,7 @@ with subtest('connect'):
         socks_port=9050,
         socks_user='sri',
         tls=True,
+        tls_alpn=['h2', 'http/1.1'],
         tls_ca='/etc/tls/ca.crt',
         tls_cert='/etc/tls/client.crt',
         tls_key='/etc/tls/client.key',

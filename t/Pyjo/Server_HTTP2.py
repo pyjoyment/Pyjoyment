@@ -2,6 +2,7 @@ import Pyjo.Exception
 import Pyjo.HTTP2.Frame
 import Pyjo.HTTP2.HPACK
 import Pyjo.IOLoop
+import Pyjo.IOLoop.TLS
 import Pyjo.JSON
 import Pyjo.Promise
 import Pyjo.Server.Daemon
@@ -96,7 +97,8 @@ class Client:
                     self.send(frame(type=WINDOW_UPDATE, increment=f.length))
                     self.send(frame(type=WINDOW_UPDATE, stream=f.stream, increment=f.length))
 
-    def wait(self, done, timeout=10):
+    @staticmethod
+    def wait(done, timeout=10):
         # The event loop runs until the condition is true or the time is up
         interval = Pyjo.IOLoop.recurring(0.01, lambda loop: None)
         try:
@@ -509,6 +511,63 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         ok(client.wait(lambda: client.closed), 'closed after it')
 
     released.resolve()
+
+
+# A request of HTTP/1.1 on a connection of its own, whose response the server ends with the connection
+def http1(port, **options):
+    response = {'data': b'', 'closed': False}
+
+    @Pyjo.IOLoop.client(port=port, **options)
+    def connected(loop, err, stream):
+        if err:
+            raise Pyjo.Exception.new(err)
+        response['protocol'] = stream.handle.selected_alpn_protocol()
+        stream.on('read', lambda stream, chunk: response.update(data=response['data'] + chunk))
+        stream.on('close', lambda stream: response.update(closed=True))
+        stream.write(b'GET /hello HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n')
+
+    Client.wait(lambda: response['closed'])
+    return response
+
+
+with subtest('ALPN h2 on TLS'):
+    ca = os.path.join(os.path.dirname(Pyjo.IOLoop.TLS.CERT), 'ca.crt')
+    tls = {'address': '127.0.0.1', 'tls': True, 'tls_ca': ca}
+    with Pyjo.Server.Daemon.new(app=app, listen=['https://127.0.0.1?alpn=h2&alpn=http/1.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+
+        client = Client(port=port, tls_alpn=['h2'], **tls)
+        is_ok(client.stream.handle.selected_alpn_protocol(), 'h2', 'h2 negotiated')
+        fields = [(':method', 'GET'), (':scheme', 'https'), (':authority', 'example.com'), (':path', '/hello')]
+        headers, body, _ = client.request(1, fields).response(1)
+        is_ok(headers[':status'], '200', 'status')
+        json = Pyjo.JSON.decode_json(body)
+        is_ok(json['version'], '2', 'HTTP/2')
+        is_ok(json['url'], 'https://example.com/hello', 'URL of https')
+        client.close()
+
+        response = http1(port, tls_alpn=['http/1.1'], **tls)
+        is_ok(response['protocol'], 'http/1.1', 'http/1.1 negotiated')
+        like_ok(response['data'], rb'^HTTP/1\.1 200 OK\r\n', 'HTTP/1.1')
+        like_ok(response['data'], rb'"version":"1\.1"', 'version of the request')
+
+        response = http1(port, **tls)
+        is_ok(response['protocol'], None, 'no protocol without ALPN of the client')
+        like_ok(response['data'], rb'^HTTP/1\.1 200 OK\r\n', 'HTTP/1.1')
+
+    with Pyjo.Server.Daemon.new(app=app, listen=['https://127.0.0.1?alpn=h2,http/1.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        client = Client(port=port, tls_alpn=['h2'], **tls)
+        is_ok(client.stream.handle.selected_alpn_protocol(), 'h2', 'protocols separated with commas')
+        is_ok(client.get(1).response(1)[0][':status'], '200', 'status')
+        client.close()
+
+    # HTTPS without the parameter, as Mojolicious has it
+    with Pyjo.Server.Daemon.new(app=app, listen=['https://127.0.0.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        response = http1(port, tls_alpn=['h2', 'http/1.1'], **tls)
+        is_ok(response['protocol'], None, 'no ALPN without alpn')
+        like_ok(response['data'], rb'^HTTP/1\.1 200 OK\r\n', 'HTTP/1.1')
 
 with subtest('UNIX domain socket'):
     if not hasattr(__import__('socket'), 'AF_UNIX'):

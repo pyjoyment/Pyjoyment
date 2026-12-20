@@ -404,6 +404,58 @@ with subtest('ALPN'):
     is_ok(server_proto, 'bar', 'right protocol')
     is_ok(client_proto, 'bar', 'right protocol')
 
+# Not in Mojolicious: tls_alpn for the contexts that the other options make, as IO::Socket::SSL takes
+# SSL_alpn_protocols of tls_options
+with subtest('ALPN of tls_alpn'):
+    protos = []
+
+    def alpn_server_cb(loop, stream, id):
+        protos.append(stream.handle.selected_alpn_protocol())
+        stream.close()
+
+    def alpn_client_cb(loop, err, stream):
+        protos.append(err or stream.handle.selected_alpn_protocol())
+        stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+
+    # The built-in certificate, and the one of a name, whose context SNI switches to
+    id = Pyjo.IOLoop.server(
+        alpn_server_cb,
+        address='127.0.0.1',
+        tls=True,
+        tls_alpn=['h2', 'http/1.1'],
+        tls_cert={'mojolicious.org': cert('mojo_server.crt')},
+        tls_key={'mojolicious.org': cert('mojo_server.key')},
+    )
+    port = Pyjo.IOLoop.acceptor(id).port
+    ca = os.path.join(os.path.dirname(Pyjo.IOLoop.TLS.CERT), 'ca.crt')
+    Pyjo.IOLoop.client(alpn_client_cb, address='127.0.0.1', port=port, tls=True, tls_ca=ca, tls_alpn=['http/1.1', 'h2'])
+    Pyjo.IOLoop.start()
+    is_deeply_ok(protos, ['h2', 'h2'], 'protocol of the server')
+
+    protos.clear()
+    Pyjo.IOLoop.client(
+        alpn_client_cb,
+        port=port,
+        tls=True,
+        tls_hostname='mojolicious.org',
+        tls_ca=cert('ca.crt'),
+        tls_alpn=['http/1.1'],
+    )
+    Pyjo.IOLoop.start()
+    is_deeply_ok(protos, ['http/1.1', 'http/1.1'], 'protocol of the context of a name')
+
+    protos.clear()
+    Pyjo.IOLoop.client(alpn_client_cb, address='127.0.0.1', port=port, tls=True, tls_ca=ca)
+    Pyjo.IOLoop.start()
+    is_deeply_ok(protos, [None, None], 'no protocol without ALPN of the client')
+    Pyjo.IOLoop.remove(id)
+
+    # HTTP/2 over TLS 1.2 without renegotiation
+    context = Pyjo.IOLoop.TLS.context(server=True, tls_alpn=['h2', 'http/1.1'])
+    ok(context.options & ssl.OP_NO_RENEGOTIATION, 'no renegotiation with h2')
+    context = Pyjo.IOLoop.TLS.context(server=True, tls_alpn=['http/1.1'])
+    ok(not context.options & ssl.OP_NO_RENEGOTIATION, 'renegotiation without h2')
+
 
 def sni_server(names):
     def cb(loop, stream, id):

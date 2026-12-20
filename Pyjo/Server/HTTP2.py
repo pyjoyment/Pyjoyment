@@ -36,6 +36,14 @@ and as ``curl --http2-prior-knowledge`` does. ::
     $ ./myapp.py daemon -l h2c://*:8080
     $ curl --http2-prior-knowledge http://127.0.0.1:8080/
 
+It is HTTP/2 over TLS too, on the connections of a listen location
+``https://`` whose parameter ``alpn`` has ``h2``, on which a client that
+negotiates ``h2`` with ALPN speaks HTTP/2, as a browser does, and any other
+one HTTP/1.1. ::
+
+    $ ./myapp.py daemon -l 'https://*:8443?alpn=h2&alpn=http/1.1'
+    $ curl --insecure --http2 https://127.0.0.1:8443/
+
 The streams of a connection are requests at the same time, each with its own
 transaction, and the content of their responses can come later, as with
 HTTP/1.1. The request is built from the pseudo-headers and the headers of its

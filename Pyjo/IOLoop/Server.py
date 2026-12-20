@@ -252,6 +252,13 @@ class Pyjo_IOLoop_Server(Pyjo.EventEmitter.object):
 
             Enable TLS.
 
+        tls_alpn
+            ::
+
+                tls_alpn=['h2', 'http/1.1']
+
+            Protocols to negotiate with ALPN, in the order of preference.
+
         tls_ca
             ::
 

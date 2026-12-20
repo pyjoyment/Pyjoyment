@@ -278,18 +278,21 @@ variant
 `PYJO_LISTEN`, behind Caddy in a container of its own on the same network,
 whose image `Dockerfile.caddy` pins, so that Renovate bumps it, and checks the
 pages through Caddy, its variant `h2c` runs the same script listening for
-HTTP/2 with prior knowledge, with `PYJO_LISTEN=h2c://`, which curl requests
-directly, and checks it with h2spec, which `Dockerfile.h2spec` builds from its
+HTTP/2 with prior knowledge, with `PYJO_LISTEN=h2c://`, and over TLS, with
+`https://` and `alpn`, which curl requests directly, with HTTP/2 and, over TLS,
+HTTP/1.1, and checks both with h2spec, which `Dockerfile.h2spec` builds from its
 source, as its image and its releases are for x86-64 only, of the version of
 its `ARG`, which Renovate bumps from the comment before it, its variant
 `h2c-caddy` runs it behind the same Caddy with `Caddyfile.h2c`, whose
-`reverse_proxy h2c://` multiplexes the requests of many connections of curl
-`--parallel` on its connections of HTTP/2 to the application, with responses
-and requests larger than the windows of a stream and of the connection, which
-routes of its own add to the script, and its variant `kubernetes` runs a Lite script with the
-plugin Health in the manifests of `generate kubernetes` on a cluster of kind of
-its own, with a kubeconfig of its own, which the node of `KIND_NODE_IMAGE` of
-the workflow mounts the temporary directory of: `dev` with the application in
+`reverse_proxy` to `h2c://` and to `https://` with `versions 2` multiplexes
+the requests of many connections of curl `--parallel` on its connections of
+HTTP/2 to the application, with responses and requests larger than the windows
+of a stream and of the connection, which routes of its own add to the script,
+with one that tells the version of HTTP that reaches the application, and its
+variant `kubernetes` runs a Lite script with the plugin Health in the manifests
+of `generate kubernetes` on a cluster of kind of its own, with a kubeconfig of
+its own, which the node of `KIND_NODE_IMAGE` of the workflow mounts the
+temporary directory of: `dev` with the application in
 a ConfigMap and a change of it in a new one, `dev` with `--host-path` reloaded
 when the script changes, and `prod` on the image of `generate dockerfile`,
 loaded with `kind load`, rolled out again without a failed request. The

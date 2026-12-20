@@ -20,10 +20,11 @@
 #                 the custom runtime provided.al2023, under the emulator of the
 #                 Runtime API
 #   fastcgi       generate lite-app, listening for FastCGI, behind Caddy
-#   h2c           generate lite-app, listening for HTTP/2 with prior knowledge,
-#                 requested by curl, checked by h2spec
-#   h2c-caddy     the same behind Caddy, with requests of many connections and
-#                 bodies larger than the windows of HTTP/2
+#   h2c           generate lite-app, listening for HTTP/2 with prior knowledge
+#                 and over TLS with ALPN, requested by curl, checked by h2spec
+#   h2c-caddy     the same behind Caddy, which speaks HTTP/2 to it without TLS
+#                 and over TLS, with requests of many connections and bodies
+#                 larger than the windows of HTTP/2
 #   kubernetes    generate lite-app, in the manifests of generate kubernetes,
 #                 dev with a ConfigMap, dev with --host-path and prod, on a
 #                 cluster of kind of its own

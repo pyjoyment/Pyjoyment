@@ -55,7 +55,8 @@ keep-alive and multiple event loop support. It also speaks FastCGI to a web
 server in front of it, on the listen locations ``fcgi://`` and
 ``fcgi+unix://``, with :mod:`Pyjo.Server.FastCGI`, and HTTP/2 without TLS,
 with prior knowledge, as a reverse proxy speaks it to an application, on
-``h2c://`` and ``h2c+unix://``, with :mod:`Pyjo.Server.HTTP2`.
+``h2c://`` and ``h2c+unix://``, and over TLS on ``https://`` with the
+parameter ``alpn``, with :mod:`Pyjo.Server.HTTP2`.
 
 TLS support comes from :mod:`ssl` of the standard library, and can be
 disabled with the ``PYJO_NO_TLS`` environment variable, as name resolution
@@ -401,7 +402,22 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             # Or even a custom certificate authority
             daemon.listen = ['https://*:3000?cert=/x/server.crt&key=/y/server.key&ca=/z/ca.crt']
 
+            # HTTP/2 over TLS for the clients that negotiate it, HTTP/1.1 for the others
+            daemon.listen = ['https://*:3000?alpn=h2&alpn=http/1.1']
+
         These parameters are currently available:
+
+        alpn
+            ::
+
+                alpn=h2&alpn=http/1.1
+                alpn=h2,http/1.1
+
+            Protocols to negotiate with ALPN, in the order of preference,
+            each in a parameter of its own or separated with commas, which
+            ``PYJO_LISTEN`` does not allow, as it separates the locations
+            with them. A connection that negotiates ``h2`` speaks HTTP/2,
+            with :mod:`Pyjo.Server.HTTP2`, and any other one HTTP/1.1.
 
         ca
             ::
@@ -862,6 +878,11 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         if key := query.param('key'):
             options.setdefault('tls_key', {})[''] = key
         tls = options['tls'] = proto == 'https'
+        # Not in Mojolicious: the protocols of ALPN, of which h2 is HTTP/2 with Pyjo.Server.HTTP2, as a parameter of its
+        # own for each, as PYJO_LISTEN separates the locations with commas, or separated with commas
+        alpn = [name for value in query.every_param('alpn') for name in value.split(',') if name]
+        if tls and alpn:
+            options['tls_alpn'] = alpn
 
         # Unlike Mojolicious: the options of IO::Socket::SSL change the context that the other options make
         ciphers, verify, version = query.param('ciphers'), query.param('verify'), query.param('version')
@@ -887,8 +908,10 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             # Not in Mojolicious: FastCGI, whose records Pyjo.Server.FastCGI reads and writes
             if fcgi:
                 this._connections[id]['fcgi'] = Pyjo.Server.FastCGI.new(this, id)
-            # Not in Mojolicious: HTTP/2, whose frames Pyjo.Server.HTTP2 reads and writes
-            if h2c:
+            # Not in Mojolicious: HTTP/2, whose frames Pyjo.Server.HTTP2 reads and writes, without TLS or with h2 of ALPN
+            if h2c or (
+                alpn and isinstance(handle := stream.handle, ssl.SSLSocket) and handle.selected_alpn_protocol() == 'h2'
+            ):
                 this._connections[id]['h2'] = Pyjo.Server.HTTP2.new(this, id)
             if DEBUG:
                 warn(f'-- Accept {id} ({_peer(stream.handle)})\n')

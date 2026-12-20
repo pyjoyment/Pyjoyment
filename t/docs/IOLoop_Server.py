@@ -124,6 +124,7 @@ with subtest('listen'):
     server.listen(
         address='127.0.0.1',
         tls=True,
+        tls_alpn=['h2', 'http/1.1'],
         tls_ca='/etc/tls/ca.crt',
         tls_cert={'mojolicious.org': '/etc/tls/mojo.crt'},
         tls_key={'mojolicious.org': '/etc/tls/mojo.key'},
