@@ -478,8 +478,10 @@ request that waits for a model of language, which the value
 ``request_timeout`` of the stash of a route sets before its first action.
 When it passes, the actions that are coroutine functions are cancelled where
 they wait, with the requests of :mod:`Pyjo.UserAgent` that they wait for, and
-the request gets an empty ``504`` response, or the connection closes when the
-response has started already, as a stream. A later call replaces the time. ::
+the request gets an empty ``504`` response, or the transaction is aborted with
+:meth:`~Pyjo.Transaction.Pyjo_Transaction.abort` when the response has started
+already, as a stream, which closes its connection, or resets its stream on
+HTTP/2. A later call replaces the time. ::
 
     # A route whose response has two minutes at most
     app.routes.post('/chat', {'request_timeout': 120}).to('chat#reply')
@@ -1145,12 +1147,13 @@ def _expire(c: 'Controller', timeout: float) -> None:
         if (promise := action()) is not None:
             promise.cancel()
 
-    # A response that has not started yet, or the end of its connection
+    # A response that has not started yet, or the end of the transaction, as of its connection, or of its stream on
+    # HTTP/2
     if not stash.get('mojo.finished') and not c.res.content.is_dynamic and not tx.is_websocket:
         c.res.body = b''
         c.rendered(504)
-    elif (id := tx.connection) is not None:
-        Pyjo.IOLoop.remove(id)
+    else:
+        tx.abort()
 
 
 def _respond_to(c: 'Controller', *args: dict[str, Any], **values: Any) -> 'Controller':

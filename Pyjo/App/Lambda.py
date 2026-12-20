@@ -458,10 +458,9 @@ class _Invocation:
             self.started = True
             self._headers(*head)
 
-    # The connection of the client, once what has been written to it is
+    # The connection of the client, once what has been written to it is, or its stream on HTTP/2
     def _close(self) -> None:
-        if (connection := self.tx.connection) is not None and (stream := Pyjo.IOLoop.stream(connection)) is not None:
-            stream.close_gracefully()
+        self.tx.abort()
 
     # The client is gone, or has its response
     def _finish(self, *args: Any) -> None:

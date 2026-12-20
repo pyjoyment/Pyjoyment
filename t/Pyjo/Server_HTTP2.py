@@ -238,6 +238,24 @@ def poll(c):
     Pyjo.IOLoop.timer(0.8, lambda loop: c.render(text='polled'))
 
 
+deadlines = []
+
+
+@r.get('/deadline', {'request_timeout': 0.2})
+async def deadline(c):
+    if c.param('stream'):
+        c.write_chunk(b'started')
+    try:
+        await Pyjo.Promise.timer(5)
+    finally:
+        deadlines.append(c.param('stream') or 'response')
+
+
+@r.get('/abort')
+def abort_(c):
+    c.write_chunk(b'started', lambda c: c.tx.abort())
+
+
 @r.get('/wait')
 async def wait_(c):
     try:
@@ -357,6 +375,26 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         is_ok(client.response(17)[0][':status'], '431', 'trailers over SETTINGS_MAX_HEADER_LIST_SIZE')
         client.get(19)
         is_ok(client.response(19)[0][':status'], '200', 'the connection goes on')
+        client.close()
+
+    with subtest('Request timeout and abort of a stream'):
+        client = Client(port=port)
+        client.get(1, path='/deadline')
+        client.get(3, path='/poll')
+        headers, body, reset = client.response(1)
+        is_ok(headers[':status'], '504', 'deadline before the response')
+        client.get(5, path='/deadline?stream=1')
+        headers, body, reset = client.response(5)
+        is_ok((headers[':status'], body), ('200', b'started'), 'response started')
+        is_ok(reset, CANCEL, 'stream reset at the deadline')
+        client.get(7, path='/abort')
+        headers, body, reset = client.response(7)
+        is_ok((body, reset), (b'started', CANCEL), 'aborted transaction resets its stream')
+        headers, body, reset = client.response(3)
+        is_ok((body, reset), (b'polled', None), 'another stream goes on')
+        ok(not client.closed, 'connection not closed')
+        ok(client.wait(lambda: len(deadlines) == 2), 'actions cancelled')
+        is_deeply_ok(sorted(deadlines), ['1', 'response'], 'both actions')
         client.close()
 
     with subtest('Responses over the windows'):
