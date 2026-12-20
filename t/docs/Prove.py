@@ -96,6 +96,10 @@ with subtest('Options'):
         like_ok(out, r'(?m)^Files=5, Tests=5, ', 'python -m Pyjo.Prove -j 0 -r t')
         is_ok(code, 0, 'right exit status')
 
+        out, code = shell("python -m Pyjo.Prove -r --skip-pattern '_online\\.py$' --skip-pattern '^t/servers/' t", tmp)
+        like_ok(out, r'(?m)^Files=5, Tests=5, ', 'python -m Pyjo.Prove -r --skip-pattern ... t')
+        is_ok(code, 0, 'right exit status')
+
 with subtest('Options of the reports'):
     with tempfile.TemporaryDirectory() as tmp:
         scripts(tmp)
@@ -338,6 +342,12 @@ with tempfile.TemporaryDirectory() as tmp:
             """)
             is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results without the count')
             unlike_ok(out, r'\r', 'no count')
+
+            names, out = run("""
+                results = asyncio.run(run(['t/a.py', 't/b.py'], skip={'t/b.py': 'not now'}))
+            """)
+            is_ok([r.skip_all for r in names['results']], [None, 'not now'], 'results with a skipped script')
+            like_ok(out, r'(?m)^t/b\.py \.+ skipped: not now$', 'line of the skipped script')
 
         with subtest('main'):
             names, out = run("""

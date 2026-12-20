@@ -46,6 +46,9 @@ with subtest('pyjo-prove'):
     is_ok(status, 0, 'passed')
     like_ok(stdout, r't/basic\.py \.+ ok', 'script')
     like_ok(stdout, r'All tests successful\.', 'all')
+    stdout, status = run('-m', 'Pyjo.Prove', '-l', '-r', '--skip-pattern', 'basic', 't')
+    is_ok(status, 0, 'passed with a script skipped')
+    like_ok(stdout, r't/basic\.py \.+ skipped: --skip-pattern basic', 'skipped script')
 
 with subtest('The script without the harness'):
     stdout, status = run('t/basic.py')

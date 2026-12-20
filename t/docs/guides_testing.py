@@ -315,6 +315,17 @@ with subtest('pyjo-prove'):
     )
     result = run(my_app.to_str(), '-m', 'Pyjo.Prove', '-l', '-r', '-j', '0', '--timeout', '60', 't')
     like_ok(result.stdout, re.compile(r'^Result: PASS$', re.M), 'pyjo-prove -l -r -j 0 --timeout 60 t')
+    my_app.child('t', 'skipped.txt').spew('# Fails until the service is back\nt/basic.py\n')
+    result = run(my_app.to_str(), '-m', 'Pyjo.Prove', '-l', '-r', '--skip-list', 't/skipped.txt', 't')
+    like_ok(
+        result.stdout,
+        re.compile(
+            r'^t/basic\.py \.+ skipped: --skip-list t/skipped\.txt\nAll tests successful\.\n'
+            r'Files=1, Tests=0, \d+ wallclock secs\nResult: NOTESTS\n$'
+        ),
+        'pyjo-prove -l -r --skip-list t/skipped.txt t',
+    )
+    my_app.child('t', 'skipped.txt').remove()
     summary = os.path.join(home, 'summary.md')
     result = run(
         my_app.to_str(),

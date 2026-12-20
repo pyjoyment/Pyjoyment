@@ -502,6 +502,80 @@ with subtest('Directories, recursion and parallel jobs'):
     like_ok(out, r'(?m)^Files=3, Tests=4, ', 'recursive, in parallel on the processors')
     is_ok(code, 0, 'right exit status')
 
+# Not in prove: the scripts that a run skips without running them
+with subtest('Skip scripts'):
+    scripts = {
+        't/a.py': SCRIPTS['pass.py'],
+        't/b.py': SCRIPTS['fail.py'],
+        't/sub/c.py': SCRIPTS['fail.py'],
+        't/sub/d_online.py': SCRIPTS['fail.py'],
+        'skipped.txt': """
+            # Fails for now
+
+            t/b.py
+              ./t/sub/c.py
+            t/gone.py
+        """,
+    }
+    out, err, code = prove_stderr('-r', 't', scripts=scripts)
+    is_ok(code, 1, 'failing scripts without skipping them')
+
+    out, err, code = prove_stderr(
+        '-r', '--skip-file', 't/b.py', '--skip-pattern', '^t/sub/', '--skip-pattern', '_online', 't', scripts=scripts
+    )
+    like_ok(out, r'(?m)^t/a\.py \.+ ok$', 'script not skipped')
+    like_ok(out, r'(?m)^t/b\.py \.+ skipped: --skip-file$', 'script of --skip-file')
+    like_ok(out, r'(?m)^t/sub/c\.py \.+ skipped: --skip-pattern \^t/sub/$', 'script of the first pattern that matches')
+    like_ok(out, r'(?m)^t/sub/d_online\.py \.+ skipped: --skip-pattern \^t/sub/$', 'not again by another pattern')
+    like_ok(out, r'(?m)^Files=4, Tests=2, ', 'skipped scripts counted as files without tests')
+    like_ok(out, r'(?m)^Result: PASS$', 'result')
+    is_ok(err, '', 'no warning')
+    is_ok(code, 0, 'right exit status')
+
+    out, err, code = prove_stderr(
+        '--skip-file', './t/b.py', '--skip-file', 't/gone.py', 't/a.py', 't/b.py', 't/sub/c.py', scripts=scripts
+    )
+    like_ok(out, r'(?m)^t/b\.py \.+ skipped: --skip-file$', 'script that the command line names, without ./')
+    like_ok(out, r'(?m)^t/sub/c\.py \.+ Failed 2/3 subtests$', 'script that nothing skips')
+    like_ok(err, r'^pyjo-prove: --skip-file t/gone\.py: no such file\n', 'warning of a path that is no file')
+    is_ok(code, 1, 'right exit status')
+
+    out, err, code = prove_stderr('-r', '--skip-list', 'skipped.txt', '--skip-pattern', '_online', 't', scripts=scripts)
+    like_ok(out, r'(?m)^t/b\.py \.+ skipped: --skip-list skipped\.txt$', 'script of the list')
+    like_ok(out, r'(?m)^t/sub/c\.py \.+ skipped: --skip-list skipped\.txt$', 'script of the list with spaces and ./')
+    like_ok(out, r'(?m)^t/sub/d_online\.py \.+ skipped: --skip-pattern _online$', 'script of the pattern')
+    is_ok(err, 'pyjo-prove: --skip-list skipped.txt: t/gone.py: no such file\n', 'warning of a line that is no file')
+    is_ok(code, 0, 'right exit status')
+
+    out, err, code = prove_stderr('-r', 't', scripts=scripts, env={'PYJO_PROVE_OPTS': '--skip-pattern ^t/[bs]'})
+    like_ok(out, r'(?m)^Result: PASS$', 'option from PYJO_PROVE_OPTS')
+    is_ok(code, 0, 'right exit status')
+
+    out, err, code = prove_stderr('--skip-list', 'missing.txt', 't', scripts=scripts)
+    like_ok(err, r"pyjo-prove: error: --skip-list: can't read missing\.txt: ", 'list that cannot be read')
+    is_ok(code, 2, 'right exit status')
+
+    out, err, code = prove_stderr('--skip-pattern', '(', 't', scripts=scripts)
+    like_ok(err, r"pyjo-prove: error: argument --skip-pattern: invalid regular expression '\(': ", 'invalid pattern')
+    is_ok(code, 2, 'right exit status')
+
+    out, err, code, files = prove_files(
+        '-r',
+        '--skip-file',
+        't/b.py',
+        '--formatter',
+        'junit=report.xml',
+        '--formatter',
+        'markdown=summary.md',
+        't',
+        scripts={'t/a.py': SCRIPTS['pass.py'], 't/b.py': SCRIPTS['fail.py']},
+        files=['report.xml', 'summary.md'],
+    )
+    case = Pyjo.DOM.new(files['report.xml']).at('testsuite[name="t/b.py"] testcase skipped')
+    is_ok(case.attr('message') if case else None, '--skip-file', 'skipped test case of the JUnit XML')
+    like_ok(files['summary.md'], r'\| 2 \| 3 \| 2 \| 1 \| 0 \|', 'skipped in the summary in Markdown')
+    is_ok(code, 0, 'right exit status')
+
 with subtest('Timeout'):
     started = time.monotonic()
     out, code = prove('--timeout', '2', 'sleep.py', 'pass.py')

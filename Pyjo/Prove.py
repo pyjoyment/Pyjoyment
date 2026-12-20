@@ -72,6 +72,35 @@ Options
     Command that runs a test script, the current Python interpreter by default.
     A script whose command cannot start fails with the reason.
 
+``--skip-file FILE``
+    Skip the test script of the path without running it, as a script whose
+    plan skips it, with the option in the reason of its line, so that a script
+    is skipped for a while without being removed or changed. Can be
+    repeated. ::
+
+        t/Pyjo/UserAgent_online.py ........ skipped: --skip-file
+
+    A path is compared as :func:`find_scripts` gives it, with ``/`` between
+    its levels and without ``./``, also the one of a script that the command
+    line names, and a path that is no file warns on the standard error, as a
+    script that was renamed would skip nothing. ``prove`` has no such option,
+    nor the two below.
+
+``--skip-pattern PATTERN``
+    Skip the test scripts whose path the regular expression matches, as
+    :func:`re.search` does. Can be repeated. ::
+
+        $ python -m Pyjo.Prove -r --skip-pattern '_online\.py$' --skip-pattern '^t/servers/' t
+
+``--skip-list FILE``
+    Skip the test scripts of the file, a path on each line, from the current
+    directory, where a line that starts with ``#`` is a comment and an empty
+    line is nothing, so that the reason of each goes into the comment above
+    it. Can be repeated. ::
+
+        # The remote hosts are down
+        t/Pyjo/UserAgent_online.py
+
 ``--timeout SECONDS``
     The most time a test script may run, no limit by default. A test script
     that runs longer is killed, with the processes it started, and fails.
@@ -182,7 +211,7 @@ import sys
 import time
 import tomllib
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TextIO
 
@@ -526,6 +555,7 @@ async def run(
     color: bool | None = None,
     count: bool | None = None,
     console: bool = True,
+    skip: Mapping[str, str] | None = None,
 ) -> list[Result]:
     """::
 
@@ -537,6 +567,7 @@ async def run(
         results = asyncio.run(run(['t/a.py', 't/b.py'], color=False))
         results = asyncio.run(run(['t/a.py', 't/b.py'], count=False))
         results = asyncio.run(run(['t/a.py', 't/b.py'], console=False))
+        results = asyncio.run(run(['t/a.py', 't/b.py'], skip={'t/b.py': 'not now'}))
 
     Run the test scripts, up to ``jobs`` of them at the same time, or with
     ``0`` as many as the processors that the process may use, print a line
@@ -548,7 +579,10 @@ async def run(
     by default when the output goes to a terminal, the count without
     ``verbose`` only. Without ``console``, nothing goes to the standard output,
     as when another formatter writes there, and the standard error that was
-    captured still goes to the standard error.
+    captured still goes to the standard error. A test script of ``skip`` is
+    skipped without running, with the reason of its path, as :func:`main`
+    skips the ones of ``--skip-file``, ``--skip-pattern`` and
+    ``--skip-list``.
     """
     command = list(command or [sys.executable])
     env = dict(os.environ if env is None else env)
@@ -582,18 +616,22 @@ async def run(
             stream = jobs <= 1
             if stream and verbose and console:
                 print(f'{path} ..', flush=True)
-            result = await run_script(
-                path,
-                command,
-                env,
-                verbose=verbose and console,
-                stream=stream,
-                timeout=timeout,
-                capture_stderr=capture_stderr,
-                stderr_lines=stderr_lines,
-                color=out_color,
-                progress=counter.update if counter is not None else None,
-            )
+            # Not in prove: a script skipped without running, as one whose plan skips it
+            if skip is not None and path in skip:
+                result = Result(path, planned=0, skip_all=skip[path])
+            else:
+                result = await run_script(
+                    path,
+                    command,
+                    env,
+                    verbose=verbose and console,
+                    stream=stream,
+                    timeout=timeout,
+                    capture_stderr=capture_stderr,
+                    stderr_lines=stderr_lines,
+                    color=out_color,
+                    progress=counter.update if counter is not None else None,
+                )
             if counter is not None:
                 counter.finish(result)
             if verbose and not stream and console:
@@ -790,6 +828,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument('--ext', default='.py', help='extension of the test scripts, .py by default')
     parser.add_argument('--exec', dest='command', metavar='CMD', help='command that runs a test script')
+    # Not in prove: the test scripts that a run skips without running them
+    parser.add_argument(
+        '--skip-file', action='append', default=[], metavar='FILE', help='skip the test script without running it'
+    )
+    parser.add_argument(
+        '--skip-pattern',
+        action='append',
+        default=[],
+        type=_pattern,
+        metavar='PATTERN',
+        help='skip the test scripts whose path the regular expression matches',
+    )
+    parser.add_argument(
+        '--skip-list', action='append', default=[], metavar='FILE', help='skip the test scripts of the file'
+    )
     parser.add_argument(
         '--timeout', type=float, metavar='SECONDS', help='the most time a test script may run, no limit by default'
     )
@@ -850,6 +903,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not scripts:
         print('No tests found.', file=sys.stderr)
         return 1
+    skip = _skip(parser, scripts, args.skip_file, args.skip_pattern, args.skip_list)
 
     # A test script that runs the harness does not get the options of this one, as prove leaves out HARNESS_OPTIONS
     env = {name: value for name, value in os.environ.items() if name != 'PYJO_PROVE_OPTS'}
@@ -880,6 +934,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     color=args.color,
                     count=args.count,
                     console=bool(console),
+                    skip=skip,
                 ),
                 debug=False,
             )
@@ -1163,6 +1218,52 @@ def _lines(value: str) -> int:
     if (lines := int(value)) < 0:
         raise argparse.ArgumentTypeError(f'invalid number of lines: {value}')
     return lines
+
+
+def _pattern(value: str) -> re.Pattern[str]:
+    try:
+        return re.compile(value)
+    except re.error as e:
+        raise argparse.ArgumentTypeError(f'invalid regular expression {value!r}: {e}') from e
+
+
+# The path of a script as find_scripts gives it, with / and without ./, as the paths of --skip-file and --skip-list are
+# compared with it
+def _script_path(path: str) -> str:
+    return os.path.normpath(path).replace(os.sep, '/')
+
+
+# The reasons of the scripts that --skip-file, --skip-pattern and --skip-list skip, the option that skips each, and a
+# warning of a path that is no file, as a script that was renamed would skip nothing
+def _skip(
+    parser: argparse.ArgumentParser,
+    scripts: Sequence[str],
+    files: Sequence[str],
+    patterns: Sequence[re.Pattern[str]],
+    lists: Sequence[str],
+) -> dict[str, str]:
+    paths = [(file, '--skip-file', f'--skip-file {file}') for file in files]
+    for name in lists:
+        try:
+            with open(name, encoding='utf-8') as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            parser.error(f"--skip-list: can't read {name}: {e.strerror}")
+        reason = f'--skip-list {name}'
+        paths += [(line, reason, f'{reason}: {line}') for line in map(str.strip, lines) if line and line[0] != '#']
+    reasons: dict[str, str] = {}
+    for path, reason, where in paths:
+        if not os.path.isfile(path):
+            print(f'{parser.prog}: {where}: no such file', file=sys.stderr)
+        reasons.setdefault(_script_path(path), reason)
+    skip: dict[str, str] = {}
+    for script in scripts:
+        path = _script_path(script)
+        if path in reasons:
+            skip[script] = reasons[path]
+        elif pattern := next((p for p in patterns if p.search(path)), None):
+            skip[script] = f'--skip-pattern {pattern.pattern}'
+    return skip
 
 
 # Not in prove: Windows has no process group that a signal kills, and a job, which the processes that the script starts

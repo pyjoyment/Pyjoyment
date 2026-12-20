@@ -434,6 +434,25 @@ minute:
 
     $ pyjo-prove -l -r -j 0 --timeout 60 t
 
+A script that fails for a reason outside of the change at hand, as a remote
+host that is down, is skipped for a while without being removed or changed:
+``--skip-file`` skips the script of a path, ``--skip-pattern`` the scripts
+whose path a regular expression matches, and ``--skip-list`` the scripts of a
+file, a path on each line, with the reason in a comment above it. A skipped
+script is reported as skipped, with the option that skips it, so that it is
+not forgotten:
+
+.. code-block:: console
+
+    $ cat t/skipped.txt
+    # Fails until the service is back
+    t/basic.py
+    $ pyjo-prove -l -r --skip-list t/skipped.txt t
+    t/basic.py ... skipped: --skip-list t/skipped.txt
+    All tests successful.
+    Files=1, Tests=0, 0 wallclock secs
+    Result: NOTESTS
+
 In CI, the formatter ``junit`` writes the JUnit XML of the results, which the
 reporters of CI systems read, and ``markdown`` a summary, as the one of a job
 of GitHub Actions, to the file after ``=``, next to the usual output. The
