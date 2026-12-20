@@ -1121,7 +1121,7 @@ def _cancel_on_close(c: Pyjoyment.Controller.object, promise: Pyjo.Promise.objec
     # Weakly, as the transaction keeps its subscribers, and the coroutine the controller
     controller, ref = weakref.ref(c), weakref.ref(promise)
 
-    def finish(tx: Pyjo.Transaction.HTTP.object) -> None:
+    def finish(tx: Pyjo.Transaction.object, *args: Any) -> None:
         if tx.res.is_finished or (promise := ref()) is None or (c := controller()) is None:
             return
         c.stash()['pyjo.cancelled'] = True
