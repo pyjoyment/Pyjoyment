@@ -397,7 +397,8 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         Check if connection is secure.
         """
         url = self.url
-        return (url.protocol or url.base.protocol) == 'https'
+        # Not in Mojolicious: h2, HTTP/2 only over TLS
+        return (url.protocol or url.base.protocol) in ('https', 'h2')
 
     @property
     def is_xhr(self) -> bool:
@@ -682,11 +683,11 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         # CONNECT
         method = self.method.upper()
         if method == 'CONNECT':
-            port = url.port if url.port is not None else 443 if url.protocol == 'https' else 80
+            port = url.port if url.port is not None else 443 if url.protocol in ('https', 'h2') else 80
             path = f'{url.ihost}:{port}'
 
         # Proxy
-        elif self.proxy and self.via_proxy and url.protocol != 'https':
+        elif self.proxy and self.via_proxy and url.protocol not in ('https', 'h2'):
             if not self.is_handshake:
                 path = url.clone().set(userinfo=None).to_str()
 

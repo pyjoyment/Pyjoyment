@@ -333,7 +333,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         env = os.environ
 
         # Not in Mojolicious: the protocols that TLS offers with ALPN, as the parameter alpn of a listen location
-        self.alpn = alpn
+        self.alpn = alpn if alpn is not None else _alpn(env.get('PYJO_ALPN')) or None
         """::
 
             protocols = ua.alpn
@@ -341,15 +341,22 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
 
         Protocols that a connection of TLS offers to the server with ALPN, in
         the order of preference, as the parameter ``alpn`` of a listen location
-        of :mod:`Pyjo.Server.Daemon`, none by default. A server that chooses
-        ``h2`` speaks HTTP/2 with :mod:`Pyjo.UserAgent.HTTP2`, and one that
-        chooses ``http/1.1``, or none, HTTP/1.1, also with
-        :attr:`tls_context`, whose protocols of ALPN it sets. A URL ``h2c://``
-        speaks HTTP/2 without TLS, with prior knowledge. Note that this
-        attribute is **EXPERIMENTAL** and may change without warning! ::
+        of :mod:`Pyjo.Server.Daemon`, defaults to the value of the
+        ``PYJO_ALPN`` environment variable split on commas, or none. A
+        server that chooses ``h2`` speaks HTTP/2 with
+        :mod:`Pyjo.UserAgent.HTTP2`, and one that chooses ``http/1.1``, or
+        none, HTTP/1.1, also with :attr:`tls_context`, whose protocols of ALPN
+        it sets. A URL ``h2://`` speaks only HTTP/2 over TLS, which it offers
+        alone, whatever this attribute has, and is ``https://`` otherwise, and a
+        URL ``h2c://`` speaks HTTP/2 without TLS, with prior knowledge, as the
+        listen locations of the daemon. Note that this attribute is
+        **EXPERIMENTAL** and may change without warning! ::
 
             # HTTP/2 when the server can
             ua = Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])
+
+            # Only HTTP/2
+            ua.get('h2://example.com')
         """
 
         # Left out from Mojolicious: the example with set_defaults of IO::Socket::SSL, which ssl does not have
@@ -1030,10 +1037,13 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
                 options['socks_user'], options['socks_pass'] = user, password[0] if password else None
 
         # TLS
-        if options.setdefault('tls', proto == 'https'):
+        # Not in Mojolicious: TLS of h2, which offers h2 alone with ALPN
+        if options.setdefault('tls', proto in ('https', 'h2')):
             options['tls_ca'], options['tls_cert'], options['tls_key'] = self.ca, self.cert, self.key
             # Not in Mojolicious: ALPN, without h2 for a WebSocket, which HTTP/2 does not have, also of tls_context
             alpn = [name for name in self.alpn or () if name != 'h2' or not tx.req.is_handshake]
+            if proto == 'h2':
+                alpn = ['h2']
             if alpn:
                 options['tls_alpn'] = alpn
             context = self.tls_context
@@ -1100,7 +1110,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
                 return ua._error(id, 'Proxy connection failed')
 
             # Start real transaction without TLS upgrade
-            if tx.req.url.protocol != 'https':
+            if tx.req.url.protocol not in ('https', 'h2'):
                 return ua._process(id)
 
             # TLS upgrade before starting the real transaction
@@ -1144,7 +1154,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             return id
 
         # New connection
-        if proto not in ('http', 'https', 'http+unix', 'h2c', 'h2c+unix'):
+        if proto not in ('http', 'https', 'http+unix', 'h2', 'h2c', 'h2c+unix'):
             tx.res.error = {'message': f'Unsupported protocol: {proto}'}
             return loop.next_tick(lambda loop: cb(self, tx))
         id = self._connect(loop, tx)
@@ -1188,7 +1198,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         req = tx.req
         if req.is_handshake or req.method.upper() == 'CONNECT':
             return False
-        if proto in ('h2c', 'h2c+unix'):
+        if proto in ('h2', 'h2c', 'h2c+unix'):
             return True
         return proto == 'https' and 'h2' in (self.alpn or ()) and key not in self._http1
 
@@ -1300,6 +1310,8 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         handle = stream.handle
         alpn = handle.selected_alpn_protocol() if isinstance(handle, ssl.SSLSocket) else None
         if self._is_http2(proto, tx, key) and (proto != 'https' or alpn == 'h2'):
+            if proto == 'h2' and alpn != 'h2':
+                return self._error(id, 'HTTP/2 not negotiated with ALPN')
             return self._process_http2(id, key)
         if proto == 'https' and 'h2' in (self.alpn or ()) and not tx.req.is_handshake:
             self._http1.add(key)
@@ -1439,6 +1451,11 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             c['ioloop'].stream(id).write(chunk, written)
         finally:
             c['writing'] = writing
+
+
+# The protocols of ALPN separated with commas
+def _alpn(value: str | None) -> list[str]:
+    return [name.strip() for name in (value or '').split(',') if name.strip()]
 
 
 # The callback, the last of the arguments or the keyword argument cb, and the arguments before it

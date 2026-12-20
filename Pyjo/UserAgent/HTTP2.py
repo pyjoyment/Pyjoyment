@@ -9,14 +9,20 @@ Pyjo.UserAgent.HTTP2 - HTTP/2 connections of the user agent
     ua = Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])
     print(ua.get('https://example.com/').result.version)
 
+    # Only HTTP/2 over TLS
+    print(ua.get('h2://example.com/').result.version)
+
     # HTTP/2 without TLS, with prior knowledge
     print(ua.get('h2c://127.0.0.1:3000/').result.body)
 
 :mod:`Pyjo.UserAgent.HTTP2` speaks HTTP/2 of :rfc:`9113` on a connection of
 :mod:`Pyjo.UserAgent`, which makes it for a URL ``h2c://`` or ``h2c+unix://``,
-with prior knowledge, as the listen locations of :mod:`Pyjo.Server.Daemon`,
-and for a URL ``https://`` whose server chooses ``h2`` of the protocols of
-:attr:`~Pyjo.UserAgent.Pyjo_UserAgent.alpn` with ALPN.
+with prior knowledge, for a URL ``h2://``, over TLS whose ALPN offers ``h2``
+alone, as the listen locations of :mod:`Pyjo.Server.Daemon`, and for a URL
+``https://`` whose server chooses ``h2`` of the protocols of
+:attr:`~Pyjo.UserAgent.Pyjo_UserAgent.alpn` with ALPN. A URL ``h2://`` is
+``https://`` otherwise, for its port, its secure cookies and its proxy, and a
+redirect to ``https://`` of the same host stays ``h2://``.
 
 The requests to the same host go as streams of one connection at the same
 time, as many as the server lets with ``SETTINGS_MAX_CONCURRENT_STREAMS``, and
@@ -577,7 +583,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
             path = url.path_query
             fields = [
                 (':method', req.method.upper()),
-                (':scheme', 'https' if url.protocol == 'https' else 'http'),
+                (':scheme', 'https' if url.protocol in ('https', 'h2') else 'http'),
                 (':authority', req.headers.host or url.host_port or ''),
                 (':path', path if path.startswith('/') else f'/{path}'),
             ]

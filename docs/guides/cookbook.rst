@@ -2276,9 +2276,11 @@ HTTP/2
 ~~~~~~
 
 :mod:`Pyjo.UserAgent` speaks HTTP/2 over TLS when the server chooses it with
-ALPN, of the protocols of its attribute ``alpn``, as the parameter ``alpn`` of
-a listen location of the daemon, and without TLS with prior knowledge, to a
-URL ``h2c://``, as the listen location ``h2c://`` of the daemon.
+ALPN, of the protocols of its attribute ``alpn`` or of the ``PYJO_ALPN``
+environment variable, as the parameter ``alpn`` of a listen location of the
+daemon, only HTTP/2 over TLS to a URL ``h2://``, and HTTP/2 without TLS with
+prior knowledge to a URL ``h2c://``, as the listen locations ``h2://`` and
+``h2c://`` of the daemon.
 
 .. code-block:: python
 
@@ -2287,6 +2289,9 @@ URL ``h2c://``, as the listen location ``h2c://`` of the daemon.
     # HTTP/2 when the server chooses it, and HTTP/1.1 otherwise
     ua = Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])
     print(ua.get('https://example.com').result.version)
+
+    # Only HTTP/2
+    print(ua.get('h2://example.com').result.version)
 
     # HTTP/2 with prior knowledge
     print(ua.get('h2c://127.0.0.1:3000/').result.text)

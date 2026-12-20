@@ -129,7 +129,8 @@ class Pyjo_UserAgent_Proxy(Pyjo.Base.object):
             req.proxy = Pyjo.URL.new(http)
 
         # HTTPS proxy
-        if (https := self.https) and proto == 'https':
+        # Not in Mojolicious: h2, HTTP/2 only over TLS
+        if (https := self.https) and proto in ('https', 'h2'):
             req.proxy = Pyjo.URL.new(https)
 
 

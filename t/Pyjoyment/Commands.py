@@ -78,6 +78,7 @@ with local(PYJO_MODE=None, PYJO_LOG_FORMAT=None):
 # Not in Mojolicious: the packages Mojolicious::Command::my_fake_test_command and my_test_command of the Perl test are
 # modules in sys.modules, where the commands find them, after the check of sys.argv, as importing Pyjoyment.Command
 # imports Pyjoyment.Commands
+import Pyjo.Server.Daemon  # noqa: E402
 import Pyjoyment.Command  # noqa: E402
 import Pyjoyment.Command.asgi  # noqa: E402
 import Pyjoyment.Command.Author.generate  # noqa: E402
@@ -253,6 +254,15 @@ get.app.plugins.once('before_dispatch', lambda c: c.render(json={'works': 'too'}
 with stdout() as buffer:
     get.run('/json', '/works')
 like_ok(buffer.getvalue().decode(), r'too', 'right output')
+# Not in Mojolicious: HTTP/2, with ALPN and with prior knowledge
+with stdout() as buffer:
+    get.run('--alpn', 'h2,http/1.1', '/')
+like_ok(buffer.getvalue().decode(), r'Your Pyjoyment is working!', 'right output with ALPN')
+with Pyjo.Server.Daemon.new(app=get.app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
+    h2c = daemon.start().ports()[0]
+    with stdout() as buffer:
+        get.run(f'h2c://127.0.0.1:{h2c}/')
+    like_ok(buffer.getvalue().decode(), r'Your Pyjoyment is working!', 'right output over h2c')
 buffer = io.StringIO()
 with contextlib.redirect_stderr(buffer):
     throws_ok(lambda: get.run('--unknown'), re.compile(r'Usage: APPLICATION get'), 'unknown option')

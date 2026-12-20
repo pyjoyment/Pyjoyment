@@ -14,6 +14,8 @@ from Pyjoyment.Lite import app, get, post
 
 import time
 
+from unittest.mock import patch
+
 
 # Not in Mojolicious: the client of HTTP/2 of Pyjo.UserAgent, with prior knowledge on h2c:// and with ALPN on https://
 
@@ -36,6 +38,12 @@ def echo(c):
 def redirect(c):
     c.cookie('session', 'abc')
     c.redirect_to('/hello')
+
+
+@get('/secure')
+def secure(c):
+    c.cookie('token', 'xyz', {'secure': True})
+    c.redirect_to(c.url_for('/hello').to_abs())
 
 
 @get('/large')
@@ -238,6 +246,45 @@ with subtest('ALPN on TLS'):
         tx = fetch(ua, f'https://127.0.0.1:{h2}/hello')
         is_ok(tx.res.json('/version'), '1.1', 'HTTP/1.1 without alpn')
         ua.close()
+
+with subtest('HTTP/2 only over TLS with h2://'):
+    listen = ['h2://127.0.0.1', 'https://127.0.0.1']
+    with Pyjo.Server.Daemon.new(app=app, listen=listen, silent=True) as daemon:
+        h2, http1 = daemon.start().ports()
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True, max_redirects=1)
+        tx = fetch(ua, f'h2://127.0.0.1:{h2}/hello')
+        is_deeply_ok((tx.res.code, tx.res.json('/version')), (200, '2'), 'h2:// of both sides')
+
+        # A redirect to https of the same host stays h2, with its secure cookies
+        tx = fetch(ua, f'h2://127.0.0.1:{h2}/secure')
+        is_deeply_ok(
+            (tx.req.url.protocol, tx.res.json('/version'), tx.res.json('/cookie')),
+            ('h2', '2', 'token=xyz'),
+            'redirect to https of the same host',
+        )
+
+        # A server without h2, and a client without it
+        error = fetch(ua, f'h2://127.0.0.1:{http1}/hello')
+        is_ok(error, 'HTTP/2 not negotiated with ALPN', 'server without h2')
+        ua.close()
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True)
+        error = fetch(ua, f'https://127.0.0.1:{h2}/hello')
+        ok(isinstance(error, str), f'connection without h2 closed ({error})')
+        ua.close()
+
+    t2 = Pyjo.Test.Pyjo.new(app)
+    t2.ua.insecure = True
+    is_ok(t2.ua.server.url('h2').scheme, 'h2', 'server of the user agent')
+    t2.get_ok('/hello').status_is(200).json_is('/version', '2')
+
+with subtest('PYJO_ALPN'):
+    with patch.dict(os.environ, PYJO_ALPN='h2, http/1.1'):
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True)
+    is_deeply_ok(ua.alpn, ['h2', 'http/1.1'], 'protocols')
+    with Pyjo.Server.Daemon.new(app=app, listen=['https://127.0.0.1?alpn=h2&alpn=http/1.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        is_ok(fetch(ua, f'https://127.0.0.1:{port}/hello').res.json('/version'), '2', 'HTTP/2')
+    ua.close()
 
 Pyjo.IOLoop.remove(ticker)
 

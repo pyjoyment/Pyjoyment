@@ -23,8 +23,14 @@ Pyjoyment.Command.get - Get command
       pyjo get mojolicious.org 'h1, h2, h3' 3 text
       pyjo get https://pypi.org/pypi/Pyjoyment/json /info/version
       pyjo get -H 'Host: example.com' http+unix://%2Ftmp%2Fmyapp.sock/index.html
+      pyjo get --alpn h2,http/1.1 https://pypi.org/
+      pyjo get h2c://127.0.0.1:3000/
 
     Options:
+          --alpn <protocols>               Protocols to offer with ALPN,
+                                           separated with commas, as
+                                           "h2,http/1.1" for HTTP/2, defaults to
+                                           the value of PYJO_ALPN
       -C, --charset <charset>              Charset of HTML/XML content, defaults
                                            to auto-detection
       -c, --content <content>              Content to send with request
@@ -140,6 +146,9 @@ class Pyjoyment_Command_get(Pyjoyment.Command.object):
         opts = getopt(
             arguments,
             {
+                'alpn=s': lambda name, value: setattr(
+                    ua, 'alpn', [*(ua.alpn or ()), *(name.strip() for name in value.split(',') if name.strip())]
+                ),
                 'C|charset=s': None,
                 'c|content=s': None,
                 'f|form=s': lambda name, value: _form(form, value),

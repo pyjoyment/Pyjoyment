@@ -155,10 +155,11 @@ and output as bytes.
 - A request has no limit of its whole time, `request_timeout` is `0`, and 40
   seconds without data, `inactivity_timeout`: a batch of long requests sets
   both, so that one that hangs or trickles ends.
-- HTTP/2 is opt-in: `Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])` speaks it
-  over TLS when the server chooses it, and a URL `h2c://` speaks it without
-  TLS. Many requests to one host then share one connection as streams, so a
-  batch of `get_p` needs no limit of connections of its own.
+- HTTP/2 is opt-in: `Pyjo.UserAgent.new(alpn=['h2', 'http/1.1'])`, or
+  `PYJO_ALPN=h2,http/1.1`, speaks it over TLS when the server chooses it, a
+  URL `h2://` only over TLS, and a URL `h2c://` without TLS. Many requests to
+  one host then share one connection as streams, so a batch of `get_p` needs
+  no limit of connections of its own.
 
 ## Documentation
 
