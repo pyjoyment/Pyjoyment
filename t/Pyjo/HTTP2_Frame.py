@@ -146,6 +146,18 @@ with subtest('split_headers'):
     is_ok(frames[0].flags, END_HEADERS, 'END_HEADERS')
     is_deeply_ok(roundtrip(frames[0]).priority, (False, 0, 15), 'priority')
 
+with subtest('data_frames'):
+    octets = Pyjo.HTTP2.Frame.data_frames(1, b'a' * 40000, end_stream=True)
+    buffer = bytearray(octets)
+    frames = [Pyjo.HTTP2.Frame.parse(buffer) for _ in range(3)]
+    is_ok(buffer, bytearray(), 'three frames')
+    is_deeply_ok([len(f.data) for f in frames], [16384, 16384, 7232], 'sizes')
+    is_deeply_ok([f.flags for f in frames], [0, 0, END_STREAM], 'END_STREAM on the last one')
+    is_ok(b''.join(f.data for f in frames), b'a' * 40000, 'data')
+    is_ok(Pyjo.HTTP2.Frame.data_frames(3, memoryview(b'xyz')), header(3, DATA, 0, 3) + b'xyz', 'a view')
+    is_ok(Pyjo.HTTP2.Frame.data_frames(5, b'', end_stream=True), header(0, DATA, END_STREAM, 5), 'the end of no data')
+    is_ok(Pyjo.HTTP2.Frame.data_frames(5, b''), b'', 'no data without the end')
+
 with subtest('Errors'):
     for octets, code, stream, message in (
         (header(0, DATA, 0, 0), PROTOCOL_ERROR, 0, 'DATA frame on stream 0'),
