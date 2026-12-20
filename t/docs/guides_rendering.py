@@ -564,6 +564,23 @@ with subtest('Chunked transfer encoding'):
     result = command('chunked', 'get', '-v', '/')
     like_ok(result.stderr, re.compile(r'^Transfer-Encoding: chunked$', re.M), 'chunked')
 
+with subtest('Trailers'):
+    app = Pyjoyment.new()
+
+    @app.routes.get('/')
+    def index(c):
+        c.res.headers.trailer = 'X-Count'
+
+        def end(c):
+            c.res.trailers.header('X-Count', '2')
+            c.write_chunk(b'')
+
+        c.write_chunk(b'Hello ', lambda c: c.write_chunk(b'World!', end))
+
+    with Pyjo.Test.Pyjo.new(app) as t:
+        t.get_ok('/').status_is(200).header_is('Trailer', 'X-Count').content_is('Hello World!')
+        is_ok(t.tx.res.trailers.header('X-Count'), '2', 'trailers')
+
 with subtest('Encoding'):
     app = Pyjoyment.new()
     app.renderer.encoding = 'koi8-r'

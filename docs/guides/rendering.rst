@@ -1265,6 +1265,39 @@ Especially in combination with long inactivity timeouts this can be very
 useful for Comet (long polling). Due to limitations in some web servers this
 might not work perfectly in all deployment environments.
 
+What is known only at the end of the content, as a checksum of it or the
+status of gRPC, goes into the trailers of the response,
+:attr:`~Pyjo.Message.Pyjo_Message.trailers`, which the last chunk sends. Over
+HTTP/2 they are the last HEADERS frame of the stream, after any content,
+chunked or not.
+
+.. code-block:: python
+
+    @get('/')
+    def index(c):
+        c.res.headers.trailer = 'X-Count'
+
+        def end(c):
+            c.res.trailers.header('X-Count', '2')
+            c.write_chunk(b'')
+
+        c.write_chunk(b'Hello ', lambda c: c.write_chunk(b'World!', end))
+
+.. code-block:: text
+
+    HTTP/1.1 200 OK
+    Date: Sat, 13 Sep 2014 16:48:29 GMT
+    Trailer: X-Count
+    Transfer-Encoding: chunked
+    Server: Pyjoyment (Python)
+
+    6
+    Hello
+    6
+    World!
+    0
+    X-Count: 2
+
 Encoding
 ~~~~~~~~
 
