@@ -426,10 +426,11 @@ def parse(buffer: bytearray, max_size: int = MIN_FRAME_SIZE) -> Pyjo_HTTP2_Frame
     if len(buffer) < 9 + length:
         return None
     # One copy of a large payload, as a slice of the bytearray would be a second one, through a view that is released
-    # before the buffer shrinks, which an export of it forbids; a small one is sliced, as the view costs more than it
+    # before the buffer shrinks, which an export of it forbids, with its slice, which PyPy 8.1.1 keeps exported until its
+    # garbage collection; a small one is sliced, as the view costs more than it
     if length > 1024:
-        with memoryview(buffer) as view:
-            payload = bytes(view[9 : 9 + length])
+        with memoryview(buffer) as view, view[9 : 9 + length] as part:
+            payload = bytes(part)
     else:
         payload = bytes(buffer[9 : 9 + length])
     del buffer[: 9 + length]
