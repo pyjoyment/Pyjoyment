@@ -882,6 +882,49 @@ NetworkPolicy can let in only the namespace of the monitoring.
         path: /readyz
         port: management
 
+Metrics
+~~~~~~~
+
+An application in Kubernetes is watched through its metrics, as it is
+probed through :mod:`Pyjoyment.Plugin.Health`. :mod:`Pyjo.Metrics` keeps them
+with the API of OpenTelemetry, in ``app.metrics``, so that code written for
+``opentelemetry-api`` ports with few changes, and an exporter of a
+distribution of its own reads them, as the text format of Prometheus, which a
+scrape reads, or OTLP, which it pushes.
+
+.. literalinclude:: cookbook/metrics.py
+    :language: python
+    :caption: myapp.py
+
+The instruments are created once, and record each order with its
+attributes, as a series of its own for each combination of their values, so
+an attribute does not take a value without a bound, as the ID of an order.
+The toolkit records its own metrics too, with the semantic conventions of
+OpenTelemetry, which the dashboards of them show: the durations of the
+requests of the servers, ``http.server.request.duration``, with the pattern
+of the route rather than the path, the requests in progress, the durations
+of the requests of :mod:`Pyjo.UserAgent`, the delay of the event loop and the
+workers that are ready, as the instrumentation of :mod:`Pyjo.Metrics` lists
+them.
+
+Nothing is recorded until an exporter adds a
+:class:`~Pyjo.Metrics.Export.MetricReader`, so the instruments cost nothing in
+an application without one. The route of management above is a reader of its
+own that shows what the metrics hold:
+
+.. code-block:: console
+
+    $ curl -X POST -d '{"amount": 42}' http://127.0.0.1:3000/orders
+    {"paid":true}
+    $ curl http://127.0.0.1:3000/metrics
+    {"shop.orders":[{"attributes":{"status":"paid"},"value":1}],...}
+
+Each process has metrics of its own. On the port of management of
+:mod:`Pyjo.Server.Prefork`, a scrape reads those of the worker of
+management, with ``pyjo.server.workers.ready``, the workers of the
+application that are ready, and an exporter that pushes gives the metrics of
+each worker with an instance of the service of its own.
+
 Access log
 ~~~~~~~~~~
 

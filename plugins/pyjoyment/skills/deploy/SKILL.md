@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: Run and deploy a Pyjoyment application. Use for its servers (daemon, prefork, prethread, the zero downtime of pyjo-hot, pyjo-reload in development), their options and PYJO_* variables, the options of gunicorn translated into prefork, reverse proxies and TLS, the security headers of HSTS, CSP with its reports and nonce, and Permissions-Policy, graceful stops, the Health plugin for probes and the AccessLog plugin for the access log of the requests, the Cache-Control and the precompressed gzip, brotli and zstd variants of the static files, and the generators of a pyproject.toml, a Dockerfile, the manifests of Kubernetes and the ZIP files of AWS Lambda, and WSGI, ASGI and FastCGI servers in front of it.
+description: Run and deploy a Pyjoyment application. Use for its servers (daemon, prefork, prethread, the zero downtime of pyjo-hot, pyjo-reload in development), their options and PYJO_* variables, the options of gunicorn translated into prefork, reverse proxies and TLS, the security headers of HSTS, CSP with its reports and nonce, and Permissions-Policy, graceful stops, the Health plugin for probes, the AccessLog plugin for the access log of the requests, the metrics of app.metrics with the API of OpenTelemetry and the management port, the Cache-Control and the precompressed gzip, brotli and zstd variants of the static files, and the generators of a pyproject.toml, a Dockerfile, the manifests of Kubernetes and the ZIP files of AWS Lambda, and WSGI, ASGI and FastCGI servers in front of it.
 ---
 
 # Deployment
@@ -165,6 +165,31 @@ Apache and nginx, which a container, Kubernetes and log analyzers take:
 - The status `499` is a request whose client closed the connection before the
   response, `101` the handshake of a WebSocket, and the size of a chunked
   response is the one of its body as the server wrote it.
+
+## Metrics
+
+`app.metrics` is `Pyjo.Metrics`, with the API of OpenTelemetry, as
+`opentelemetry-api` has it: `meter = app.metrics.meter('shop')`, then
+`meter.create_counter('shop.orders', unit='{order}')` with `.add(1, {'status': 'paid'})`,
+`meter.create_histogram('shop.payment.duration', unit='s')` with `.record(0.25)`
+or `with histogram.time({'step': 'pay'}):`, and
+`meter.create_observable_gauge('shop.queue.size', callbacks=[lambda options: [Pyjo.Metrics.Observation(len(queue))]])`.
+
+- Create the instruments once, at the start of the application, not in an
+  action; an attribute takes a value with a bound, never the ID of a user or
+  the path of a request, as each combination of the values is a series.
+- Nothing is recorded until an exporter adds a
+  `Pyjo.Metrics.Export.MetricReader`; the exporter is a distribution of its
+  own, and the route of a scrape goes on the port of management, with
+  `requires(management=True)`.
+- The toolkit records `http.server.request.duration`, with `http.route`, the
+  pattern of the route rather than the path, `http.server.active_requests`,
+  `http.client.request.duration` of `Pyjo.UserAgent`, `pyjo.eventloop.delay`
+  and `pyjo.server.workers.ready`, with the semantic conventions of
+  OpenTelemetry where they have them.
+- Each process has metrics of its own: a scrape on the port of management of
+  `prefork` reads the worker of management, and an exporter that pushes gives
+  each worker with an instance of the service of its own.
 
 ## Security headers
 
@@ -341,5 +366,7 @@ PYJO_LISTEN='fcgi://127.0.0.1:9000' python app.py daemon    # FastCGI behind ngi
 - From gunicorn: https://pyjoyment.readthedocs.io/en/stable/guides/gunicorn.html
 - generate dockerfile: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Command_Author_generate_dockerfile.html
 - Rendering, precompressed static files: https://pyjoyment.readthedocs.io/en/stable/guides/rendering.html#precompressed-static-files
+- Cookbook, metrics: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#metrics
+- Pyjo.Metrics: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Metrics.html
 - Cookbook, security headers: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#security-headers
 - Pyjoyment.Plugin.SecurityHeaders: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Plugin_SecurityHeaders.html

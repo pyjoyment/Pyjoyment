@@ -64,6 +64,30 @@ with subtest('Security headers'):
         ok(option in known, f'option {option}')
     t.get_ok('/livez').status_is(200).header_is('Referrer-Policy', 'strict-origin-when-cross-origin')
 
+with subtest('Metrics'):
+    import Pyjo.Metrics
+    import Pyjo.Metrics.Export
+
+    skill = Skills.read('deploy')
+    section = re.search(r'^## Metrics\n(.*?)^## ', skill, re.M | re.S)[1]
+    # The metrics that the section names are the ones of the instrumentation of the toolkit
+    for name in re.findall(r'`((?:http|pyjo)\.[a-z_.]+)`', section):
+        like_ok(Pyjo.Metrics.__doc__, rf'``{re.escape(name)}``', f'metric {name}')
+    # The instruments of the section record to app.metrics, with a reader
+    t = Pyjo.Test.Pyjo.new(app)
+    t.app.metrics = metrics = Pyjo.Metrics.new()
+    metrics.add_reader(reader := Pyjo.Metrics.Export.MetricReader.new())
+    queue = [1, 2]
+    meter = t.app.metrics.meter('shop')
+    meter.create_counter('shop.orders', unit='{order}').add(1, {'status': 'paid'})
+    histogram = meter.create_histogram('shop.payment.duration', unit='s')
+    histogram.record(0.25)
+    with histogram.time({'step': 'pay'}):
+        pass
+    meter.create_observable_gauge('shop.queue.size', callbacks=[lambda options: [Pyjo.Metrics.Observation(len(queue))]])
+    names = {m.name for m in reader.collect().resource_metrics[0].scope_metrics[0].metrics}
+    is_deeply_ok(sorted(names), ['shop.orders', 'shop.payment.duration', 'shop.queue.size'], 'instruments')
+
 with subtest('Generators'):
     for generator in (['pyproject'], ['dockerfile', '-p', '8080'], ['kubernetes', '-i', 'myapp']):
         stdout, status = run('app.py', 'generate', *generator)
