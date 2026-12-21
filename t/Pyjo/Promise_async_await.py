@@ -268,6 +268,27 @@ with subtest('Coroutine function as a callback of a promise'):
     Pyjo.Promise.resolve('value').finally_(cleanup).then(results.append).wait()
     is_deeply_ok(results, [42, 'recovered failed 1', 'cleanup', 'value'], 'the promises of the coroutines are adopted')
 
+# Not in Mojolicious: the coroutine of a callback runs at once until it first waits, as an async sub of Mojo, so that it
+# reads what the event gives it while it is there, as a hook of after_dispatch the transaction, in the event loop of
+# every reactor
+with subtest('First step of a coroutine function as a subscriber at once'):
+    e = Pyjo.EventEmitter.new()
+    steps = []
+
+    @e.on('foo')
+    async def first(e):
+        steps.append('first')
+        await Pyjo.Promise.timer(0.01)
+        steps.append('second')
+
+    def emit(loop):
+        e.emit('foo')
+        steps.append('emitted')
+
+    Pyjo.IOLoop.next_tick(emit)
+    wait_until(lambda: 'second' in steps)
+    is_deeply_ok(steps, ['first', 'emitted', 'second'], 'first step before emit returns')
+
 with subtest('Coroutine function as a subscriber of an event'):
     e = Pyjo.EventEmitter.new()
     events = []

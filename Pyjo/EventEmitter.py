@@ -152,7 +152,7 @@ class Pyjo_EventEmitter(Pyjo.Base.object):
                     _call_hint(e, f'the callbacks of the event "{name}" get the emitter first')
                     raise
                 if res is not None:
-                    _returned(res)
+                    _returned(res, subscriber=True)
         else:
             if DEBUG:
                 warn(f'-- Emit {name} in {_name(type(self))} (0)')
@@ -529,11 +529,11 @@ def _name(cls: type) -> str:
 
 
 # Not in Mojolicious: the coroutine of a callback, which runs as a promise that nothing waits for, as an async sub of Mojo
-def _returned(value: Any, loop: 'Pyjo.IOLoop.object | None' = None) -> None:
+def _returned(value: Any, loop: 'Pyjo.IOLoop.object | None' = None, subscriber: bool = False) -> None:
     if inspect.iscoroutine(value):
         import Pyjo.Promise
 
-        Pyjo.Promise._returned(value, loop)  # pyright: ignore[reportPrivateUsage]
+        Pyjo.Promise._returned(value, loop, subscriber)  # pyright: ignore[reportPrivateUsage]
 
 
 new = Pyjo_EventEmitter.new

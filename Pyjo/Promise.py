@@ -734,13 +734,15 @@ class Pyjo_Promise(Pyjo.Base.object):
 
         return promise
 
-    def _run(self, cb: Awaitable[Any]) -> None:
+    def _run(self, cb: Awaitable[Any], subscriber: bool = False) -> None:
         coro = cast(Coroutine[Any, Any, Any], cb) if isinstance(cb, Coroutine) else _await(cb)
 
         def resolve(value: Any) -> None:
             self.resolve() if value is None else self.resolve(value)
 
-        self._cancel = self.ioloop.reactor.run_coroutine(coro, resolve, lambda e: self.reject(e))
+        reactor = self.ioloop.reactor
+        run = reactor.run_subscriber if subscriber else reactor.run_coroutine
+        self._cancel = run(coro, resolve, lambda e: self.reject(e))
 
     def _defer(self) -> None:
         if (results := self._results) is None:
@@ -869,13 +871,15 @@ def _then_cb(new: Pyjo_Promise, cb: Handler | None, method: str, results: tuple[
 # Not in Mojolicious: the coroutine that a callback returns, which is the promise of a coroutine, as a callback of Mojo
 # that is an async sub returns a promise, so that the code of a coroutine function runs wherever a callback is called,
 # and a rejection that nothing handles is reported as one of a promise
-def _returned(value: Any, ioloop: Pyjo.IOLoop.object | None = None) -> Any:
+# and a rejection that nothing handles is reported as one of a promise; the one of a subscriber of an event or of a hook
+# runs with run_subscriber of the reactor, at once until it first waits, on every reactor
+def _returned(value: Any, ioloop: Pyjo.IOLoop.object | None = None, subscriber: bool = False) -> Any:
     if not inspect.iscoroutine(value):
         return value
     promise = Pyjo_Promise.new()
     if ioloop is not None:
         promise.ioloop = ioloop
-    promise._run(value)  # pyright: ignore[reportPrivateUsage]
+    promise._run(value, subscriber)  # pyright: ignore[reportPrivateUsage]
     return promise
 
 

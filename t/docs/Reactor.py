@@ -156,6 +156,21 @@ with subtest('awaitable and coroutine'):
         'coroutine that needs asyncio',
     )
 
+with subtest('run_subscriber'):
+    reactor = Pyjo.Reactor.new()
+    steps = []
+
+    async def coro():
+        steps.append('first')
+        await reactor.awaitable(Pyjo.Promise.resolve())
+        return 'done'
+
+    got = []
+    cancel = reactor.run_subscriber(coro(), got.append, got.append)
+    is_deeply_ok(steps, ['first'], 'first step at once')
+    Pyjo.IOLoop.one_tick()
+    is_deeply_ok(got, ['done'], 'to its end')
+
 with subtest('future'):
     import concurrent.futures
 
