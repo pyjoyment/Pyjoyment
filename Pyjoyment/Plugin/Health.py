@@ -40,7 +40,18 @@ the probes of Cloud Run, the health checks of load balancers and the
     :attr:`Pyjo.IOLoop.Pyjo_IOLoop.is_stopping` of the event loop of the
     thread, :data:`Pyjo.IOLoop.singleton`, which is the one of every server of
     Pyjoyment, and its workers, tells: a client whose connection is kept alive
-    gets ``503`` with its last response.
+    gets ``503`` with its last response. In a server that has been run, as
+    :mod:`Pyjo.Server.Daemon` and the workers of :mod:`Pyjo.Server.Prefork`
+    and :mod:`Pyjo.Server.Prethread`, the check ``started`` fails until the
+    hook ``after_server_start`` of :mod:`Pyjoyment` is fulfilled in the
+    process or thread of the probe, with the checks of the application, which
+    the plugin runs there once it has started, again each second until they
+    pass, so that the server is ready only then. On the port of management of
+    :mod:`Pyjo.Server.Prefork`, the check ``workers`` fails while no worker
+    of the application is ready, as
+    :attr:`~Pyjo.Server.Prefork.Pyjo_Server_Prefork.ready` tells. The checks
+    of the server, whose names the checks of the application do not take,
+    come first, and their failures are not logged.
 
 The checks run at the same time, and a check passes unless it raises an
 exception, returns ``False``, or returns a promise, a coroutine or another
@@ -96,12 +107,16 @@ On a port of management, as ``-l 'http://*:9090?management=1'``, with
 ``management=True``, the probes are apart from the traffic of the application,
 on a port that the Ingress does not route to. With
 :mod:`Pyjo.Server.Prefork`, the worker of management answers them, so that a
-probe does not wait behind the workers of the application that are busy, and
-they tell of that worker only: a probe of liveness there answers also while
-every worker of the application hangs. An application that needs its liveness
-to see them keeps the probe of liveness on the port of the application, as
-``tcpSocket`` of Kubernetes, which connects to the port of the application,
-and ``/readyz`` on the port of management. ::
+probe does not wait behind the workers of the application that are busy. Its
+readiness tells of the workers of the application, which tell their manager
+that they are ready, with their heartbeats, and the manager tells the worker of
+management, as a worker that hangs has no heartbeat: ``/readyz`` fails with
+the check ``workers`` while none of them is ready. Its liveness tells of the
+worker of management only, and answers also while every worker of the
+application hangs, so an application that needs its liveness to see them keeps
+the probe of liveness on the port of the application, as ``tcpSocket`` of
+Kubernetes, which connects to the port of the application, and ``/readyz`` on
+the port of management. ::
 
     # The probes on the port of management of the server
     app.plugin('Health', management=True)
@@ -208,6 +223,7 @@ import Pyjoyment.Plugin
 
 import builtins
 import concurrent.futures
+import threading
 
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
@@ -219,8 +235,12 @@ if TYPE_CHECKING:
 
 type _Check = Callable[['Pyjoyment.Controller.object'], Any]
 
-# The check of readiness of the server itself, which comes before the ones of the application
+# The checks of readiness of the server itself, which come before the ones of the application, and whose failures are
+# not logged: the graceful stop, the start of the application in the process or thread, and the workers of the
+# application that are ready, on the listen socket of management of Pyjo.Server.Prefork
 SHUTDOWN = 'shutdown'
+STARTED = 'started'
+WORKERS = 'workers'
 
 # The result of a check that the query leaves out
 EXCLUDED = builtins.object()
@@ -274,6 +294,29 @@ class Pyjoyment_Plugin_Health(Pyjoyment.Plugin.object):
         }
         ready = paths['readyz']
 
+        # The server of the process or thread, which tells whether the application has started in it, and the checks of
+        # readiness once it has started, again each second until they pass, after which the server is ready
+        started = threading.local()
+
+        def after_server_start(server: Any, app: 'Pyjoyment.object') -> Pyjo.Promise.object | None:
+            started.server = server
+            if not checks:
+                return None
+            result = Pyjo.Promise.new()
+            loop = result.ioloop
+
+            def attempt(*args: Any) -> None:
+                if loop.is_stopping:
+                    return
+                c = app.build_controller()
+                promises = [_check_p(c, cb, timeout) for cb, timeout in checks.values()]
+                Pyjo.Promise.all(*promises).then(lambda *args: result.resolve(), lambda *args: loop.timer(1, attempt))
+
+            attempt()
+            return result
+
+        app.hook('after_server_start', after_server_start)
+
         condition = app.routes.conditions['management']
 
         def around_dispatch(next: Callable[[], Any], c: 'Pyjoyment.Controller.object') -> Any:
@@ -285,8 +328,9 @@ class Pyjoyment_Plugin_Health(Pyjoyment.Plugin.object):
                 return _live(c, *found)
             if ready and (route == ready or route.startswith(f'{ready}/')):
                 name = route[len(ready) + 1 :] or None
-                if name is None or name == SHUTDOWN or name in checks:
-                    return _ready(c, name, checks)
+                own = _own(c, getattr(started, 'server', None))
+                if name is None or name in own or name in checks:
+                    return _ready(c, name, checks, own)
             return next()
 
         app.hook('around_dispatch', around_dispatch)
@@ -296,10 +340,28 @@ def _live(c: 'Pyjoyment.Controller.object', endpoint: str, name: str | None) -> 
     _render(c, endpoint, name, {'ping': None})
 
 
-def _ready(c: 'Pyjoyment.Controller.object', name: str | None, checks: dict[str, tuple[_Check, float]]) -> None:
+def _own(c: 'Pyjoyment.Controller.object', server: Any) -> dict[str, str | None]:
+    # The checks of the server itself, with the reason of their failure: the graceful stop, and, for a server that has
+    # been run, the start of the application in its process or thread, and the workers of the application of
+    # Pyjo.Server.Prefork that are ready, which the worker of management knows
+    own: dict[str, str | None] = {SHUTDOWN: 'stopping gracefully' if Pyjo.IOLoop.singleton.is_stopping else None}
+    if server is None:
+        return own
+    own[STARTED] = None if server.started else 'not started'
+    if (tx := c.tx) is not None and tx.management is True and isinstance(ready := getattr(server, 'ready', None), int):
+        own[WORKERS] = None if ready else 'no worker of the application is ready'
+    return own
+
+
+def _ready(
+    c: 'Pyjoyment.Controller.object',
+    name: str | None,
+    checks: dict[str, tuple[_Check, float]],
+    own: dict[str, str | None],
+) -> None:
     # The checks of the probe in their order, which the query leaves out, each with the reason of its failure
     excluded = set(c.req.url.query.every_param('exclude')) if name is None else set[str]()
-    results: dict[str, Any] = {n: None for n in ([SHUTDOWN, *checks] if name is None else [name])}
+    results: dict[str, Any] = {n: None for n in ([*own, *checks] if name is None else [name])}
     promises: list[Pyjo.Promise.object] = []
 
     def failure(n: str) -> Callable[..., None]:
@@ -311,8 +373,8 @@ def _ready(c: 'Pyjoyment.Controller.object', name: str | None, checks: dict[str,
     for n in results:
         if n in excluded:
             results[n] = EXCLUDED
-        elif n == SHUTDOWN:
-            results[n] = 'stopping gracefully' if Pyjo.IOLoop.singleton.is_stopping else None
+        elif n in own:
+            results[n] = own[n]
         else:
             cb, timeout = checks[n]
             promises.append(_check_p(c, cb, timeout).catch(failure(n)))
@@ -371,7 +433,7 @@ def _render(c: 'Pyjoyment.Controller.object', endpoint: str, name: str | None, r
         else:
             failed = True
             lines.append(f'[-]{n} failed: reason withheld')
-            if n != SHUTDOWN:
+            if n not in (SHUTDOWN, STARTED, WORKERS):
                 c.helpers.log().warn(f'Health check "{n}" failed: {reason}')
 
     if not failed and (name is not None or c.req.url.query.param('verbose') is None):

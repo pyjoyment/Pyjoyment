@@ -647,6 +647,7 @@ backlog, as ``--liveness-probe`` of
         end
         Note over M: before_server_start,<br/>listens on the port
         M->>W: forks the workers
+        Note over W: after_server_start
         K->>W: GET /livez
         W-->>K: 200 ok
         Note over K: startup passed:<br/>liveness and readiness begin
@@ -779,12 +780,16 @@ answers ``404 Not Found`` there instead of on the port of the application.
 :mod:`Pyjo.Server.Prefork` serves the port of management with a worker of its
 own, apart from the workers of the application, so that a probe or a scrape
 does not wait behind the workers that are busy, and
-:mod:`Pyjo.Server.Prethread` with a thread of its own. The probes there tell of
-that worker only: a liveness probe on the port of management passes also
-while every worker of the application hangs, so a deployment that needs its
+:mod:`Pyjo.Server.Prethread` with a thread of its own. The workers of the
+application tell the manager that they are ready, once the hook
+``after_server_start`` is fulfilled in them, and the manager tells the worker of
+management, so that the readiness there fails with the check ``workers`` while
+none of them is ready, or has a heartbeat. The liveness there tells of that
+worker only: a liveness probe on the port of management passes also while
+every worker of the application hangs, so a deployment that needs its
 liveness to see them keeps it on the port of the application, as
-``tcpSocket``, and has the readiness probe and the metrics on the port of
-management.
+``tcpSocket``, and has the startup and readiness probes and the metrics on the
+port of management.
 
 In Kubernetes, the port of management is a named port of the container and of
 the Service of the application, which its Ingress does not route to. The
@@ -799,6 +804,10 @@ NetworkPolicy can let in only the namespace of the monitoring.
         containerPort: 8080
       - name: management
         containerPort: 9090
+    startupProbe:
+      httpGet:
+        path: /readyz
+        port: management
     livenessProbe:
       tcpSocket:
         port: http
