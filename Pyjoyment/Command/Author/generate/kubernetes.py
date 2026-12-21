@@ -12,6 +12,7 @@ Pyjoyment.Command.Author.generate.kubernetes - Kubernetes generator command
       python -m MyApp generate kubernetes --graceful-timeout 25
       python -m MyApp generate kubernetes --grace-period 30
       python -m MyApp generate kubernetes --liveness-probe 3000
+      python -m MyApp generate kubernetes --management-port 9090
       python -m MyApp generate kubernetes --shutdown-delay 10
       python -m MyApp generate kubernetes --no-dev
       python -m MyApp generate kubernetes --server prefork -- --workers 2
@@ -37,6 +38,9 @@ Pyjoyment.Command.Author.generate.kubernetes - Kubernetes generator command
           --liveness-probe <port|path>   Liveness probe on the port, or of the
                                          path, defaults to the liveness of the
                                          plugin Health, or the port without it
+          --management-port <port>       Port of management of the server, for
+                                         the probes and the metrics, a port of
+                                         the Service too
       -p, --port <port>                  Port that the server listens on,
                                          defaults to 3000
       -S, --shutdown-delay <seconds>     Time that the server of "prod" keeps
@@ -85,6 +89,17 @@ kernel accepts the connection of ``tcpSocket`` into the backlog. The startup
 probe stays the one of the liveness of the application, as a pod gets no
 requests before it has started, and the readiness probe the one of its
 readiness.
+
+``--management-port`` gives the server a port of management, a listen location
+of ``PYJO_LISTEN`` with ``management=1``, a port named ``management`` of the
+container and of the Service, which an Ingress that routes to ``http`` does
+not reach, and with ``management=True`` of :mod:`Pyjoyment.Plugin.Health`,
+which the probes of the generator take from it, the startup and the readiness
+probes there. The liveness probe stays on the port of the application, with
+``tcpSocket``, as the probes on the worker of management of
+:mod:`Pyjo.Server.Prefork` tell of that worker only. The port goes into
+``base/deployment.yaml`` and ``base/service.yaml``, which are written once, so
+a project that has them already gets it with them removed first.
 
 The overlay ``prod`` runs the image of ``--image``, which
 :mod:`Pyjoyment.Command.Author.generate.dockerfile` builds, with the
@@ -216,7 +231,13 @@ class Pyjoyment_Command_Author_generate_kubernetes(Pyjoyment.Command.object):
             'host-path': None,
             'i|image=s': None,
         }
-        more = {'liveness-probe=s': None, 'p|port=i': None, 'S|shutdown-delay=i': None, 's|server=s': None}
+        more = {
+            'liveness-probe=s': None,
+            'management-port=i': None,
+            'p|port=i': None,
+            'S|shutdown-delay=i': None,
+            's|server=s': None,
+        }
         if not (opts := getopt(arguments, {**spec, **more})):
             raise Pyjo.Exception.new(self.usage)
 
@@ -254,7 +275,20 @@ class Pyjoyment_Command_Author_generate_kubernetes(Pyjoyment.Command.object):
         lock = 'uv.lock' if project else f'{script}.lock'
         port = opts.port or 3000
 
-        base = {'liveness': liveness, 'moniker': moniker, 'name': name, 'port': port, 'probes': probes}
+        # The port of management, with the probes of the plugin Health that answers there, but the liveness on the port of
+        # the application, as the probes on the worker of management tell of that worker only
+        management: int | None = opts.management_port
+        managed = management is not None and health and bool(app.health.management())
+
+        base = {
+            'liveness': liveness,
+            'managed': managed,
+            'management': management,
+            'moniker': moniker,
+            'name': name,
+            'port': port,
+            'probes': probes,
+        }
         self.render_to_rel_file('base_kustomization', 'kubernetes/base/kustomization.yaml', base)
         self.render_to_rel_file('base_deployment', 'kubernetes/base/deployment.yaml', base)
         self.render_to_rel_file('base_service', 'kubernetes/base/service.yaml', base)
@@ -398,9 +432,17 @@ spec:
           env:
             - name: PORT
               value: "<%= port %>"
+% if management is not None:
+            - name: PYJO_LISTEN
+              value: "http://*:<%= port %>,http://*:<%= management %>?management=1"
+% end
           ports:
             - name: http
               containerPort: <%= port %>
+% if management is not None:
+            - name: management
+              containerPort: <%= management %>
+% end
 
 @@ base_probes
 # Written by "generate kubernetes" anew each time, as the application has the plugin Health or not
@@ -417,7 +459,7 @@ spec:
 % if probes:
             httpGet:
               path: <%= probes['livez'] %>
-              port: http
+              port: <%= 'management' if managed else 'http' %>
 % else:
             tcpSocket:
               port: http
@@ -432,6 +474,9 @@ spec:
 % elif liveness is not None:
             tcpSocket:
               port: <%= liveness %>
+% elif managed:
+            tcpSocket:
+              port: http
 % elif probes:
             httpGet:
               path: <%= probes['livez'] %>
@@ -444,7 +489,7 @@ spec:
 % if probes:
             httpGet:
               path: <%= probes['readyz'] %>
-              port: http
+              port: <%= 'management' if managed else 'http' %>
 % else:
             tcpSocket:
               port: http
@@ -461,6 +506,11 @@ spec:
     - name: http
       port: 80
       targetPort: http
+% if management is not None:
+    - name: management
+      port: <%= management %>
+      targetPort: management
+% end
 
 @@ prod_kustomization
 apiVersion: kustomize.config.k8s.io/v1beta1

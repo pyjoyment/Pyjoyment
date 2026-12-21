@@ -29,8 +29,9 @@
 #   h2c-envoy     the same behind Envoy, which speaks HTTP/2 to it without TLS,
 #                 also for the WebSockets, with the extended CONNECT
 #   kubernetes    generate lite-app, in the manifests of generate kubernetes,
-#                 dev with a ConfigMap, dev with --host-path and prod, on a
-#                 cluster of kind of its own
+#                 dev with a ConfigMap, dev with --host-path, prod, and dev
+#                 with prefork and a port of management, on a cluster of kind
+#                 of its own
 #
 # It needs docker, python and uv on PATH, as "mise exec --" gives them, and
 # kind and kubectl for the variant kubernetes.

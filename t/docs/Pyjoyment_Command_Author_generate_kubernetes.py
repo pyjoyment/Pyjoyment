@@ -150,6 +150,19 @@ with subtest('Synopsis'):
         'neither a port nor a path',
     )
 
+    # python -m MyApp generate kubernetes --management-port 9090
+    tmp = project()
+    generate(tmp, '--management-port', '9090')
+    like_ok(
+        read(tmp, 'base/deployment.yaml'),
+        r'- name: PYJO_LISTEN\n              value: "http://\*:3000,http://\*:9090\?management=1"',
+        'listen locations',
+    )
+    like_ok(read(tmp, 'base/deployment.yaml'), r'- name: management\n              containerPort: 9090', 'port')
+    like_ok(
+        read(tmp, 'base/service.yaml'), r'- name: management\n      port: 9090\n      targetPort: management', 'Service'
+    )
+
     # python -m MyApp generate kubernetes --shutdown-delay 10
     tmp = project()
     generate(tmp, '--shutdown-delay', '10')
@@ -243,6 +256,27 @@ with subtest('Description'):
         r'readinessProbe:\n            httpGet:\n              path: /readyz',
         'readiness',
     )
+
+    # The port of management, with the startup and the readiness of the plugin there, and the liveness on the port of the
+    # application
+    application, other = Pyjoyment.new(), application
+    application.plugin('Health', management=True)
+    kubernetes, before = Pyjoyment.Command.Author.generate.kubernetes.new(app=application), kubernetes
+    managed = project()
+    generate(managed, '--management-port', '9090')
+    probes = read(managed, 'base/probes.yaml')
+    like_ok(
+        probes,
+        r'startupProbe:\n            httpGet:\n              path: /livez\n              port: management',
+        'startup',
+    )
+    like_ok(probes, r'livenessProbe:\n            tcpSocket:\n              port: http', 'liveness')
+    like_ok(
+        probes,
+        r'readinessProbe:\n            httpGet:\n              path: /readyz\n              port: management',
+        'readiness',
+    )
+    application, kubernetes = other, before
 
     # prod, in the operating mode production, on the image of the name of the application
     like_ok(read(tmp, 'base/deployment.yaml'), r'image: pyjoyment\n          imagePullPolicy: IfNotPresent', 'image')
@@ -338,7 +372,17 @@ with subtest('Kustomize'):
     kubernetes = Pyjoyment.Command.Author.generate.kubernetes.new(app=application)
     tmp = project()
     tmp.child('MyApp').make_path().child('__init__.py').spew('pass\n')
-    generate(tmp, '--image', 'ghcr.io/me/myapp:1.0', '--liveness-probe', '3000', '--grace-period', '30')
+    generate(
+        tmp,
+        '--image',
+        'ghcr.io/me/myapp:1.0',
+        '--liveness-probe',
+        '3000',
+        '--grace-period',
+        '30',
+        '--management-port',
+        '9090',
+    )
     for overlay in ('dev', 'prod'):
         command = [str(kubectl), 'kustomize', tmp.child('kubernetes', overlay).to_str()]
         result = subprocess.run(command, capture_output=True, text=True)
@@ -347,6 +391,7 @@ with subtest('Kustomize'):
     like_ok(result.stdout, r'image: ghcr\.io/me/myapp:1\.0', 'image of prod')
     like_ok(result.stdout, r'livenessProbe:\n          tcpSocket:\n            port: 3000\n', 'liveness on the port')
     like_ok(result.stdout, r'terminationGracePeriodSeconds: 30\n', 'grace period')
+    like_ok(result.stdout, r'- containerPort: 9090\n          name: management', 'port of management')
     result = subprocess.run(
         [str(kubectl), 'kustomize', tmp.child('kubernetes', 'dev').to_str()], capture_output=True, text=True
     )

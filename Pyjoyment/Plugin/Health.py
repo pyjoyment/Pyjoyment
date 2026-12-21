@@ -174,6 +174,14 @@ Helpers
     Add a check of readiness, with a timeout of its own, or replace the
     check of the name, as a plugin that connects to a service does.
 
+``health.management`` ::
+
+    management = c.health.management()
+
+    The value of the option ``management``, as
+    :mod:`Pyjoyment.Command.Author.generate.kubernetes` takes it for the port
+    of the probes.
+
 ``health.path`` ::
 
     path = c.health.path('livez')
@@ -240,13 +248,21 @@ class Pyjoyment_Plugin_Health(Pyjoyment.Plugin.object):
             endpoint: conf.get(endpoint, f'/{endpoint}') for endpoint in ('livez', 'readyz', 'healthz')
         }
 
+        # The probes on the management port, with the condition management of the routes, or by default where the
+        # application answers, not on a listen socket of management
+        management: Any = conf.get('management', False)
+
         def check(c: 'Pyjoyment.Controller.object', name: str, cb: _Check, timeout: float | None = None) -> None:
             checks[name] = (cb, timeout if timeout is not None else default)
 
         def path(c: 'Pyjoyment.Controller.object', endpoint: str) -> str | None:
             return paths.get(endpoint)
 
+        def managed(c: 'Pyjoyment.Controller.object') -> Any:
+            return management
+
         app.helper('health.check', check)
+        app.helper('health.management', managed)
         app.helper('health.path', path)
 
         # The endpoints and the checks of their own, as Kubernetes has them
@@ -258,9 +274,6 @@ class Pyjoyment_Plugin_Health(Pyjoyment.Plugin.object):
         }
         ready = paths['readyz']
 
-        # The probes on the management port, with the condition management of the routes, or by default where the
-        # application answers, not on a listen socket of management
-        management = conf.get('management', False)
         condition = app.routes.conditions['management']
 
         def around_dispatch(next: Callable[[], Any], c: 'Pyjoyment.Controller.object') -> Any:

@@ -315,8 +315,11 @@ of `generate kubernetes` on a cluster of kind of its own, with a kubeconfig of
 its own, which the node of `KIND_NODE_IMAGE` of the workflow mounts the
 temporary directory of: `dev` with the application in
 a ConfigMap and a change of it in a new one, `dev` with `--host-path` reloaded
-when the script changes, and `prod` on the image of `generate dockerfile`,
-loaded with `kind load`, rolled out again without a failed request. The
+when the script changes, `prod` on the image of `generate dockerfile`,
+loaded with `kind load`, rolled out again without a failed request, and `dev`
+with `prefork` and `--management-port`, whose worker of management answers
+the probes of `Health` on the port of management of the Service, where the
+port of the application has no `/readyz`. The
 script of `dev` takes the wheel of the checkout from `/wheel`, which an overlay
 of the test mounts over the one of `dev`, as the ConfigMap has the
 application, not its dependencies, which uv installs in the pod. CI installs
