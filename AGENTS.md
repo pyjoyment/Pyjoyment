@@ -276,6 +276,23 @@ protocol, and `Pyjo.IOLoop.Messages`, `Pyjo.Server.Stdio` and `serve` of
 `Pyjo.JSON.RPC` carry the messages on it. How they do it, and why, is the
 skill `stdio-protocols`, in `.claude/skills/stdio-protocols/SKILL.md`.
 
+## Metrics
+
+`Pyjo.Metrics` is the API of OpenTelemetry in the core, and
+`Pyjo.Metrics.Export` the data model of its SDK, which a `MetricReader`
+collects: the backends, as the text format of Prometheus or OTLP, are
+distributions of their own, as they change on their own and need libraries.
+The instrumentation of the toolkit records to `app.metrics` or `ua.metrics`,
+`Pyjo.Metrics.singleton` by default, with the semantic conventions of
+OpenTelemetry where they have them, and checks `metrics.recording` before it
+does any work, so that an application without a reader pays a check of a
+list: a new instrumentation does the same, and takes the moments of a
+transaction from `tx.times` rather than a clock of its own. An attribute
+takes values with a bound only, as `tx.route`, the pattern of the route,
+rather than the path. Each process has a state of its own, so the metrics of
+the workers of `Pyjo.Server.Prefork` are not summed, and those of its manager
+are not read.
+
 ## Distributions of Their Own
 
 What needs a dependency is a distribution of its own, never a part of
