@@ -345,6 +345,9 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
             loop.next_tick(heartbeat)
             loop.recurring(self.heartbeat_interval, heartbeat)
 
+            # The delay of the event loop of the thread
+            worker._delay(loop)
+
             # The manager stops the worker with a byte, gracefully, after the delay of the graceful shutdown, or
             # immediately, also when it is gone
             immediate = False

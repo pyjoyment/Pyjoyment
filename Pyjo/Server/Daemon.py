@@ -124,6 +124,7 @@ import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.IOLoop.Stream
 import Pyjo.IOLoop.TLS
+import Pyjo.Metrics
 import Pyjo.Reactor
 import Pyjo.Server
 import Pyjo.Server.FastCGI
@@ -134,7 +135,7 @@ import Pyjo.Transaction.WebSocket
 import Pyjo.URL
 
 from Pyjo.String.Unicode import split
-from Pyjo.Util import term_escape, warn
+from Pyjo.Util import steady_time, term_escape, warn
 from Pyjo.WebSocket import server_handshake
 
 import atexit
@@ -598,9 +599,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
         Run server and wait for the signals ``INT``, ``TERM`` and ``QUIT``.
         """
-        # Make sure the event loop can be stopped in regular intervals
+        # Make sure the event loop can be stopped in regular intervals, which also measure its delay
         loop = self.ioloop
-        interval = loop.recurring(1, lambda loop: None)
+        interval = self._delay(loop)
         graceful = immediate = False
 
         # Unlike Mojolicious: INT and TERM stop the event loop gracefully, as Docker and Kubernetes stop the server with
@@ -674,6 +675,32 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             loop.remove(interval)
             loop.unsubscribe('finish', finished)
             self.max_requests = max_requests
+
+    # Not in Mojolicious: the delay of the event loop, by how late a timer of a second comes, while an exporter reads the
+    # metrics, as a callback that blocks delays every other one
+    def _delay(self, loop: Pyjo.IOLoop.object) -> str:
+        metrics = getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton
+        last = steady_time()
+        histogram: list[Pyjo.Metrics.Histogram] = []
+
+        def tick(loop: Pyjo.IOLoop.object) -> None:
+            nonlocal last
+            now, then = steady_time(), last
+            last = now
+            if not metrics.recording:
+                return
+            if not histogram:
+                histogram.append(
+                    metrics.meter('Pyjo.IOLoop').create_histogram(
+                        'pyjo.eventloop.delay',
+                        unit='s',
+                        description='Delay of a timer of the event loop of a second.',
+                        explicit_bucket_boundaries_advisory=_DELAY_BOUNDARIES,
+                    )
+                )
+            histogram[0].record(max(0.0, now - then - 1))
+
+        return loop.recurring(1, tick)
 
     # Not in Mojolicious: the start of the server, which the application learns as it learns its end, and after which the
     # server is ready, once the promise of the application is fulfilled
@@ -1182,6 +1209,9 @@ _DAEMONS: 'weakref.WeakSet[Pyjo_Server_Daemon]' = weakref.WeakSet()
 
 # Not in Mojolicious: Windows has no QUIT, of Ctrl-\ in a terminal, and BREAK of Ctrl-Break takes its place in a console
 _QUIT = signal.SIGBREAK if sys.platform == 'win32' else signal.SIGQUIT
+
+# Not in Mojolicious: the buckets of the delay of the event loop, in seconds
+_DELAY_BOUNDARIES: tuple[float, ...] = (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
 
 @atexit.register

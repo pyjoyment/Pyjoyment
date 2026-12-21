@@ -218,6 +218,7 @@ Classes
 
 import Pyjo.Exception
 import Pyjo.File
+import Pyjo.Metrics
 import Pyjo.Server.Daemon
 
 import os
@@ -631,6 +632,18 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
 
         loop.reactor.io(received, read).watch(received, True, False)
 
+        # The workers of the application that are ready, in the metrics of the worker of management, which a scrape reads
+        def observe(options: Pyjo.Metrics.CallbackOptions) -> list[Pyjo.Metrics.Observation]:
+            return [Pyjo.Metrics.Observation(server.ready)] if (server := ref()) is not None else []
+
+        metrics = getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton
+        metrics.meter('Pyjo.Server.Prefork').create_observable_gauge(
+            'pyjo.server.workers.ready',
+            callbacks=[observe],
+            unit='{worker}',
+            description='Number of the workers of the application that are ready.',
+        )
+
     def _manage(self) -> None:
         # Not in Mojolicious: the delay of a graceful shutdown, which the workers are told, also the ones that start in it
         if (delayed := self._delayed) is not None and not self._finished:
@@ -890,6 +903,9 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
 
             loop.next_tick(heartbeat)
             loop.recurring(self.heartbeat_interval, heartbeat)
+
+            # Not in Mojolicious: the delay of the event loop of the worker
+            self._delay(loop)
 
             # Clean worker environment
             for name in (signal.SIGCHLD, signal.SIGTTIN, signal.SIGTTOU):

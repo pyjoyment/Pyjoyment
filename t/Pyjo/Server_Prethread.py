@@ -581,6 +581,8 @@ with subtest('Thread of management'):
     prethread.app.log.unsubscribe('message', cb)
 
 with subtest('Threads that are ready'):
+    import Pyjo.Metrics
+    import Pyjo.Metrics.Export
     import Pyjo.Promise
     import Pyjoyment
 
@@ -596,6 +598,23 @@ with subtest('Threads that are ready'):
         return promise.then(lambda *args: promise.ioloop.remove(timer))
 
     app.routes.get('/ready').requires(management=True).to(cb=lambda c: c.render(text=str(local.server.ready)))
+
+    # The gauge of the workers that are ready, in the metrics of the worker of management
+    reader = Pyjo.Metrics.Export.MetricReader.new()
+    app.metrics = Pyjo.Metrics.new().add_reader(reader)
+
+    def gauge(c):
+        points = [
+            p.value
+            for rm in reader.collect().resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+            if m.name == 'pyjo.server.workers.ready'
+            for p in m.data.data_points
+        ]
+        c.render(text=str(points))
+
+    app.routes.get('/gauge').requires(management=True).to(cb=gauge)
     listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
     prethread = Pyjo.Server.Prethread.new(
         app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prethread.pid'), workers=2
@@ -611,16 +630,18 @@ with subtest('Threads that are ready'):
         management = prethread.ports()[1]
         with Pyjo.UserAgent.new() as ua:
             told = ua.get(f'http://127.0.0.1:{management}/ready').res.text
-        if 'before' not in got:
-            got['before'] = (told, prethread.ready)
-            gate.touch()
-        elif told == '2':
-            got['after'] = (told, prethread.ready)
-            signal.raise_signal(signal.SIGTERM)
+            if 'before' not in got:
+                got['before'] = (told, prethread.ready)
+                gate.touch()
+            elif told == '2':
+                got['after'] = (told, prethread.ready)
+                got['gauge'] = ua.get(f'http://127.0.0.1:{management}/gauge').res.text
+                signal.raise_signal(signal.SIGTERM)
 
     prethread.run()
     is_deeply_ok(got['before'], ('0', 0), 'no thread is ready')
     is_deeply_ok(got['after'], ('2', 2), 'the threads of the application are ready')
+    is_ok(got['gauge'], '[2]', 'in the metrics of the worker of management')
     is_ok(len(ready), 3, 'each thread has told that it is ready')
 
 done_testing()
