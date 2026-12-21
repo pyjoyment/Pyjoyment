@@ -217,6 +217,11 @@ kubectl apply -k kubernetes/prod
   what the shutdown delay and 5 seconds leave, 20 seconds, and
   `--liveness-probe 8080` puts the liveness probe on `tcpSocket` of the port,
   for workers of `-c 1`.
+  `--management-port 9090` adds a port of management to the container and the
+  Service, with `PYJO_LISTEN`, and with `plugin('Health', management=True)`
+  the startup and readiness probes there, and the liveness on `tcpSocket` of
+  the port of the application; an existing `base/deployment.yaml` and
+  `base/service.yaml` are written once, so remove them first.
 - On AWS Lambda the script ends with `handler = app.start()`: the runtime of
   Python calls `app.handler`, and a custom runtime runs the script itself.
 - The public layers of

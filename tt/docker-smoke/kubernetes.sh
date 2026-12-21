@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # A script of generate lite-app, with its plugin Health, in the manifests of
 # generate kubernetes, on a cluster of kind of its own: dev with the
-# application in a ConfigMap, dev with --host-path and prod on the image of
-# generate dockerfile, each in a namespace of its own. The wheel of the
+# application in a ConfigMap, dev with --host-path, prod on the image of
+# generate dockerfile, and dev with prefork and a port of management, each in a
+# namespace of its own. The wheel of the
 # checkout is larger than a ConfigMap holds, so the script of dev takes it from
 # /wheel, which an overlay of the test mounts over the one of dev. kind and
 # kubectl come from PATH, and KIND_NODE_IMAGE names the image of the node.
@@ -19,7 +20,7 @@ kube=(kubectl --context "kind-${cluster}")
 extra_cleanup() {
   if [[ ${status} -ne 0 ]] && [[ -f ${KUBECONFIG} ]]; then
     local ns
-    for ns in dev host-path prod; do
+    for ns in dev host-path prod management; do
       echo "--- ${ns}"
       "${kube[@]}" --namespace "${ns}" get all 2>&1 || true
       "${kube[@]}" --namespace "${ns}" logs --all-containers --prefix --selector app.kubernetes.io/name=myapp 2>&1 || true
@@ -56,6 +57,18 @@ page_has() {
   fail "page of ${ns}: ${text}"
 }
 
+# The status of a URL, requested from the pod of the namespace, in status
+status_of() {
+  local ns=$1 url=$2
+  status=$("${kube[@]}" --namespace "${ns}" exec deploy/myapp --container myapp -- python -c "
+import urllib.error, urllib.request
+try:
+    print(urllib.request.urlopen('${url}', timeout=10).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+" 2>/dev/null)
+}
+
 rollout() {
   local ns=$1
   "${kube[@]}" --namespace "${ns}" rollout status deploy/myapp --timeout 300s >/dev/null || fail "rollout in ${ns}"
@@ -84,14 +97,15 @@ done
 grep -q 'exec /uv/venv/bin/python myapp.py daemon"' kubernetes/dev/deployment.yaml || fail "daemon of dev"
 ok "generated"
 
-# An overlay of the test over the one of dev, which mounts the wheel in /wheel
+# An overlay of the test over the one of dev of a project, which mounts the
+# wheel in /wheel
 overlay() {
   mkdir -p "${work}/$1"
   cat >"${work}/$1/kustomization.yaml" <<EOF
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../dev/kubernetes/dev
+  - ../${2:-dev}/kubernetes/dev
 patches:
   - path: wheel.yaml
 EOF
@@ -128,7 +142,7 @@ EOF
 kind create cluster --name "${cluster}" --config "${work}/kind.yaml" ${KIND_NODE_IMAGE:+--image "${KIND_NODE_IMAGE}"} \
   --wait 5m --quiet
 kind load docker-image "${name}" --name "${cluster}" >/dev/null
-for ns in dev host-path prod; do
+for ns in dev host-path prod management; do
   "${kube[@]}" create namespace "${ns}" >/dev/null
 done
 ok "cluster"
@@ -191,3 +205,22 @@ rollout prod
 result=$("${kube[@]}" --namespace prod logs pod/requests | tail -n 1)
 [[ ${result} =~ ^ok=[1-9][0-9]*\ failed=0$ ]] || fail "requests while it rolls out: ${result}"
 ok "prod rolled out without a failed request: ${result}"
+
+# The port of management: dev with prefork, whose worker of management answers
+# the probes of the plugin Health on the port of management of the Service,
+# apart from the page of the application, in a namespace of its own
+mkdir "${work}/management"
+cd "${work}/management"
+generate_app "/wheel/${wheel}"
+perl -pi -e 's/^plugin\(\x27Health\x27\)$/plugin(\x27Health\x27, management=True)/' myapp.py
+python myapp.py generate kubernetes --management-port 9090 --server prefork >/dev/null
+grep -q 'port: management' kubernetes/base/probes.yaml || fail "probes on the port of management"
+overlay dev-management management
+"${kube[@]}" --namespace management apply --kustomize "${work}/dev-management" >/dev/null
+rollout management
+page_has management "${welcome}"
+status_of management http://myapp:9090/readyz
+[[ ${status} == 200 ]] || fail "readiness on the port of management: ${status}"
+status_of management http://myapp/readyz
+[[ ${status} == 404 ]] || fail "no readiness on the port of the application: ${status}"
+ok "port of management"

@@ -152,6 +152,13 @@ with subtest('health.check'):
         '[+]shutdown ok\n[+]db ok\n[+]search ok\nreadyz check passed\n'
     )
 
+with subtest('health.management'):
+    app = application()
+    app.plugin('Health', management=True)
+    c = app.build_controller()
+    management = c.health.management()
+    is_ok(management, True, 'right value')
+
 with subtest('health.path'):
     app = application()
     app.plugin('Health')
