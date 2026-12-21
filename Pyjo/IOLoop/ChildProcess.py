@@ -49,8 +49,11 @@ The child of a fork leaves the processes of its parent to it: it closes its
 copies of their pipes, and neither reaps them nor emits their events, which
 the parent does.
 
-The reactor watches pipes on POSIX systems, not on Windows, where
-:meth:`~Pyjo_IOLoop_ChildProcess.spawn` emits the event ``error``.
+The reactors of Windows watch sockets only, as :func:`select.select` of
+Windows does, so a thread copies each pipe of a process there to a socket
+pair, whose other end is the stream that the reactor reads or writes. A
+process of Windows has no signals of POSIX: :meth:`~Pyjo_IOLoop_ChildProcess.kill`
+terminates it, with the exit code ``1``.
 
 Events
 ------
@@ -116,7 +119,6 @@ Classes
 """
 
 import Pyjo.EventEmitter
-import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.IOLoop.Stream
 import Pyjo.Reactor
@@ -124,11 +126,14 @@ import Pyjo.Reactor
 import atexit
 import os
 import signal as signals
+import socket
 import subprocess
+import sys
+import threading
 import weakref
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Self
+from typing import IO, Any, Literal, Self
 
 
 # The child processes that have not closed yet, with the process that started them, which the end of the interpreter
@@ -140,6 +145,120 @@ _running: dict['Pyjo_IOLoop_ChildProcess', int] = {}
 
 # The delay of the next check for the end of a process, which grows to the longest one
 _DELAYS = (0, 0.01, 0.02, 0.05, 0.1)
+
+# What a standard stream of a process is, as stdio of Node.js
+type Stdio = Literal['pipe', 'inherit', 'ignore']
+
+_STDIO: dict[str, int | None] = {'pipe': subprocess.PIPE, 'inherit': None, 'ignore': subprocess.DEVNULL}
+
+
+# The standard input, output and error of a process for Popen, of one value for all of them or of three
+def _stdio(stdio: Stdio | Sequence[Stdio]) -> tuple[int | None, int | None, int | None]:
+    values = [stdio] * 3 if isinstance(stdio, str) else list(stdio)
+    if len(values) != 3 or any(value not in _STDIO for value in values):
+        raise ValueError(f'stdio is pipe, inherit or ignore, or three of them, not {stdio!r}')
+    stdin, stdout, stderr = (_STDIO[value] for value in values)
+    return stdin, stdout, stderr
+
+
+# A pipe of a process that the reactor watches itself, as on POSIX
+def _nonblocking(pipe: IO[bytes]) -> IO[bytes]:
+    os.set_blocking(pipe.fileno(), False)
+    return pipe
+
+
+# Not in Node.js: the reactors of Windows watch sockets only, as select of Windows does, so a thread copies the output or
+# the error of a process to a socket pair, whose other end the reactor reads, and closes it at the end of the pipe
+def _output_socket(pipe: IO[bytes]) -> socket.socket:
+    ours, theirs = socket.socketpair()
+    ours.setblocking(False)
+
+    def copy() -> None:
+        try:
+            while data := pipe.read(65536):
+                theirs.sendall(data)
+        except OSError:
+            pass
+        finally:
+            theirs.close()
+            pipe.close()
+
+    threading.Thread(target=copy, name='Pyjo.IOLoop.ChildProcess output', daemon=True).start()
+    return ours
+
+
+# Not in Node.js: the input of a process of Windows, which a thread copies from a socket pair, whose other end the reactor
+# writes, and closes once the reactor has closed its end, or once the process has closed its own
+def _input_socket(pipe: IO[bytes]) -> socket.socket:
+    ours, theirs = socket.socketpair()
+    ours.setblocking(False)
+
+    def copy() -> None:
+        try:
+            while data := theirs.recv(65536):
+                pipe.write(data)
+        except OSError:
+            pass
+        finally:
+            pipe.close()
+            theirs.close()
+
+    threading.Thread(target=copy, name='Pyjo.IOLoop.ChildProcess input', daemon=True).start()
+    return ours
+
+
+# Not in Node.js: Windows has no process group that a signal kills, and a job, which the processes that a process starts
+# join, terminates them with it, also when it has ended before them, as a process group does elsewhere; a detached
+# process starts suspended, so that a process that it starts at once joins the job too
+_NEW_PROCESS_GROUP = 0x00000200
+_SUSPENDED = 0x00000004
+
+if sys.platform == 'win32':
+    import ctypes
+
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    _kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    _kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+    # NtResumeProcess resumes the threads of a process, its one thread of a process that starts suspended, as
+    # psutil.Process.resume does on Windows
+    _ntdll = ctypes.WinDLL('ntdll')
+    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+    _ntdll.NtResumeProcess.restype = ctypes.c_long
+
+    # PROCESS_SET_QUOTA and PROCESS_TERMINATE, which AssignProcessToJobObject needs, and PROCESS_SUSPEND_RESUME
+    _ASSIGN = 0x0100 | 0x0001
+    _RESUME = 0x0800
+
+
+def _job(pid: int) -> int | None:
+    if sys.platform != 'win32' or not (job := _kernel32.CreateJobObjectW(None, None)):
+        return None
+    process = _kernel32.OpenProcess(_ASSIGN, False, pid)
+    assigned = bool(process) and bool(_kernel32.AssignProcessToJobObject(job, process))
+    if process:
+        _kernel32.CloseHandle(process)
+    if not assigned:
+        _kernel32.CloseHandle(job)
+        return None
+    return job
+
+
+def _resume(pid: int) -> bool:
+    if sys.platform != 'win32':
+        return True
+    if not (process := _kernel32.OpenProcess(_RESUME, False, pid)):
+        return False
+    resumed = _ntdll.NtResumeProcess(process) >= 0
+    _kernel32.CloseHandle(process)
+    return resumed
 
 
 class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
@@ -161,6 +280,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         self._check = 0
         self._detached = False
         self._ended = 0
+        self._job: int | None = None
+        self._outputs = 0
         self._exit_code: int | None = None
         self._process: subprocess.Popen[bytes] | None = None
         self._reactor: weakref.ref[Pyjo.Reactor.object] | None = None
@@ -231,7 +352,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
             stream = child.stderr
 
         :mod:`Pyjo.IOLoop.Stream` object of the standard error of the process,
-        which the reactor reads without an inactivity timeout.
+        which the reactor reads without an inactivity timeout, or ``None``
+        when it is not a pipe of ``stdio`` of :meth:`spawn`.
         """
         return self._stderr
 
@@ -245,7 +367,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         which the reactor writes without an inactivity timeout, and which ends
         with :meth:`~Pyjo.IOLoop.Stream.Pyjo_IOLoop_Stream.close_gracefully`.
         It closes once the process closes its end, so that a write that fails
-        is no error.
+        is no error. ``None`` when it is not a pipe of ``stdio`` of
+        :meth:`spawn`.
         """
         return self._stdin
 
@@ -256,7 +379,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
             stream = child.stdout
 
         :mod:`Pyjo.IOLoop.Stream` object of the standard output of the
-        process, which the reactor reads without an inactivity timeout. ::
+        process, which the reactor reads without an inactivity timeout, or
+        ``None`` when it is not a pipe of ``stdio`` of :meth:`spawn`. ::
 
             # Kill a process that has been quiet for 60 seconds
             child.stdout.timeout = 60
@@ -272,10 +396,21 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
 
         Send a signal to the process, ``SIGTERM`` by default, if it is still
         running, or to the processes of its group, which it may have started,
-        when it has been spawned ``detached``, while any of them runs.
+        when it has been spawned ``detached``, while any of them runs. On
+        Windows, it terminates the process, or the processes of its job when
+        it has been spawned ``detached``, whatever the signal.
         """
         if (process := self._process) is None:
             return False
+        # Not in Node.js: the job of a process of Windows, which TerminateJobObject terminates with the processes that it
+        # has started
+        if sys.platform == 'win32':
+            if self._job is not None and _kernel32.TerminateJobObject(self._job, 1):
+                return True
+            if process.poll() is not None:
+                return False
+            process.kill()
+            return True
         if self._detached:
             try:
                 os.killpg(process.pid, signal)
@@ -329,8 +464,9 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         self.once('close', close)
         self.once('error', error)
         self.spawn(args, **options)
-        if (stdout := self._stdout) is not None and (stderr := self._stderr) is not None:
+        if (stdout := self._stdout) is not None:
             stdout.on('read', output)
+        if (stderr := self._stderr) is not None:
             stderr.on('read', errors)
         if (stdin := self._stdin) is not None:
             stdin.write(input).close_gracefully()
@@ -343,12 +479,14 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         cwd: str | bytes | os.PathLike[str] | None = None,
         detached: bool = False,
         env: Mapping[str, str] | Mapping[bytes, bytes] | None = None,
+        stdio: Stdio | Sequence[Stdio] = 'pipe',
     ) -> Self:
         """::
 
             child = child.spawn(['ls', '-l'])
             child = child.spawn(['php-cgi', 'index.php'], cwd='/var/www', env={'REDIRECT_STATUS': '200'})
             child = child.spawn(['make', 'all'], detached=True)
+            child = child.spawn(['python', 't/test.py'], stdio=['inherit', 'pipe', 'inherit'])
 
         Run a program, the first of ``args``, with the others as its
         arguments, in the directory ``cwd`` and with the environment ``env``,
@@ -360,44 +498,62 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         emitted in the next tick of the reactor, so that the ones that are
         subscribed after the call get them too, and the output and the error
         are read from the event ``spawn`` on.
+
+        ``stdio``, as ``stdio`` of Node.js, is what the standard input, output
+        and error of the process are, one for all of them or a sequence of
+        three: ``'pipe'``, a pipe of :attr:`stdin`, :attr:`stdout` or
+        :attr:`stderr`, by default, ``'inherit'``, the one of this process, as
+        a terminal, and ``'ignore'``, ``os.devnull``. The process closes once
+        it has exited and the ones of its output and its error that are pipes
+        have ended.
         """
         reactor = self.reactor
-        if os.name == 'nt':
-            return self._later('error', Pyjo.Exception.new('Child processes need pipes that the reactor watches'))
+        stdin_, stdout_, stderr_ = _stdio(stdio)
+        windows = sys.platform == 'win32'
+        # Not in Node.js: a process of Windows that is detached starts suspended in a process group of its own, which
+        # Ctrl-C of the console does not reach, and joins a job before it runs, so that a process that it starts at once
+        # joins the job too; Windows has no sessions
         try:
             self._process = process = subprocess.Popen(
                 args,
                 bufsize=0,
                 cwd=cwd,
                 env=env,
-                start_new_session=detached,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                start_new_session=detached and not windows,
+                creationflags=_NEW_PROCESS_GROUP | _SUSPENDED if windows and detached else 0,
+                stdin=stdin_,
+                stdout=stdout_,
+                stderr=stderr_,
             )
         except OSError as e:
             return self._later('error', e)
+        if windows and detached:
+            self._job = _job(process.pid)
+            if not _resume(process.pid):
+                self.kill()
         self._detached = detached
         _running[self] = os.getpid()
         _register()
-        assert process.stdin is not None and process.stdout is not None and process.stderr is not None
 
-        # The output and the error, until their end, which the end of the process usually is, read from the event
-        # spawn on
+        # The output and the error that are pipes, until their end, which the end of the process usually is, read from
+        # the event spawn on
+        self._outputs = 0
         for name, handle in (('_stdout', process.stdout), ('_stderr', process.stderr)):
-            os.set_blocking(handle.fileno(), False)
-            stream = _Output(handle)
+            if handle is None:
+                continue
+            stream = _Output(_output_socket(handle) if windows else _nonblocking(handle))
             stream.reactor = reactor
             stream.timeout = 0
             stream.on('close', self._closed)
             setattr(self, name, stream)
+            self._outputs += 1
 
         # The input, which the reactor writes without reading
-        os.set_blocking(process.stdin.fileno(), False)
-        self._stdin = stdin = _Input(process.stdin)
-        stdin.reactor = reactor
-        stdin.timeout = 0
-        stdin.start()
+        if process.stdin is not None:
+            self._stdin = stdin = _Input(_input_socket(process.stdin) if windows else _nonblocking(process.stdin))
+            stdin.reactor = reactor
+            stdin.timeout = 0
+            stdin.start()
 
         self._wait(_DELAYS[-1])
         ref = weakref.ref(self)
@@ -420,7 +576,7 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         if (process := self._process) is None:
             return
         self._ended += 1
-        if self._ended < 2:
+        if self._ended < self._outputs:
             return
         if process.returncode is not None:
             return self._emit_close()
@@ -446,7 +602,13 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
 
     def _emit_close(self) -> None:
         _running.pop(self, None)
+        self._close_job()
         self.emit('close', self._exit_code, self._signal_code)
+
+    def _close_job(self) -> None:
+        if sys.platform == 'win32' and (job := self._job) is not None:
+            self._job = None
+            _kernel32.CloseHandle(job)
 
     def _later(self, name: str, *args: Any) -> Self:
         ref = weakref.ref(self)
@@ -475,7 +637,7 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         else:
             self._exit_code = code
         self.emit('exit', self._exit_code, self._signal_code)
-        if self._ended >= 2:
+        if self._ended >= self._outputs:
             self._emit_close()
 
     def _wait(self, after: float) -> None:
@@ -524,7 +686,9 @@ class _Input(Pyjo.IOLoop.Stream.object):
         handle = self._handle
         if len(self._buffer):
             try:
-                written = os.write(handle.fileno(), self._buffer)
+                written = (
+                    handle.send(self._buffer) if hasattr(handle, 'send') else os.write(handle.fileno(), self._buffer)
+                )
             except (BlockingIOError, InterruptedError):
                 return
 
@@ -578,8 +742,10 @@ def _kill() -> None:
         if owner != pid or (process := child._process) is None:  # pyright: ignore[reportPrivateUsage]
             continue
         if process.poll() is None:
-            child.kill(signals.SIGKILL)
+            # Windows has no SIGKILL, and kill terminates the process all the same
+            child.kill() if sys.platform == 'win32' else child.kill(signals.SIGKILL)
         process.wait()
+        child._close_job()  # pyright: ignore[reportPrivateUsage]
         for stream in (child.stdin, child.stdout, child.stderr):
             if stream is not None:
                 stream.close()

@@ -18,7 +18,7 @@ import time
 
 
 if os.name == 'nt':
-    plan(skip_all='CGI applications need pipes that the event loop watches, which Windows does not have')
+    plan(skip_all='the CGI programs of the tests are scripts with a shebang, which Windows does not run')
 
 # The programs of the tests, with the Python of the test, in a temporary directory, as a test writes nothing into t
 tmp = Pyjo.File.tempdir()
