@@ -135,7 +135,7 @@ import Pyjo.Transaction.HTTP
 import Pyjo.WebSocket
 
 from Pyjo.JSON import encode_json, j
-from Pyjo.Util import decode, encode, trim
+from Pyjo.Util import decode, encode, steady_time, trim
 from Pyjo.WebSocket import WS_BINARY, WS_CLOSE, WS_PING, WS_PONG, WS_TEXT, Frame
 
 import builtins
@@ -302,6 +302,8 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         Same as :meth:`Pyjo.Transaction.Pyjo_Transaction.completed`, but also
         indicates that all transaction data has been sent.
         """
+        # Not in Mojolicious: the end of the times of the WebSocket, which has times of its own next to the handshake's
+        self.times.setdefault('finish', steady_time())
         self.completed()
         args = list(self._close) if self._close else [1006]
         return self.emit('finish', *(args if len(args) > 1 else [*args, None]))

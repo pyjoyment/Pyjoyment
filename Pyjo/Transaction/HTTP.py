@@ -104,7 +104,7 @@ import Pyjo.Message
 import Pyjo.Message.Response
 import Pyjo.Transaction
 
-from Pyjo.Util import warn
+from Pyjo.Util import steady_time, warn
 
 from types import TracebackType
 from typing import Any, Self
@@ -171,6 +171,9 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         Read data client-side, used to implement user agents such as
         :mod:`Pyjo.UserAgent`.
         """
+        # Not in Mojolicious: the moment of the first data of the response
+        self.times.setdefault('response', steady_time())
+
         # Skip body for HEAD request
         res = self.res
         if self.req.method.upper() == 'HEAD':
@@ -257,6 +260,8 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
 
         Resume transaction.
         """
+        # Not in Mojolicious: the moment of the response, the first time the application resumes the transaction
+        self.times.setdefault('response', steady_time())
         self._writing = True
         return self.emit('resume')
 

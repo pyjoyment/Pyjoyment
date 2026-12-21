@@ -555,6 +555,28 @@ with subtest('Ping/pong'):
     # Unlike Mojolicious: the payload of a frame is bytes
     is_ok(got['pong'], b'test', 'received pong with payload')
 
+# Not in Mojolicious: the times of a WebSocket, next to the ones of its handshake
+with subtest('Times'):
+    got = {}
+
+    @ua.websocket('/echo')
+    def times(ua, ws):
+        @ws.on('message')
+        def message(ws, msg):
+            Pyjo.IOLoop.timer(0.1, lambda loop: ws.finish())
+
+        @ws.on('finish')
+        def finish(ws, code, reason):
+            got['ws'] = ws
+            Pyjo.IOLoop.stop()
+
+        ws.send('hi')
+
+    Pyjo.IOLoop.start()
+    ws = got['ws']
+    ok(ws.times['finish'] - ws.times['start'] >= 0.09, 'from the opening to the close')
+    ok(ws.handshake.times['finish'] < ws.times['finish'], 'the handshake has finished before')
+
 # Not in Mojolicious: the WebSocket of a handshake whose connection is closed before its response, which Mojo drops
 # without its event finish
 with subtest('Connection closed before the response of the handshake'):

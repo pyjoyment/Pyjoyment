@@ -863,6 +863,31 @@ except TypeError as e:
     err = e
 like_ok(str(err), r"^'Pyjo_Transaction_HTTP' object is not callable: a request without a callback is blocking", 'hint')
 
+with subtest('Times of the transactions'):
+    # Not in Mojolicious: the moments of the transaction of the server and of the one of the user agent
+    servers = []
+
+    def after_build_tx(tx, app):
+        servers.append(tx)
+
+    app.hook('after_build_tx', after_build_tx)
+    try:
+        ua = Pyjo.UserAgent.new()
+        tx = ua.build_tx('GET', '/')
+        time.sleep(0.01)
+        built = tx.times['start']
+        tx = ua.start(tx)
+        is_ok(tx.res.code, 200, 'right status')
+        ok(tx.times['start'] > built, 'started, not built')
+        ok(tx.times['start'] <= tx.times['response'] <= tx.times['finish'], 'user agent in order')
+        server = servers[-1]
+        ok(server.times['start'] <= server.times['response'] <= server.times['finish'], 'server in order')
+        ok(tx.times['start'] <= server.times['start'], 'the request before the server')
+        ok(server.times['response'] <= tx.times['response'], 'the response before the user agent')
+    finally:
+        app.plugins.unsubscribe('after_build_tx', after_build_tx)
+        ua.close()
+
 with subtest('Singleton'):
     # Not in Mojolicious: the user agent that the thread shares, with which the functions of the module request
     ua = Pyjo.UserAgent.singleton

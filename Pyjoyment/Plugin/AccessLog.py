@@ -282,8 +282,6 @@ import Pyjo.Exception
 import Pyjo.Log
 import Pyjoyment.Plugin
 
-from Pyjo.Util import steady_time
-
 import datetime
 import json
 import os
@@ -380,7 +378,7 @@ class Pyjoyment_Plugin_AccessLog(Pyjoyment.Plugin.object):
         logged = _status(conf.get('status'))
 
         def after_build_tx(tx: _Transaction, app: 'Pyjoyment.object') -> None:
-            time, started = Pyjo.Date.new(), steady_time()
+            time = Pyjo.Date.new()
             sent = {'offset': 0, 'body': False}
 
             def progress(msg: Any, state: str | None = None, offset: int = 0) -> None:
@@ -399,7 +397,7 @@ class Pyjoyment_Plugin_AccessLog(Pyjoyment.Plugin.object):
                 status = res.code if res.code is not None else CLIENT_CLOSED
                 if not logged(status):
                     return
-                entry = _entry(tx, client(tx), time, status, _bytes(tx, sent), steady_time() - started)
+                entry = _entry(tx, client(tx), time, status, _bytes(tx, sent), tx.times['finish'] - tx.times['start'])
                 if line is None:
                     write(f'{entry["method"]} {entry["path"]} {status}', *fields(tx, entry))
                 else:

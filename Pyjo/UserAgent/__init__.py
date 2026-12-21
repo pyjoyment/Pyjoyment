@@ -200,7 +200,7 @@ import Pyjo.UserAgent.Server
 import Pyjo.UserAgent.Transactor
 
 from Pyjo.String.Unicode import split
-from Pyjo.Util import term_escape, warn
+from Pyjo.Util import steady_time, term_escape, warn
 
 import builtins
 import os
@@ -1405,6 +1405,9 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         queue.append((':'.join(str(part) for part in self.transactor.endpoint(tx)), id))
 
     def _start(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback) -> str | None:
+        # Not in Mojolicious: the start of the transaction, rather than the moment that it was built
+        tx.times['start'] = steady_time()
+
         # Application server
         self.emit('prepare', tx)
         url = tx.req.url

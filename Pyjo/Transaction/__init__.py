@@ -83,7 +83,7 @@ import Pyjo.Message.Request
 import Pyjo.Message.Response
 
 from Pyjo.String.Unicode import split
-from Pyjo.Util import network_contains
+from Pyjo.Util import network_contains, steady_time
 
 import builtins
 
@@ -127,6 +127,24 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
             tx.original_remote_address = '127.0.0.1'
 
         Remote interface address.
+        """
+
+        # Not in Mojolicious: the moments of the transaction, which the instrumentation and the plugins take
+        self.times: dict[str, float] = {'start': steady_time()}
+        """::
+
+            times = tx.times
+            duration = tx.times['finish'] - tx.times['start']
+
+        The moments of the transaction, in the seconds of
+        :func:`~Pyjo.Util.steady_time`: ``start``, once a server has built it
+        for a request, or a user agent has started it, ``response``, once the
+        application has resumed it with its response in a server, or the first
+        data of the response has been read in a user agent, and ``finish``,
+        once it has finished, so that the metrics and the access log take the
+        same times, rather than each of them a clock of its own. A WebSocket has
+        times of its own, without ``response``, from its opening to its close,
+        next to the ones of its ``handshake``.
         """
 
         self._kept_alive = kept_alive
@@ -375,6 +393,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         Same as :meth:`completed`, but also indicates that all transaction data
         has been sent.
         """
+        self.times.setdefault('finish', steady_time())
         return self.completed().emit('finish')
 
     def completed(self) -> Self:
