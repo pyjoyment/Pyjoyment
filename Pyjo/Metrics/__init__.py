@@ -254,7 +254,8 @@ class Pyjo_Metrics(Pyjo.Base.object):
             metrics = metrics.remove_reader(reader)
 
         Remove a reader. The instruments stop recording once the last one is
-        removed, and keep their state.
+        removed, and keep their state, but an :class:`UpDownCounter`, which
+        keeps counting.
         """
         with self._lock:
             if reader in self._readers:
@@ -465,9 +466,11 @@ class UpDownCounter(_Instrument):
             active.add(1)
             active.add(-1)
 
-        Add a value, which may be negative.
+        Add a value, which may be negative. Once a reader has been added, the
+        values are added also while none is, so that a decrement is not lost
+        when the last reader is removed between it and its increment.
         """
-        if not self._readers:
+        if self._metrics._start is None:  # pyright: ignore[reportPrivateUsage]
             return
         key = _key(attributes)
         with self._lock:

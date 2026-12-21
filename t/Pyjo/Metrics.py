@@ -92,6 +92,17 @@ with subtest('Up-down counter'):
     metric = points(reader)['test.active']
     ok(not metric.data.is_monotonic, 'not monotonic')
     is_deeply_ok(values(metric), [((), -1)], 'right value')
+    active.add(3)
+    reader.shutdown()
+    active.add(-1)
+    metrics.add_reader(reader)
+    is_deeply_ok(values(points(reader)['test.active']), [((), 1)], 'right value after a decrement without a reader')
+
+    metrics = Pyjo.Metrics.new()
+    active = metrics.meter('test').create_up_down_counter('test.active')
+    active.add(1)
+    metrics.add_reader(reader)
+    is_deeply_ok(points(reader), {}, 'nothing recorded before the first reader')
 
 with subtest('Gauge'):
     metrics, reader, messages = metrics_of()
