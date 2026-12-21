@@ -1540,8 +1540,9 @@ def _measure(tx: Pyjo.Transaction.HTTP.object, metrics: Pyjo.Metrics.object) -> 
         attributes: dict[str, Any] = {'http.request.method': Pyjo.Metrics.http_method(req.method), 'url.scheme': scheme}
         if host := url.host:
             attributes['server.address'] = host
-        if port := url.port or (443 if scheme == 'https' else 80):
-            attributes['server.port'] = port
+        # A UNIX domain socket has its path as the address, and no port
+        if not (url.scheme or '').lower().endswith('+unix'):
+            attributes['server.port'] = url.port or (443 if scheme == 'https' else 80)
         if (code := res.code) is not None:
             attributes['http.response.status_code'] = code
             if version := res.version:
