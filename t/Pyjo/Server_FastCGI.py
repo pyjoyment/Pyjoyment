@@ -431,6 +431,27 @@ with subtest('Invalid location'):
         'right error',
     )
 
+# Not in Mojolicious: a listen socket of management for FastCGI
+with subtest('Management port'):
+    managed = Pyjoyment.new()
+    managed.log.level = 'fatal'
+    managed.routes.get('/', lambda c: c.render(text='application'))
+    managed.routes.get('/metrics').requires(management=True).to(cb=lambda c: c.render(text=f'{c.tx.management}'))
+    listen = ['fcgi://127.0.0.1', 'fcgi://127.0.0.1?management=1']
+    with Pyjo.Server.Daemon.new(app=managed, listen=listen, silent=True) as other:
+        application, management = other.start().ports()
+
+        def get(port, path):
+            client = Client(address='127.0.0.1', port=port)
+            client.send(request(path=path))
+            headers, body, end = client.response()
+            return headers['Status'], body
+
+        is_ok(get(management, '/metrics'), ('200 OK', b'True'), 'metrics on the management port')
+        is_ok(get(management, '/')[0], '404 Not Found', 'no application on the management port')
+        is_ok(get(application, '/'), ('200 OK', b'application'), 'application')
+        is_ok(get(application, '/metrics')[0], '404 Not Found', 'no metrics on the port of the application')
+
 daemon.stop()
 
 done_testing()

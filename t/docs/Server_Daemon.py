@@ -171,6 +171,9 @@ with subtest('listen'):
     # Listen on two ports with HTTP and HTTPS at the same time
     daemon.listen = ['http://*:3000', 'https://*:4000']
 
+    # The application on one port, and the metrics and the probes on a port of management
+    daemon.listen = ['http://*:8080', 'http://*:9090?management=1']
+
     # Location of a URL object
     import Pyjo.URL
 

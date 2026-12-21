@@ -755,6 +755,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
     def _build_tx(self, daemon: 'Pyjo.Server.Daemon.object') -> Pyjo.Transaction.HTTP.object:
         tx = daemon.build_tx()
         tx.connection = self.id
+        tx.management = daemon._management(daemon._connections.get(self.id, {}))  # pyright: ignore[reportPrivateUsage]
         # Unlike Mojolicious: Pyjoyment names itself
         tx.res.headers.server = 'Pyjoyment (Python)'
         if (handle := daemon.ioloop.stream(self.id)) is not None:

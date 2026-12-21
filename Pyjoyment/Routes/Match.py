@@ -218,6 +218,17 @@ class Pyjoyment_Routes_Match(Pyjo.Base.object):
                 self.endpoint = r
                 empty = True
 
+            # Not in Mojolicious: the routes of the application, and the applications that a partial route mounts, do not
+            # answer on a listen socket of management, where a route of management does, see Pyjoyment.Routes
+            if (
+                (endpoint or partial)
+                and empty
+                and (tx := getattr(c, 'tx', None)) is not None
+                and tx.management is True
+                and not _managed(r)
+            ):
+                return False
+
             # Endpoint (or intermediate destination)
             if (endpoint and empty) or r.inline:
                 self.stack.append({**captures})
@@ -245,6 +256,15 @@ class Pyjoyment_Routes_Match(Pyjo.Base.object):
                     captures.pop(key, None)
                 else:
                     captures[key] = value
+
+
+# Not in Mojolicious: a route of management, or a nested route of one, whose condition management is true
+def _managed(r: Pyjoyment.Routes.Route.object | None) -> bool:
+    while r is not None:
+        if any(name == 'management' and value for name, value in r.requires() or ()):
+            return True
+        r = r.parent
+    return False
 
 
 new = Pyjoyment_Routes_Match.new

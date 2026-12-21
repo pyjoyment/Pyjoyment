@@ -104,6 +104,13 @@ with subtest('local_port'):
     tx.local_port = 8080
     is_ok(tx.local_port, 8080, 'set')
 
+with subtest('management'):
+    tx = Pyjo.Transaction.HTTP.new()
+    management = tx.management
+    is_ok(management, None, 'default')
+    tx.management = True
+    is_ok(tx.management, True, 'set')
+
 with subtest('remote_port'):
     tx = Pyjo.Transaction.HTTP.new()
     port = tx.remote_port

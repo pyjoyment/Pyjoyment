@@ -105,6 +105,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         kept_alive: bool | None = None,
         local_address: str | None = None,
         local_port: int | None = None,
+        management: bool | None = None,
         original_remote_address: str | None = None,
         remote_port: int | None = None,
         req: Pyjo.Message.Request.object | None = None,
@@ -131,6 +132,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         self._kept_alive = kept_alive
         self._local_address = local_address
         self._local_port = local_port
+        self._management = management
         self._remote_port = remote_port
         self._req = req
         self._res = res
@@ -224,6 +226,26 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
     @local_port.setter
     def local_port(self, value: int | None) -> None:
         self._local_port = value
+
+    # Not in Mojolicious: the management port of Pyjo.Server.Daemon, for the routes of the services of the operation
+    @property
+    def management(self) -> bool | None:
+        """::
+
+            management = tx.management
+            tx.management = True
+
+        ``True`` for a request that came through a listen socket of management
+        of :attr:`Pyjo.Server.Daemon.Pyjo_Server_Daemon.listen`, ``False``
+        through another one of a server that has such a socket, and ``None``
+        for a server without them, which the condition ``management`` of
+        :mod:`Pyjoyment.Routes` takes.
+        """
+        return self._management
+
+    @management.setter
+    def management(self, value: bool | None) -> None:
+        self._management = value
 
     @property
     def remote_port(self) -> int | None:

@@ -526,6 +526,49 @@ with subtest('File descriptor'):
     # The daemon owns the file descriptor
     listen.detach()
 
+# Not in Mojolicious: a listen socket of management, where the routes of the application do not answer, over HTTP/1.1 and
+# HTTP/2, and the same routes on a server without one
+with subtest('Management port'):
+    managed = Pyjoyment.new()
+    managed.log.level = 'fatal'
+    managed.routes.get('/', lambda c: c.render(text=f'application {c.tx.management}'))
+    managed.routes.get('/metrics').requires(management=True).to(
+        cb=lambda c: c.render(text=f'metrics {c.tx.management}')
+    )
+    managed.routes.get('/only').requires(management='only').to(cb=lambda c: c.render(text='only'))
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1', 'h2c://127.0.0.1?management=1']
+    with Pyjo.Server.Daemon.new(app=managed, listen=listen, silent=True) as daemon:
+        application, management, h2c = daemon.start().ports()
+
+        def get(url):
+            tx = ua.get(url)
+            return tx.res.code, tx.res.text
+
+        is_ok(get(f'http://127.0.0.1:{application}/'), (200, 'application False'), 'application')
+        is_ok(get(f'http://127.0.0.1:{application}/metrics')[0], 404, 'no metrics on the port of the application')
+        is_ok(get(f'http://127.0.0.1:{management}/metrics'), (200, 'metrics True'), 'metrics on the management port')
+        is_ok(get(f'http://127.0.0.1:{management}/only'), (200, 'only'), 'only on the management port')
+        is_ok(get(f'http://127.0.0.1:{management}/')[0], 404, 'no application on the management port')
+        is_ok(get(f'h2c://127.0.0.1:{h2c}/metrics'), (200, 'metrics True'), 'metrics over HTTP/2')
+        is_ok(get(f'h2c://127.0.0.1:{h2c}/')[0], 404, 'no application over HTTP/2')
+
+    with Pyjo.Server.Daemon.new(app=managed, listen=['http://127.0.0.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        is_ok(get(f'http://127.0.0.1:{port}/'), (200, 'application None'), 'application without a management port')
+        is_ok(get(f'http://127.0.0.1:{port}/metrics'), (200, 'metrics None'), 'metrics without a management port')
+        is_ok(get(f'http://127.0.0.1:{port}/only')[0], 404, 'only without a management port')
+
+    # The routing cache of an application without routes of management, which a route of the application that it keeps
+    # does not answer on the management port from
+    plain = Pyjoyment.new()
+    plain.log.level = 'fatal'
+    plain.routes.get('/', lambda c: c.render(text='application'))
+    with Pyjo.Server.Daemon.new(app=plain, listen=listen[:2], silent=True) as daemon:
+        application, management = daemon.start().ports()
+        is_ok(get(f'http://127.0.0.1:{application}/'), (200, 'application'), 'application')
+        ok(plain.routes.cache.get('0:3:GET:/'), 'route cached')
+        is_ok(get(f'http://127.0.0.1:{management}/')[0], 404, 'not from the cache on the management port')
+
 with subtest('No TLS support'):
     # Unlike Mojolicious: the message of Pyjo.IOLoop.Server, where Mojo names IO::Socket::SSL
     throws_ok(

@@ -63,9 +63,32 @@ with subtest('cache'):
 with subtest('conditions'):
     r = Pyjoyment.Routes.new()
     conditions = r.conditions
-    is_deeply_ok(conditions, {}, 'default')
+    is_deeply_ok(list(conditions), ['management'], 'default')
     r.conditions = {'foo': lambda route, c, captures, arg: ...}
     ok('foo' in r.conditions, 'set')
+
+    import Pyjo.Transaction.HTTP
+    import Pyjoyment.Controller
+
+    # Whether GET /metrics answers through a listen socket of management (True), another one (False), or on a server
+    # without them (None)
+    def answers(r, management, path='/metrics'):
+        m = Pyjoyment.Routes.Match.new(root=r)
+        tx = Pyjo.Transaction.HTTP.new(management=management)
+        m.find(Pyjoyment.Controller.new(tx=tx), method='GET', path=path)
+        return m.endpoint is not None
+
+    # The metrics on the management port, or on every port without one
+    r = Pyjoyment.Routes.new()
+    r.get('/metrics').requires(management=True).to('metrics#show')
+    r.get('/').to('blog#welcome')
+    is_deeply_ok([answers(r, m) for m in (True, False, None)], [True, False, True], 'management port or none')
+    is_deeply_ok([answers(r, m, '/') for m in (True, False, None)], [False, True, True], 'application elsewhere')
+
+    # The metrics on the management port only
+    r = Pyjoyment.Routes.new()
+    r.get('/metrics').requires(management='only').to('metrics#show')
+    is_deeply_ok([answers(r, m) for m in (True, False, None)], [True, False, False], 'management port only')
 
 with subtest('namespaces'):
     r = Pyjoyment.Routes.new()
