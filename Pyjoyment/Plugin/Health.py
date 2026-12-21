@@ -94,7 +94,7 @@ Kubernetes, which the kernel accepts into the backlog, as
 
 On a port of management, as ``-l 'http://*:9090?management=1'``, with
 ``management=True``, the probes are apart from the traffic of the application,
-on a port that the Service and the Ingress do not expose. With
+on a port that the Ingress does not route to. With
 :mod:`Pyjo.Server.Prefork`, the worker of management answers them, so that a
 probe does not wait behind the workers of the application that are busy, and
 they tell of that worker only: a probe of liveness there answers also while

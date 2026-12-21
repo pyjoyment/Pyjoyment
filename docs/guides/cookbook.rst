@@ -786,10 +786,11 @@ liveness to see them keeps it on the port of the application, as
 ``tcpSocket``, and has the readiness probe and the metrics on the port of
 management.
 
-In Kubernetes, the port of management is a port of the container that the
-Service of the application and its Ingress do not expose. The kubelet
-reaches it for the probes, Prometheus through a Service of its own or the
-pod, and a NetworkPolicy lets in only the namespace of the monitoring.
+In Kubernetes, the port of management is a named port of the container and of
+the Service of the application, which its Ingress does not route to. The
+kubelet reaches it for the probes, Prometheus through the port ``management``
+of the Service, which the ``endpoints`` of a ServiceMonitor name, and a
+NetworkPolicy can let in only the namespace of the monitoring.
 
 .. code-block:: yaml
 

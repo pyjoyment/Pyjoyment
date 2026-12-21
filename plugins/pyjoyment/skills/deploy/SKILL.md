@@ -89,7 +89,8 @@ python app.py prefork -l 'h2c://127.0.0.1:8080'             # HTTP/2 with prior 
   `management='only'` answers 404. `prefork` serves it with one worker of its
   own, `prethread` with a thread, so the probes there tell of that worker only:
   keep the liveness probe on the port of the application, as `tcpSocket`, and
-  expose the port of management in neither the Service nor the Ingress.
+  give the port of management a port of the Service that the Ingress does not
+  route to.
 
 ## From gunicorn
 
