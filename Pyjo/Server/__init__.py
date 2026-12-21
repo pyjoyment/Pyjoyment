@@ -70,6 +70,7 @@ import Pyjo.EventEmitter
 import Pyjo.Exception
 import Pyjo.File
 import Pyjo.Log
+import Pyjo.Metrics
 import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
 
@@ -262,6 +263,10 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
         tx.req.trusted_proxies.extend(self.trusted_proxies)
         if self.reverse_proxy:
             tx.req.reverse_proxy = True
+
+        # Not in Mojolicious: the metrics of the requests, while an exporter reads them
+        if (metrics := getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton).recording:
+            _measure(tx, metrics)
         return tx
 
     def daemonize(self) -> None:
@@ -351,6 +356,58 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
 
         if isinstance(promise := self.app.server_stopped(self), Pyjo.Promise.object):
             promise.wait()
+
+
+# Not in Mojolicious: the duration of a request and the requests in progress, as the semantic conventions of HTTP of
+# OpenTelemetry have them, with the pattern of the route rather than the path
+def _measure(tx: Pyjo.Transaction.HTTP.object, metrics: Pyjo.Metrics.object) -> None:
+    meter = metrics.meter('Pyjo.Server')
+    duration = meter.create_histogram(
+        'http.server.request.duration',
+        unit='s',
+        description='Duration of HTTP server requests.',
+        explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES,
+    )
+    active = meter.create_up_down_counter(
+        'http.server.active_requests', unit='{request}', description='Number of active HTTP server requests.'
+    )
+    started: dict[str, Any] = {}
+
+    def request(tx: Pyjo.Transaction.HTTP.object) -> None:
+        if started:
+            return
+        req = tx.req
+        started.update({'http.request.method': Pyjo.Metrics.http_method(req.method), 'url.scheme': _scheme(tx)})
+        active.add(1, started)
+
+    def finish(tx: Pyjo.Transaction.HTTP.object) -> None:
+        if started:
+            active.add(-1, started)
+        req, res = tx.req, tx.res
+        # A connection closed before a whole request has no request to measure
+        if not req.is_finished and res.code is None:
+            return
+        attributes: dict[str, Any] = {
+            'http.request.method': Pyjo.Metrics.http_method(req.method),
+            'url.scheme': _scheme(tx),
+        }
+        if (code := res.code) is not None:
+            attributes['http.response.status_code'] = code
+        if code is None or code >= 500:
+            attributes['error.type'] = str(code) if code is not None else '_OTHER'
+        if version := req.version:
+            attributes['network.protocol.version'] = version
+        if (route := tx.route) is not None:
+            attributes['http.route'] = route
+        times = tx.times
+        duration.record(times.get('finish', times['start']) - times['start'], attributes)
+
+    tx.on('request', request)
+    tx.on('finish', finish)
+
+
+def _scheme(tx: Pyjo.Transaction.HTTP.object) -> str:
+    return 'https' if tx.req.is_secure else 'http'
 
 
 # Not in Mojolicious: the script as a module of its own with a loader, where runpy.run_path gives it none, so that
