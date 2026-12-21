@@ -267,7 +267,7 @@ with subtest('Description'):
     probes = read(managed, 'base/probes.yaml')
     like_ok(
         probes,
-        r'startupProbe:\n            httpGet:\n              path: /livez\n              port: management',
+        r'startupProbe:\n            httpGet:\n              path: /readyz\n              port: management',
         'startup',
     )
     like_ok(probes, r'livenessProbe:\n            tcpSocket:\n              port: http', 'liveness')

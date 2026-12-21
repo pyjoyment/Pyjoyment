@@ -252,7 +252,7 @@ else:
         )
         is_ok(results[0], (200, b'ok'), 'ready')
         is_ok(results[-1][0], 503, 'not ready')
-        is_ok(results[-1][1], b'[-]shutdown failed: reason withheld\nreadyz check failed\n', 'shutdown')
+        is_ok(results[-1][1], b'[-]shutdown failed: reason withheld\n[+]started ok\nreadyz check failed\n', 'shutdown')
 
 with subtest('Readiness while the workers of prethread stop gracefully'):
     import Pyjo.Server.Prethread
@@ -268,7 +268,7 @@ with subtest('Readiness while the workers of prethread stop gracefully'):
     )
     is_ok(results[0], (200, b'ok'), 'ready')
     is_ok(results[-1][0], 503, 'not ready')
-    is_ok(results[-1][1], b'[-]shutdown failed: reason withheld\nreadyz check failed\n', 'shutdown')
+    is_ok(results[-1][1], b'[-]shutdown failed: reason withheld\n[+]started ok\nreadyz check failed\n', 'shutdown')
 
 with subtest('Readiness while the daemon stops gracefully'):
     results = []
@@ -298,10 +298,133 @@ with subtest('Readiness while the daemon stops gracefully'):
         daemon.run()
         Pyjo.IOLoop.remove(timer)
     is_ok(results[0], (200, b'ok', None), 'ready')
-    is_ok(results[1], (503, b'[-]shutdown failed: reason withheld\nreadyz check failed\n', 'close'), 'not ready')
+    is_ok(
+        results[1],
+        (503, b'[-]shutdown failed: reason withheld\n[+]started ok\nreadyz check failed\n', 'close'),
+        'not ready',
+    )
     ok(Pyjo.IOLoop.is_stopping(), 'stopping')
     Pyjo.IOLoop.reset()
     ok(not Pyjo.IOLoop.is_stopping(), 'not stopping')
+
+
+# The readiness of a daemon that is run, before and after a step in the event loop, until a time limit
+def readiness(other, step):
+    results = []
+    with (
+        Pyjo.Server.Daemon.new(app=other, listen=['http://127.0.0.1'], silent=True) as daemon,
+        Pyjo.UserAgent.new() as ua,
+    ):
+        url = f'http://127.0.0.1:{daemon.start().ports()[0]}/readyz?verbose'
+        daemon.stop()
+
+        def second(ua, tx):
+            results.append((tx.res.code, tx.res.text, daemon.started))
+            Pyjo.IOLoop.stop()
+
+        def first(ua, tx):
+            results.append((tx.res.code, tx.res.text, daemon.started))
+            step(lambda: ua.get(url, second))
+
+        Pyjo.IOLoop.next_tick(lambda loop: ua.get(url, first))
+        timer = Pyjo.IOLoop.timer(5, lambda loop: loop.stop())
+        daemon.run()
+        Pyjo.IOLoop.remove(timer)
+    return results
+
+
+with subtest('Readiness until the application has started'):
+    other, pending = application(), Pyjo.Promise.new()
+    other.hook('after_server_start', lambda server, app: pending)
+
+    def resolve(then):
+        pending.resolve()
+        then()
+
+    results = readiness(other, resolve)
+    is_ok(
+        results[0],
+        (503, '[+]shutdown ok\n[-]started failed: reason withheld\nreadyz check failed\n', False),
+        'not started',
+    )
+    is_ok(results[1], (200, '[+]shutdown ok\n[+]started ok\nreadyz check passed\n', True), 'started')
+
+with subtest('Checks of readiness once the application has started'):
+    passing = []
+    other = application(db=lambda c: bool(passing))
+
+    def passes(then):
+        passing.append(True)
+        Pyjo.IOLoop.timer(1.5, lambda loop: then())
+
+    results = readiness(other, passes)
+    is_ok(
+        results[0],
+        (
+            503,
+            '[+]shutdown ok\n[-]started failed: reason withheld\n[-]db failed: reason withheld\nreadyz check failed\n',
+            False,
+        ),
+        'not started while a check fails',
+    )
+    is_ok(results[1], (200, '[+]shutdown ok\n[+]started ok\n[+]db ok\nreadyz check passed\n', True), 'checked again')
+
+if not hasattr(os, 'fork'):
+    skip('no os.fork', 1)
+else:
+    with subtest('Workers of prefork that are ready, on the port of management'):
+        import Pyjo.Server.Prefork
+
+        # The workers are ready once a file exists
+        gate = tempdir().child('gate')
+        other = application({'management': True})
+
+        @other.hook('after_server_start')
+        def after_server_start(server, app):
+            promise = Pyjo.Promise.new()
+            timer = promise.ioloop.recurring(0.05, lambda loop: os.path.exists(gate) and promise.resolve())
+            return promise.then(lambda *args: promise.ioloop.remove(timer))
+
+        prefork = Pyjo.Server.Prefork.new(
+            app=other,
+            heartbeat_interval=0.5,
+            listen=['http://127.0.0.1', 'http://127.0.0.1?management=1'],
+            pid_file=tempdir().child('prefork.pid'),
+            silent=True,
+            workers=1,
+        )
+        results = []
+
+        @prefork.on('heartbeat')
+        def heartbeat(prefork, pid):
+            if prefork.healthy < 2 or (results and results[-1][0] == 200):
+                return
+            conn = http.client.HTTPConnection('127.0.0.1', prefork.ports()[1], timeout=5)
+            try:
+                conn.request('GET', '/readyz?verbose&exclude=started')
+                res = conn.getresponse()
+                results.append((res.status, res.read()))
+            finally:
+                conn.close()
+            if len(results) == 1:
+                gate.touch()
+            elif res.status == 200:
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        prefork.run()
+        is_ok(
+            results[0],
+            (
+                503,
+                b'[+]shutdown ok\n[+]started excluded: ok\n[-]workers failed: reason withheld\nreadyz check failed\n',
+            ),
+            'no worker of the application is ready',
+        )
+        is_ok(
+            results[-1],
+            (200, b'[+]shutdown ok\n[+]started excluded: ok\n[+]workers ok\nreadyz check passed\n'),
+            'a worker of the application is ready',
+        )
 
 with subtest('Port of management'):
     listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']

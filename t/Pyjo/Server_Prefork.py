@@ -146,6 +146,7 @@ with subtest('Multiple workers and graceful shutdown'):
     ok(worker in spawn, 'worker has a heartbeat')
     ok(graceful, 'server has been stopped gracefully')
     is_deeply_ok(sorted(spawn), sorted(reap), 'same process ids')
+    is_ok(tx.error, None, 'no error')
     is_ok(tx.res.code, 200, 'right status')
     is_ok(tx.res.body, b'just works!', 'right content')
     like_ok(log, r'Listening at', 'right message')
@@ -478,7 +479,11 @@ with subtest('Worker of management'):
         application, management = prefork.ports()
         ua = Pyjo.UserAgent.new()
         try:
-            metrics = int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text)
+            tx = ua.get(f'http://127.0.0.1:{management}/metrics')
+            if (error := tx.error) is not None:
+                got.setdefault('errors', []).append(error)
+                return
+            metrics = int(tx.res.text)
             if 'first' not in got:
                 got['first'] = {int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text) for _ in range(4)}
                 got['application'] = {int(ua.get(f'http://127.0.0.1:{application}/').res.text) for _ in range(4)}
@@ -494,6 +499,7 @@ with subtest('Worker of management'):
             ua.ioloop.reset()
 
     prefork.run()
+    is_deeply_ok(got.get('errors', []), [], 'no error')
     is_ok(len(got['first']), 1, 'one worker of management')
     ok(not got['first'] & got['application'], 'apart from the workers of the application')
     ok(got['first'] < set(spawn), 'a worker of the server')
@@ -501,5 +507,53 @@ with subtest('Worker of management'):
     ok(got['second'] in spawn, 'started again')
     is_ok(len(spawn), 4, 'two workers of the application and two of management')
     is_deeply_ok(sorted(spawn), sorted(reap), 'all reaped')
+
+with subtest('Workers that are ready'):
+    import Pyjo.Promise
+    import Pyjoyment
+
+    import threading
+
+    # The workers are ready once a file exists, and a route of management tells how many the worker of management knows
+    gate, local = tempdir().child('gate'), threading.local()
+    app = Pyjoyment.new()
+
+    @app.hook('after_server_start')
+    def after_server_start(server, app):
+        local.server = server
+        promise = Pyjo.Promise.new()
+        timer = promise.ioloop.recurring(0.05, lambda loop: os.path.exists(gate) and promise.resolve())
+        return promise.then(lambda *args: promise.ioloop.remove(timer))
+
+    app.routes.get('/ready').requires(management=True).to(cb=lambda c: c.render(text=str(local.server.ready)))
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
+    prefork = Pyjo.Server.Prefork.new(
+        app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prefork.pid'), workers=2
+    )
+    prefork.app.log.level = 'fatal'
+    ready, got = [], {}
+    prefork.on('ready', lambda prefork, pid: ready.append(pid))
+
+    @prefork.on('heartbeat')
+    def heartbeat(prefork, pid):
+        if prefork.healthy < 3:
+            return
+        management = prefork.ports()[1]
+        ua = Pyjo.UserAgent.new()
+        try:
+            told = ua.get(f'http://127.0.0.1:{management}/ready').res.text
+            if 'before' not in got:
+                got['before'] = (told, prefork.ready)
+                gate.touch()
+            elif told == '2':
+                got['after'] = (told, prefork.ready)
+                os.kill(os.getpid(), signal.SIGTERM)
+        finally:
+            ua.ioloop.reset()
+
+    prefork.run()
+    is_deeply_ok(got['before'], ('0', 0), 'no worker is ready')
+    is_deeply_ok(got['after'], ('2', 2), 'the workers of the application are ready')
+    is_ok(len(ready), 3, 'each worker has told that it is ready')
 
 done_testing()

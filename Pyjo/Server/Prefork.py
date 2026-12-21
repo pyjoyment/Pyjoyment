@@ -161,6 +161,18 @@ Emitted when a child process exited. ::
 
     prefork.on('reap', lambda prefork, pid: print(f'Worker {pid} stopped'))
 
+ready
+~~~~~
+::
+
+    prefork.on('ready', lambda prefork, pid: ...)
+
+Emitted when a worker tells that it is ready, once the promise of
+:meth:`Pyjo.App.Pyjo_App.server_started` of the application is fulfilled in
+it. ::
+
+    prefork.on('ready', lambda prefork, pid: print(f'Worker {pid} is ready'))
+
 reload
 ~~~~~~
 ::
@@ -223,13 +235,16 @@ from typing import Any, NoReturn, TypedDict
 
 
 class _Worker(TypedDict, total=False):
+    channel: socket.socket
     force: bool
     graceful: float | None
     delayed: bool
     healthy: bool
     management: bool
     quit: int
+    ready: bool
     time: float
+    told: int
 
 
 class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
@@ -384,6 +399,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         self._graceful = False
         self._pool: dict[int, _Worker] = {}
         self._reader: int | None = None
+        self._received: int | None = None
         self._running = False
         self._signals: list[int] = []
         self._wakee: socket.socket | None = None
@@ -446,6 +462,33 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         Number of currently active worker processes with a heartbeat.
         """
         return sum(1 for w in self._pool.values() if w.get('healthy'))
+
+    # Not in Mojolicious: the workers that are ready, which the worker of management is told
+    @property
+    def ready(self) -> int:
+        """::
+
+            ready = prefork.ready
+
+        Number of currently active worker processes of the application that
+        are ready, once the promise of
+        :meth:`Pyjo.App.Pyjo_App.server_started` of the application is
+        fulfilled in them, with a heartbeat within the last two
+        :attr:`heartbeat_interval`, and not stopping. The manager tells it to
+        the worker of management, where :mod:`Pyjoyment.Plugin.Health` fails
+        the readiness while it is ``0``.
+        """
+        if (received := self._received) is not None:
+            return received
+        now, interval = time.monotonic(), 2 * self.heartbeat_interval
+        return sum(
+            1
+            for w in self._pool.values()
+            if w.get('ready')
+            and not w.get('management')
+            and not w.get('graceful')
+            and w.get('time', 0) + interval > now
+        )
 
     def run(self) -> None:
         """::
@@ -535,11 +578,58 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             Pyjo.File.new(self.pid_file).remove()
 
     def _heartbeat(self, finished: bool) -> None:
+        self._report(str(int(finished)))
+
+    # Not in Mojolicious: a message of the worker to the manager, its heartbeat, or that it is ready, in a method of its
+    # own, which Pyjo.Server.Prethread changes
+    def _report(self, message: str) -> None:
         try:
             assert self._writer is not None
-            os.write(self._writer, f'{os.getpid()}:{int(finished)}\n'.encode())
+            os.write(self._writer, f'{os.getpid()}:{message}\n'.encode())
         except Exception:
             _exit(0)
+
+    # Not in Mojolicious: the worker tells the manager that it is ready
+    def _ready(self) -> None:
+        super()._ready()
+        self._report('ready')
+
+    # Not in Mojolicious: the worker of management is told how many workers of the application are ready, when it changes
+    def _tell(self) -> None:
+        ready: int | None = None
+        for w in self._pool.values():
+            if (channel := w.get('channel')) is None:
+                continue
+            if ready is None:
+                ready = self.ready
+            if w.get('told') == ready:
+                continue
+            try:
+                channel.send(f'{ready}\n'.encode())
+            except OSError:
+                continue
+            w['told'] = ready
+
+    # Not in Mojolicious: the worker of management keeps the last number of the workers that are ready that it is told
+    def _receive(self, loop: Any, received: socket.socket) -> None:
+        self._received, buffer = 0, b''
+        ref = weakref.ref(self)
+
+        def read(reactor: Any, writable: bool) -> None:
+            nonlocal buffer
+            try:
+                chunk = received.recv(4096)
+            except OSError:
+                return
+            if not chunk:
+                reactor.remove(received)
+                return
+            lines = (buffer + chunk).split(b'\n')
+            buffer = lines.pop()
+            if lines and (server := ref()) is not None:
+                server._received = int(lines[-1])
+
+        loop.reactor.io(received, read).watch(received, True, False)
 
     def _manage(self) -> None:
         # Not in Mojolicious: the delay of a graceful shutdown, which the workers are told, also the ones that start in it
@@ -610,6 +700,8 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                 if not self._kill_worker(pid, False):
                     self._stopped(pid)
 
+        self._tell()
+
     # Not in Mojolicious: a worker is stopped in a method of its own, which Pyjo.Server.Prethread does without signals;
     # true if the worker has been told to stop
     def _kill_worker(self, pid: int, graceful: bool) -> bool:
@@ -678,6 +770,9 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
 
     def _spawn(self, management: bool = False) -> None:
         # Manager
+        # Not in Mojolicious: a socket pair, through which the manager tells the worker of management how many workers of
+        # the application are ready
+        channel, received = socket.socketpair() if management else (None, None)
         # Not in Mojolicious: the buffers of the standard streams are written before, so that the worker does not write
         # them again
         _flush()
@@ -689,17 +784,29 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             pid = os.fork()
         except OSError as e:
             signal.pthread_sigmask(signal.SIG_UNBLOCK, _WORKER)
+            if channel is not None and received is not None:
+                channel.close()
+                received.close()
             raise OSError(e.errno, f"Can't fork: {e.strerror}") from e
         if pid:
             signal.pthread_sigmask(signal.SIG_UNBLOCK, _WORKER)
-            self.emit('spawn', pid)._pool[pid] = {'time': time.monotonic(), 'management': management}
+            w: _Worker = {'time': time.monotonic(), 'management': management}
+            if channel is not None and received is not None:
+                received.close()
+                channel.setblocking(False)
+                w['channel'] = channel
+            self.emit('spawn', pid)._pool[pid] = w
             return
 
-        self._worker(management)
+        if channel is not None:
+            channel.close()
+        self._worker(management, received)
 
     def _stopped(self, pid: int) -> None:
         if (w := self._pool.pop(pid, None)) is None:
             return
+        if (channel := w.get('channel')) is not None:
+            channel.close()
 
         log = self.app.log
         log.info(f'Worker {pid} stopped')
@@ -747,8 +854,13 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
 
         # Update heartbeats (and stop gracefully if necessary)
         now = time.monotonic()
-        for m in re.finditer(rb'(\d+):(\d)\n', chunk):
+        for m in re.finditer(rb'(\d+):(\d|ready)\n', chunk):
             if (w := self._pool.get(int(m[1]))) is None:
+                continue
+            # Not in Mojolicious: a worker is ready once the application has started in it
+            if m[2] == b'ready':
+                w['ready'] = True
+                self.emit('ready', int(m[1]))
                 continue
             w['healthy'], w['time'] = True, now
             self.emit('heartbeat', int(m[1]))
@@ -757,7 +869,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                 w['quit'] = w.get('quit', 0) + 1
 
     # The worker, a fork of the manager, which runs the event loop until it stops, and exits
-    def _worker(self, management: bool = False) -> NoReturn:
+    def _worker(self, management: bool = False, received: socket.socket | None = None) -> NoReturn:
         code = 0
         try:
             # Heartbeat messages
@@ -846,6 +958,21 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                         self.acceptors.remove(id)
 
             # Left out from Mojolicious: srand, as random seeds itself again in the child of a fork
+
+            # Not in Mojolicious: the worker closes its copies of the socket pairs of the workers of management, and the
+            # worker of management reads its own, which tells it how many workers of the application are ready
+            for w in self._pool.values():
+                if (channel := w.pop('channel', None)) is not None:
+                    channel.close()
+            if received is not None:
+                self._receive(loop, received)
+
+            # Not in Mojolicious: the start of the server in the worker, once its event loop runs
+            def started(loop: Any) -> None:
+                if (prefork := ref()) is not None:
+                    prefork._server_started()
+
+            loop.next_tick(started)
 
             self.app.log.info(f'Worker {os.getpid()} {"of management " if management else ""}started')
             loop.start()

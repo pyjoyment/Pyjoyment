@@ -61,6 +61,10 @@ with subtest('Hooks'):
     def before_server_start(server, app):
         calls.append('before_server_start')
 
+    @app.hook('after_server_start')
+    async def after_server_start(server, app):
+        calls.append('after_server_start')
+
     @app.hook('after_build_tx')
     def after_build_tx(tx, app):
         calls.append('after_build_tx')
@@ -103,6 +107,9 @@ with subtest('Hooks'):
     app.routes.get('/', lambda c: c.render(text='hooks'))
     is_ok(request(app, '/').res.text, 'hooks', 'right content')
     is_ok(calls[0], 'before_server_start', 'server hook first')
+    ok('after_server_start' not in calls, 'server not run')
+    app.server_started(Pyjo.Server.new()).wait()
+    is_ok(calls.pop(), 'after_server_start', 'server hook once the server has started')
     ok('after_server_stop' not in calls, 'server still running')
     app.server_stopped(Pyjo.Server.new())
     is_ok(calls[-1], 'after_server_stop', 'server hook last')
@@ -514,6 +521,26 @@ with subtest('server'):
     server = Pyjo.Server.new()
     app.server(server)
     is_ok(servers[0], server, 'hook emitted')
+
+with subtest('server_started'):
+    import Pyjo.Promise
+
+    app = Pyjoyment.new()
+    is_ok(app.server_started(Pyjo.Server.new()), None, 'nothing to wait for')
+    servers = []
+    app.hook('after_server_start', lambda server, app: servers.append(server))
+    app.hook('after_server_start', lambda server, app: Pyjo.Promise.resolve('prepared'))
+
+    async def prepare(server, app):
+        return 'pool'
+
+    app.hook('after_server_start', prepare)
+    server = Pyjo.Server.new()
+    promise = app.server_started(server)
+    is_ok(servers[0], server, 'hook emitted')
+    results = []
+    promise.then(lambda *values: results.extend(values)).wait()
+    is_deeply_ok(results, [['prepared'], ['pool']], 'promises and coroutines of the callbacks')
 
 with subtest('server_stopped'):
     import Pyjo.Promise

@@ -1,4 +1,5 @@
 import Pyjo.Promise
+import Pyjo.Server.Daemon
 import Pyjo.Test.Pyjo
 import Pyjoyment
 
@@ -80,7 +81,13 @@ with subtest('Endpoints'):
     t.get_ok('/healthz').status_is(200).content_is('ok')
     t.get_ok('/readyz').status_is(200).content_is('ok')
 
-    t.get_ok('/readyz?verbose').status_is(200).content_is('[+]shutdown ok\n[+]db ok\nreadyz check passed\n')
+    # The application in a server that has been run, as curl of the documentation requests it
+    server = Pyjo.Server.Daemon.new(app=app, silent=True)
+    app.server_started(server).wait()
+    server.started = True
+    t.get_ok('/readyz?verbose').status_is(200).content_is(
+        '[+]shutdown ok\n[+]started ok\n[+]db ok\nreadyz check passed\n'
+    )
     db.up = False
     with app.log.capture('warn') as logs:
         t.get_ok('/readyz?exclude=db').status_is(200).content_is('ok')

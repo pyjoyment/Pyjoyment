@@ -290,6 +290,21 @@ class Pyjo_App(Pyjo.Base.object):
         subclass.
         """
 
+    # Not in Mojolicious: the start of a server in each process and thread that runs the application, once its event loop
+    # runs, after which the server is ready, as the workers of Pyjo.Server.Prefork tell their manager
+    def server_started(self, server: Pyjo.Server.object) -> 'Pyjo.Promise.object | None':
+        """::
+
+            promise = app.server_started(Pyjo.Server.Daemon.new())
+
+        Called by the server once it has started, in each process and thread
+        that runs the application, with the event loop running. The server is
+        ready once a promise that it returns is fulfilled, so that the
+        application can prepare what each of them needs, as the connections of
+        a pool. Meant to be overloaded in a subclass.
+        """
+        return None
+
     # Not in Mojolicious: the end of a server, as server is its start, after which the application cleans up what it has
     # started, as the lifespan of an ASGI application
     def server_stopped(self, server: Pyjo.Server.object) -> 'Pyjo.Promise.object | None':

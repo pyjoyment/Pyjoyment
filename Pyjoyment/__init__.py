@@ -54,6 +54,23 @@ before_server_start
     server diagnostics information. (Passed the server and application
     objects)
 
+after_server_start
+    Emitted once the application server has started, in each process and
+    thread that runs the application, with the event loop running, for
+    :mod:`Pyjo.Server.Daemon` and the servers of its workers,
+    :mod:`Pyjo.Server.Prefork` and :mod:`Pyjo.Server.Prethread`. The server is
+    ready once a :mod:`Pyjo.Promise` or a coroutine that the hook returns is
+    fulfilled, which :mod:`Pyjoyment.Plugin.Health` tells the probes of
+    readiness, and a worker of :mod:`Pyjo.Server.Prefork` its manager. ::
+
+        @app.hook('after_server_start')
+        async def after_server_start(server, app): ...
+
+    Useful for preparing what each process or thread needs, as the
+    connections of a pool, which ``before_server_start`` cannot do in the
+    manager of the workers, before they are forked. (Passed the server and
+    application objects)
+
 after_build_tx
     Emitted right after the transaction is built and before the HTTP request
     gets parsed. ::
@@ -240,7 +257,7 @@ import os
 import sys
 import weakref
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Self, cast, overload
 
 
@@ -957,6 +974,22 @@ class Pyjoyment_App(_Base):
         Emits the ``before_server_start`` hook.
         """
         self.plugins.emit_hook('before_server_start', server, self)
+
+    # Not in Mojolicious: the start of the server in each process and thread, once its event loop runs
+    def server_started(self, server: Pyjo.Server.object) -> 'Pyjo.Promise.object | None':
+        """::
+
+            promise = app.server_started(Pyjo.Server.Daemon.new())
+
+        Emits the ``after_server_start`` hook, and returns a promise of the
+        promises and the coroutines that its callbacks return.
+        """
+        promises = [
+            promise if isinstance(promise, Pyjo.Promise.object) else Pyjo.Promise.new(promise)
+            for cb in self.plugins.subscribers('after_server_start')
+            if isinstance(promise := cb(server, self), Pyjo.Promise.object | Awaitable)
+        ]
+        return Pyjo.Promise.all(*promises) if promises else None
 
     # Not in Mojolicious: the end of the server, as server is its start
     def server_stopped(self, server: Pyjo.Server.object) -> 'Pyjo.Promise.object | None':

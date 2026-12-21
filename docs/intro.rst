@@ -168,10 +168,11 @@ process to many:
   the server when a file changes.
 
 Each stops gracefully on ``TERM``, finishing the requests in progress, and runs
-the hooks of the application around its life, ``before_server_start`` and
-``after_server_stop``, in each process and thread. The plugin ``Health`` answers
-the probes of liveness, readiness and startup, whose readiness fails as soon as
-the server starts to stop.
+the hooks of the application around its life, ``before_server_start``, and
+``after_server_start`` and ``after_server_stop`` in each process and thread. The
+plugin ``Health`` answers the probes of liveness, readiness and startup, whose
+readiness passes once the application has started, and fails as soon as the
+server starts to stop.
 
 ::
 

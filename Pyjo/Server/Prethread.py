@@ -220,9 +220,9 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
             raise OSError('No pipe')
         pair[1].sendall(data)
 
-    def _heartbeat(self, finished: bool) -> None:
+    def _report(self, message: str) -> None:
         try:
-            self._send(f'{threading.get_native_id()}:{int(finished)}\n'.encode())
+            self._send(f'{threading.get_native_id()}:{message}\n'.encode())
         except Exception:
             Pyjo.IOLoop.singleton.stop()
 
@@ -267,15 +267,22 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
             for location, id in zip(self.listen, self.acceptors, strict=True)
             if (id in managing) == management
         ]
+        channel, received = socket.socketpair() if management else (None, None)
         control, wakee = socket.socketpair()
         ended = threading.Event()
         thread = threading.Thread(
-            target=self._serve, args=(listen, wakee, ended, management), name='Pyjo.Server.Prethread', daemon=True
+            target=self._serve,
+            args=(listen, wakee, ended, management, received),
+            name='Pyjo.Server.Prethread',
+            daemon=True,
         )
         thread.start()
         assert (id := thread.native_id) is not None
         self._threads[id] = {'control': control, 'ended': ended, 'thread': thread}
         self.emit('spawn', id)._pool[id] = {'time': time.monotonic(), 'management': management}
+        if channel is not None:
+            channel.setblocking(False)
+            self._pool[id]['channel'] = channel
 
     def _wait(self) -> None:
         super()._wait()
@@ -298,6 +305,7 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
         control: socket.socket,
         ended: threading.Event,
         management: bool = False,
+        received: socket.socket | None = None,
     ) -> None:
         worker = copy.copy(self)
         loop = worker.ioloop = Pyjo.IOLoop.singleton
@@ -357,6 +365,17 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
 
             loop.reactor.io(control, command).watch(control, True, False)
 
+            # The worker of management reads how many workers of the application are ready, and the server starts once
+            # the event loop of the thread runs
+            if received is not None:
+                worker._receive(loop, received)
+
+            def started(loop: Any) -> None:
+                if (worker := ref()) is not None:
+                    worker._server_started()
+
+            loop.next_tick(started)
+
             self.app.log.info(f'Worker {threading.get_native_id()} {"of management " if management else ""}started')
             loop.start()
 
@@ -368,6 +387,8 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
         finally:
             loop.reactor.remove(control)
             control.close()
+            if received is not None:
+                received.close()
             if sys.platform == 'win32':
                 for acceptor in [*(loop.acceptor(id) for id in worker.acceptors), *worker._servers.values()]:
                     if acceptor is not None and (handle := acceptor.handle) is not None:

@@ -87,10 +87,12 @@ python app.py prefork -l 'h2c://127.0.0.1:8080'             # HTTP/2 with prior 
   do not answer there, and `management=True` answers on every port of a server
   without one, as `daemon` in development and `Pyjo.Test.Pyjo`, where
   `management='only'` answers 404. `prefork` serves it with one worker of its
-  own, `prethread` with a thread, so the probes there tell of that worker only:
-  keep the liveness probe on the port of the application, as `tcpSocket`, and
-  give the port of management a port of the Service that the Ingress does not
-  route to.
+  own, `prethread` with a thread. Its readiness fails with the check
+  `workers` until a worker of the application is ready, once the hook
+  `after_server_start` is fulfilled in it, but its liveness tells of that
+  worker only: keep the liveness probe on the port of the application, as
+  `tcpSocket`, and give the port of management a port of the Service that the
+  Ingress does not route to.
 
 ## From gunicorn
 
@@ -219,7 +221,7 @@ kubectl apply -k kubernetes/prod
   for workers of `-c 1`.
   `--management-port 9090` adds a port of management to the container and the
   Service, with `PYJO_LISTEN`, and with `plugin('Health', management=True)`
-  the startup and readiness probes there, and the liveness on `tcpSocket` of
+  the startup and readiness probes there, both on `/readyz`, and the liveness on `tcpSocket` of
   the port of the application; an existing `base/deployment.yaml` and
   `base/service.yaml` are written once, so remove them first.
 - On AWS Lambda the script ends with `handler = app.start()`: the runtime of

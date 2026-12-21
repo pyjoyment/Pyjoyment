@@ -246,12 +246,16 @@ with subtest('Health checks'):
     os.environ['MYAPP_UPLOADS'] = uploads
     try:
         with cookbook('health') as t:
+            # The application in a server that has been run, as curl of the guide requests it
+            server = Pyjo.Server.Daemon.new(app=t.app, silent=True)
+            t.app.server_started(server).wait()
+            server.started = True
             t.get_ok('/').status_is(200).content_is('Hello World!')
             t.get_ok('/livez').status_is(200).content_is('ok')
             t.get_ok('/healthz').status_is(200).content_is('ok')
             t.get_ok('/readyz').status_is(200).content_is('ok')
             t.get_ok('/readyz?verbose').status_is(200).content_is(
-                '[+]shutdown ok\n[+]uploads ok\nreadyz check passed\n'
+                '[+]shutdown ok\n[+]started ok\n[+]uploads ok\nreadyz check passed\n'
             )
 
             async def search(c):
@@ -263,7 +267,7 @@ with subtest('Health checks'):
                 t.get_ok('/readyz/search').status_is(200).content_is('ok')
             os.rmdir(uploads)
             t.get_ok('/readyz?exclude=search').status_is(503).content_is(
-                '[+]shutdown ok\n[-]uploads failed: reason withheld\n[+]search excluded: ok\nreadyz check failed\n'
+                '[+]shutdown ok\n[+]started ok\n[-]uploads failed: reason withheld\n[+]search excluded: ok\nreadyz check failed\n'
             )
             t.get_ok('/livez').status_is(200).content_is('ok')
     finally:

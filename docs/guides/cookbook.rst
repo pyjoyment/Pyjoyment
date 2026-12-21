@@ -577,6 +577,7 @@ their reasons go to the log only.
     HTTP/1.1 503 Service Unavailable
     ...
     [+]shutdown ok
+    [+]started ok
     [-]uploads failed: reason withheld
     readyz check failed
 
@@ -647,6 +648,7 @@ backlog, as ``--liveness-probe`` of
         end
         Note over M: before_server_start,<br/>listens on the port
         M->>W: forks the workers
+        Note over W: after_server_start
         K->>W: GET /livez
         W-->>K: 200 ok
         Note over K: startup passed:<br/>liveness and readiness begin
@@ -779,12 +781,81 @@ answers ``404 Not Found`` there instead of on the port of the application.
 :mod:`Pyjo.Server.Prefork` serves the port of management with a worker of its
 own, apart from the workers of the application, so that a probe or a scrape
 does not wait behind the workers that are busy, and
-:mod:`Pyjo.Server.Prethread` with a thread of its own. The probes there tell of
-that worker only: a liveness probe on the port of management passes also
-while every worker of the application hangs, so a deployment that needs its
-liveness to see them keeps it on the port of the application, as
-``tcpSocket``, and has the readiness probe and the metrics on the port of
-management.
+:mod:`Pyjo.Server.Prethread` with a thread of its own. The probes then tell of
+another process than the one that serves the application, so readiness asks
+the workers of the application, through their manager, and liveness does not.
+
+.. list-table::
+    :header-rows: 1
+
+    * -
+      - On the port of the application
+      - On the port of management of ``prefork`` and ``prethread``
+    * - answers
+      - the worker that accepts the connection
+      - the worker of management
+    * - ``/livez``
+      - the event loop of that worker answers
+      - the event loop of the worker of management answers, also while every
+        worker of the application hangs
+    * - ``shutdown``
+      - that worker stops gracefully
+      - the server stops gracefully
+    * - ``started``
+      - the hook ``after_server_start`` is fulfilled in that worker
+      - the hook ``after_server_start`` is fulfilled in the worker of
+        management
+    * - ``workers``
+      - none
+      - no worker of the application is ready
+    * - the checks of the application
+      - run in that worker
+      - run in the worker of management, and in each worker of the
+        application once, before it is ready
+
+A worker of the application is ready once the hook ``after_server_start`` is
+fulfilled in it, which waits for the checks of readiness of the plugin, and it
+tells its manager once, on the pipe of its heartbeats. The manager counts the
+workers of the application that are ready, are not stopping and have had a
+heartbeat within two :attr:`~Pyjo.Server.Prefork.Pyjo_Server_Prefork.heartbeat_interval`,
+as :attr:`~Pyjo.Server.Prefork.Pyjo_Server_Prefork.ready` says, and tells the
+worker of management whenever the count changes, through a socket pair of its
+own. One worker that is ready is enough: a pod that serves with fewer workers,
+as while a worker is replaced, stays in the endpoints of its Service, and a
+worker whose event loop blocks has no heartbeat, so a pod whose workers all
+block leaves them after two heartbeat intervals.
+
+.. mermaid::
+
+    sequenceDiagram
+        participant K as kubelet
+        participant MW as worker of management
+        participant M as prefork manager
+        participant W as worker of the application
+        M->>MW: forks
+        M->>W: forks
+        Note over W: after_server_start,<br/>the checks of readiness
+        W->>M: ready, once
+        loop every heartbeat_interval
+            W->>M: heartbeat
+        end
+        M->>MW: 1 worker is ready
+        K->>MW: GET /readyz
+        MW-->>K: 200 ok
+        Note over W: the event loop blocks,<br/>no heartbeat
+        M->>MW: 0 workers are ready
+        K->>MW: GET /readyz
+        MW-->>K: 503, [-]workers failed
+        K->>W: tcpSocket of the liveness probe
+        Note over K,W: the kernel accepts the connection<br/>into the backlog
+
+The liveness on the port of management tells of the worker of management
+only, so a deployment that needs its liveness to see the workers of the
+application keeps it on the port of the application, as ``tcpSocket``, and
+has the startup and readiness probes, both of ``/readyz``, and the metrics on
+the port of management. :mod:`Pyjo.Server.Daemon` serves both ports in one
+process, so the probes on its port of management tell of the application
+itself, without the check ``workers``.
 
 In Kubernetes, the port of management is a named port of the container and of
 the Service of the application, which its Ingress does not route to. The
@@ -799,6 +870,10 @@ NetworkPolicy can let in only the namespace of the monitoring.
         containerPort: 8080
       - name: management
         containerPort: 9090
+    startupProbe:
+      httpGet:
+        path: /readyz
+        port: management
     livenessProbe:
       tcpSocket:
         port: http
