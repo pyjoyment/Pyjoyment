@@ -78,6 +78,23 @@ their type hints, and shows the request and the response of each call:
        :code: python
 
 
+A test as a service
+~~~~~~~~~~~~~~~~~~~
+
+A scenario of the user agent against GitHub, a test script of ``Pyjo.Test``
+with a subtest for each step, which ``pyjo-prove`` runs as any other test:
+
+    .. include:: ../examples/test_service/github.py
+       :code: python
+
+An application of ``Pyjoyment.Lite`` that runs it again and again with a timer,
+as a synthetic check of monitoring, with a line of the log for each step and its
+time, and the results of the last run as JSON:
+
+    .. include:: ../examples/test_service/service.py
+       :code: python
+
+
 Applications of other frameworks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
