@@ -71,13 +71,15 @@ Prometheus has it, as ``http_server_request_duration_seconds``.
     ``metrics`` of the application.
 
 ``http.server.active_requests``
-    An up-down counter of the requests in progress, with
-    ``http.request.method`` and ``url.scheme``.
+    An up-down counter of the requests in progress of every server, with
+    ``http.request.method`` and ``url.scheme``. A WebSocket counts until the
+    end of its handshake.
 
 ``http.client.request.duration``
     A histogram of the durations of the requests of :mod:`Pyjo.UserAgent`,
     with ``http.request.method``, ``url.scheme``, ``server.address``,
-    ``server.port``, ``http.response.status_code``,
+    ``server.port``, which a UNIX domain socket, whose path is the address,
+    does not have, ``http.response.status_code``,
     ``network.protocol.version``, and ``error.type`` for a status of ``400``
     and more, or ``_OTHER`` for a request without a response, recorded to
     :attr:`Pyjo.UserAgent.Pyjo_UserAgent.metrics`.
