@@ -20,16 +20,15 @@ running = False
 
 
 # The scenario runs in a process of its own, as Pyjo.Test keeps its tests in the process and ends it with an atexit
-# handler, one run at a time, with a time limit of its interval; Pyjo.Prove runs it with asyncio, so the service runs on
-# the reactor of asyncio, the default
+# handler, one run at a time, with a time limit of its interval, in the event loop of the server, on any reactor
 async def run(loop):
     global last, running
     if running:
         return
     running = True
     try:
-        result = await Pyjo.Prove.run_script(
-            SCENARIO, [sys.executable], dict(os.environ), capture_stderr=True, timeout=INTERVAL
+        result = await Pyjo.Prove.run_script_p(
+            SCENARIO, [sys.executable], dict(os.environ), ioloop=loop, capture_stderr=True, timeout=INTERVAL
         )
     finally:
         running = False

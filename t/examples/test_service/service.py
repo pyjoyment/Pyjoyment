@@ -1,5 +1,4 @@
 import Pyjo.IOLoop
-import Pyjo.Reactor.Asyncio
 import Pyjo.Test.Pyjo
 
 from Pyjo.File import curfile
@@ -13,9 +12,6 @@ import tempfile
 
 ROOT = curfile().dirname().dirname().dirname().dirname()
 EXAMPLE = ROOT.child('examples', 'test_service')
-
-if not isinstance(Pyjo.IOLoop.singleton.reactor, Pyjo.Reactor.Asyncio.object):
-    plan(skip_all='Pyjo.Prove runs the scenario with asyncio')
 
 SCENARIOS = {
     'passing.py': """
