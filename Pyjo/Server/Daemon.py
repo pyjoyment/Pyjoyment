@@ -302,6 +302,21 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         Disable console messages.
         """
 
+        # Not in Mojolicious: whether the application has started in the process or thread of the server
+        self.started: bool | None = None
+        """::
+
+            started = daemon.started
+
+        ``True`` once the promise of
+        :meth:`Pyjo.App.Pyjo_App.server_started` of the application, and of
+        the hook ``after_server_start`` of :mod:`Pyjoyment`, is fulfilled in
+        the process or thread of the server, which :meth:`run` and the workers
+        of :mod:`Pyjo.Server.Prefork` and :mod:`Pyjo.Server.Prethread` start,
+        ``False`` before, and ``None`` for a server that has not been run, as
+        the one of :mod:`Pyjo.UserAgent`.
+        """
+
         self._connections: dict[str, dict[str, Any]] = {}
         self._servers: dict[str, Any] = {}
 
@@ -639,7 +654,10 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
             loop.reactor.io(wakee, wake).watch(wakee, True, False)
         try:
-            self.start().ioloop.start()
+            # Not in Mojolicious: the start of the server, which the application learns once the event loop runs
+            self.start()
+            loop.next_tick(lambda loop: self._server_started())
+            loop.start()
 
             # Not in Mojolicious: the end of the server, unless it has stopped immediately, whose cleanup a signal that
             # stops it immediately interrupts
@@ -656,6 +674,24 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             loop.remove(interval)
             loop.unsubscribe('finish', finished)
             self.max_requests = max_requests
+
+    # Not in Mojolicious: the start of the server, which the application learns as it learns its end, and after which the
+    # server is ready, once the promise of the application is fulfilled
+    def _server_started(self) -> None:
+        import Pyjo.Promise
+
+        self.started = False
+        if not isinstance(promise := self.app.server_started(self), Pyjo.Promise.object):
+            return self._ready()
+
+        def rejected(reason: Any = None) -> None:
+            self.app.log.error(f'Server not ready: {reason}')
+
+        promise.then(lambda *args: self._ready(), rejected)
+
+    # Not in Mojolicious: the server is ready, which a worker of Pyjo.Server.Prefork tells its manager too
+    def _ready(self) -> None:
+        self.started = True
 
     # Not in Mojolicious: the cleanup of the application runs the event loop of its promise, which a signal that stops
     # the server immediately stops, as it is the one of the server
