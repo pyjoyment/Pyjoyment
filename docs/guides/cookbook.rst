@@ -1856,6 +1856,9 @@ Its coroutine runs as a promise, which
 helper returns, and which nothing waits for anywhere else: a hook that awaits
 does not hold back the request, and a rejection that nothing handles is
 reported as an ``Unhandled rejected promise``.
+The coroutine of an event or of a hook runs at once until it first waits, so
+that it reads what the event gives it while it is there, as the transaction in
+a hook of ``after_dispatch``, which the server destroys once the hook returns.
 
 Timers
 ~~~~~~

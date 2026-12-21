@@ -450,7 +450,12 @@ pattern.match_partial(path)`.
 - `async sub` of Mojo is an `async def` that the reactor runs as a promise,
   `Pyjo.Promise.coroutine`, and Mojo's `AWAIT_*` methods are `__await__`. A
   reactor without asyncio drives a coroutine that awaits promises of
-  Pyjoyment; the asyncio reactor runs it as a task. Each step of it is an
+  Pyjoyment; the asyncio reactor runs it as a task, with the eager start of
+  asyncio, so that both run it at once until it first waits, as Mojo runs an
+  `async sub`. A reactor of an event loop whose tasks start later runs the
+  first step of the coroutine of a subscriber or of a hook itself, in
+  `run_subscriber`, as it reads what the event gives it, as the transaction in
+  a hook of `after_dispatch`. Each step of it is an
   event that ends `one_tick`, as a step of an `async sub` is a callback of
   `next_tick` in Mojo, so that code that waits with `one_tick` for what it
   does, as a server that waits for the response of an action, does not wait

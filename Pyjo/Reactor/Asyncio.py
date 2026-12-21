@@ -347,15 +347,21 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
             cancel = reactor.run_coroutine(coro, resolve, reject)
 
         Run a coroutine as a task of :attr:`loop`, where it can await anything
-        of the loop, and call ``resolve`` with what it returns or ``reject``
-        with the exception it raises. A task that is not done is something to
+        of the loop, at once until it first waits, as the base class does, and
+        call ``resolve`` with what it returns or ``reject`` with the exception
+        it raises. A loop that is not running starts it with its next
+        iteration. A task that is not done is something to
         watch, so that :meth:`start` does not stop before it, and each step of
         the coroutine is an event, which ends :meth:`one_tick`. It returns a
         function that cancels the task, whose coroutine gets
         :class:`asyncio.CancelledError` where it waits, and whose promise that
         it waits for is cancelled.
         """
-        task = self.loop.create_task(_steps(coro, weakref.WeakMethod(self._step)))
+        # The eager start of asyncio runs the first step at once, as an async sub of Mojo runs, so that the coroutine of a
+        # callback reads what the event gives it while it is there, as a hook of after_dispatch the transaction, which the
+        # server destroys once the hook returns; asyncio.Task takes eager_start since Python 3.12, create_task only since
+        # Python 3.14
+        task = asyncio.Task(_steps(coro, weakref.WeakMethod(self._step)), loop=self.loop, eager_start=True)
         self._tasks.add(task)
 
         def done(task: asyncio.Task[Any]) -> None:

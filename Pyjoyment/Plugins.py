@@ -158,7 +158,7 @@ class Pyjoyment_Plugins(Pyjo.EventEmitter.object):
         Emit events as hooks.
         """
         for cb in self.subscribers(name):
-            _returned(cb(*args))
+            _returned(cb(*args), subscriber=True)
         return self
 
     def emit_hook_reverse(self, name: str, *args: Any) -> Self:
@@ -170,7 +170,7 @@ class Pyjoyment_Plugins(Pyjo.EventEmitter.object):
         Emit events as hooks in reverse order.
         """
         for cb in reversed(self.subscribers(name)):
-            _returned(cb(*args))
+            _returned(cb(*args), subscriber=True)
         return self
 
     def load_plugin(self, name: str) -> Pyjoyment.Plugin.object:

@@ -373,6 +373,25 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
         step()
         return cancel
 
+    # Not in Mojolicious: the coroutine of a subscriber, which Mojo runs as an async sub, at once
+    def run_subscriber(
+        self, coro: Coroutine[Any, Any, Any], resolve: Callable[[Any], Anything], reject: Callable[[Any], Anything]
+    ) -> Callable[[], None] | None:
+        """::
+
+            cancel = reactor.run_subscriber(coro, resolve, reject)
+
+        Same as :meth:`run_coroutine`, for the coroutine of a subscriber of an
+        event or of a hook, which runs at once until it first waits, as Mojo
+        runs an ``async sub``, so that it reads what the event gives it while
+        it is there, as a hook of ``after_dispatch`` the transaction, which the
+        server destroys once the hook returns. The base class and
+        :mod:`Pyjo.Reactor.Asyncio` run every coroutine so, and a reactor of
+        an event loop that starts a task later runs the first step of such a
+        coroutine itself.
+        """
+        return self.run_coroutine(coro, resolve, reject)
+
     @classmethod
     def detect(cls) -> str:
         """::

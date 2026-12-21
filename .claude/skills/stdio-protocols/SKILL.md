@@ -48,9 +48,10 @@ their iterators, pull them as the streams of Node.js in their paused mode: the
 stream reads only while a promise waits, so that a peer that sends more than
 is asked for waits in the pipe, and what came before the first promise went to
 the subscribers of the event `read` alone, as a stream of Mojo emits what it
-reads at once. The reactor of asyncio runs a coroutine as a task, in the next
-cycle of its loop, where the base reactor runs it at once until it waits, so
-a promise or an iterator is made before the coroutine that awaits it, as
+reads at once. A reactor of another event loop, as Trio, starts the task of a
+coroutine in the next cycle of its loop, where the base reactor and the one of
+asyncio run it at once until it waits, so a promise or an iterator is made
+before the coroutine that awaits it, as
 `read_all_p` asks for its first chunk at once, and `once_p` before the event
 that it waits for. A stream that is closed already gives `None` and rejects a
 write at once, and fulfills `once_p('close')` and `close_gracefully_p`, as its
