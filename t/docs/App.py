@@ -80,6 +80,22 @@ with subtest('log'):
         app.log.debug('It works')
     like_ok(str(messages), r'It works', 'logged')
 
+with subtest('metrics'):
+    import Pyjo.Metrics
+
+    app = MyApp.new()
+    metrics = app.metrics
+    is_ok(metrics, Pyjo.Metrics.singleton, 'default')
+    app.metrics = Pyjo.Metrics.new()
+    isnt_ok(app.metrics, metrics, 'set')
+
+    # Count the orders
+    reader = Pyjo.Metrics.Export.MetricReader.new()
+    app.metrics.add_reader(reader)
+    app.metrics.meter('shop').create_counter('shop.orders').add(1, {'status': 'paid'})
+    point = reader.collect().resource_metrics[0].scope_metrics[0].metrics[0].data.data_points[0]
+    is_deeply_ok((point.attributes, point.value), ({'status': 'paid'}, 1), 'counted')
+
 with subtest('moniker'):
     app = MyApp.new()
     moniker = app.moniker

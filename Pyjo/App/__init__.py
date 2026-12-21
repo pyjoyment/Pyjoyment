@@ -65,6 +65,7 @@ Mojolicious until Mojolicious 7.
 import Pyjo.Base
 import Pyjo.Home
 import Pyjo.Log
+import Pyjo.Metrics
 import Pyjo.Promise
 import Pyjo.Server
 import Pyjo.Transaction.HTTP
@@ -101,6 +102,7 @@ class Pyjo_App(Pyjo.Base.object):
         """
         self._home: Pyjo.Home.object | None = None
         self._log: Pyjo.Log.object | None = None
+        self._metrics: Pyjo.Metrics.object | None = None
         self._moniker: str | None = None
         self._ua: Pyjo.UserAgent.object | None = None
 
@@ -167,6 +169,30 @@ class Pyjo_App(Pyjo.Base.object):
     @log.setter
     def log(self, value: Pyjo.Log.object) -> None:
         self._log = value
+
+    # Not in Mojolicious: the metrics of the application, as its log
+    @property
+    def metrics(self) -> Pyjo.Metrics.object:
+        """::
+
+            metrics = app.metrics
+            app.metrics = Pyjo.Metrics.new()
+
+        The metrics of your application, defaults to
+        :data:`Pyjo.Metrics.singleton`, the metrics of the process, which the
+        instrumentation of the toolkit records to, so that an exporter that
+        reads them gives both. ::
+
+            # Count the orders
+            app.metrics.meter('shop').create_counter('shop.orders').add(1, {'status': 'paid'})
+        """
+        if self._metrics is None:
+            self._metrics = Pyjo.Metrics.singleton
+        return self._metrics
+
+    @metrics.setter
+    def metrics(self, value: Pyjo.Metrics.object) -> None:
+        self._metrics = value
 
     @property
     def moniker(self) -> str:
