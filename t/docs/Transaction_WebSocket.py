@@ -204,6 +204,8 @@ with subtest('closed'):
     ws = Pyjo.Transaction.WebSocket.new()
     ws.on('finish', lambda ws, code, reason: print(code, reason))
     is_ok(output(lambda: ws.finish(1000, 'Bye').closed()), '1000 Bye\n', 'closed')
+    ok(ws.times['finish'] >= ws.times['start'], 'times of the WebSocket')
+    ok('finish' not in ws.handshake.times, 'not the ones of the handshake')
 
 with subtest('connection'):
     ws = Pyjo.Transaction.WebSocket.new()

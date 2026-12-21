@@ -142,7 +142,9 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         application has resumed it with its response in a server, or the first
         data of the response has been read in a user agent, and ``finish``,
         once it has finished, so that the metrics and the access log take the
-        same times, rather than each of them a clock of its own.
+        same times, rather than each of them a clock of its own. A WebSocket has
+        times of its own, without ``response``, from its opening to its close,
+        next to the ones of its ``handshake``.
         """
 
         self._kept_alive = kept_alive
