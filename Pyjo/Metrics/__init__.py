@@ -51,6 +51,52 @@ attributes of an instrument is a series of its own, so an attribute does not
 take a value that has no bound, as the ID of a user or the path of a request
 with its placeholders.
 
+Instrumentation
+---------------
+
+The toolkit records its own metrics, with the semantic conventions of
+OpenTelemetry where they have them, so that their dashboards work, and an
+exporter of Prometheus names them as the compatibility of OpenTelemetry and
+Prometheus has it, as ``http_server_request_duration_seconds``.
+
+``http.server.request.duration``
+    A histogram of the durations of the requests of every server, in seconds,
+    from the start of a transaction to its finish, of
+    :attr:`Pyjo.Transaction.Pyjo_Transaction.times`, with
+    ``http.request.method``, ``url.scheme``,
+    ``http.response.status_code``, ``network.protocol.version``,
+    ``http.route``, the pattern of the route of
+    :attr:`Pyjo.Transaction.Pyjo_Transaction.route` rather than the path,
+    and ``error.type`` for a status of ``500`` and more, recorded to the
+    ``metrics`` of the application.
+
+``http.server.active_requests``
+    An up-down counter of the requests in progress, with
+    ``http.request.method`` and ``url.scheme``.
+
+``http.client.request.duration``
+    A histogram of the durations of the requests of :mod:`Pyjo.UserAgent`,
+    with ``http.request.method``, ``url.scheme``, ``server.address``,
+    ``server.port``, ``http.response.status_code``,
+    ``network.protocol.version``, and ``error.type`` for a status of ``400``
+    and more, or ``_OTHER`` for a request without a response, recorded to
+    :attr:`Pyjo.UserAgent.Pyjo_UserAgent.metrics`.
+
+``pyjo.eventloop.delay``
+    A histogram of how late a timer of a second comes in the event loop of a
+    server and of each of its workers, in seconds, as a callback that blocks
+    the event loop delays every other one.
+
+``pyjo.server.workers.ready``
+    An observable gauge of the workers of the application of
+    :mod:`Pyjo.Server.Prefork` and :mod:`Pyjo.Server.Prethread` that are
+    ready, in the metrics of the worker of management, as
+    :attr:`~Pyjo.Server.Prefork.Pyjo_Server_Prefork.ready` has them.
+
+The method of a request is one that the semantic conventions name, or
+``_OTHER``, as :func:`http_method` gives it, and the durations of HTTP have
+the buckets of :data:`HTTP_DURATION_BOUNDARIES`.
+
 See also
 --------
 
@@ -90,6 +136,34 @@ type _Key = tuple[tuple[str, Any], ...]
 
 # The default buckets of a histogram of OpenTelemetry
 DEFAULT_BOUNDARIES: tuple[float, ...] = (0, 5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 7500, 10000)
+
+HTTP_DURATION_BOUNDARIES: tuple[float, ...] = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.075,
+    0.1,
+    0.25,
+    0.5,
+    0.75,
+    1,
+    2.5,
+    5,
+    7.5,
+    10,
+)
+"""
+The buckets of the durations of HTTP of the semantic conventions of
+OpenTelemetry, in seconds. ::
+
+    histogram = meter.create_histogram(
+        'shop.request.duration', unit='s', explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES
+    )
+"""
+
+# The methods of HTTP that the semantic conventions name, the others are _OTHER
+_HTTP_METHODS = frozenset(('CONNECT', 'DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT', 'QUERY', 'TRACE'))
 
 # The name of an instrument, as the API of OpenTelemetry has it
 _NAME = re.compile(r'[A-Za-z][A-Za-z0-9_./-]{0,254}')
@@ -715,6 +789,19 @@ def _resource(attributes: Attributes) -> dict[str, Any]:
         resource['service.name'] = service
     resource.update(dict(_key(attributes)))
     return resource
+
+
+def http_method(method: str) -> str:
+    """::
+
+        method = Pyjo.Metrics.http_method('GET')
+
+    The value of the attribute ``http.request.method`` of the semantic
+    conventions of OpenTelemetry for a method of HTTP: a known method in upper
+    case, and ``_OTHER`` for any other, so that a request with a method that
+    a client makes up does not make a series of its own.
+    """
+    return upper if (upper := method.upper()) in _HTTP_METHODS else '_OTHER'
 
 
 singleton = Pyjo_Metrics()

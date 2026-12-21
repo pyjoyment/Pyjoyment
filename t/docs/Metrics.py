@@ -200,6 +200,20 @@ with subtest('time'):
     is_ok(asyncio.run(pay_later()), 'paid', 'awaited')
     is_deeply_ok(collected(metrics), {'shop.payment.duration': [({'step': 'pay'}, 3)]}, 'timed')
 
+with subtest('HTTP_DURATION_BOUNDARIES'):
+    meter = Pyjo.Metrics.new().meter('shop')
+    histogram = meter.create_histogram(
+        'shop.request.duration', unit='s', explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES
+    )
+    is_ok(histogram.boundaries[0], 0.005, 'from 5 milliseconds')
+    is_ok(histogram.boundaries[-1], 10, 'to 10 seconds')
+
+with subtest('http_method'):
+    method = Pyjo.Metrics.http_method('GET')
+    is_ok(method, 'GET', 'known')
+    is_ok(Pyjo.Metrics.http_method('post'), 'POST', 'upper case')
+    is_ok(Pyjo.Metrics.http_method('BREW'), '_OTHER', 'other')
+
 with subtest('singleton'):
     meter = Pyjo.Metrics.singleton.meter('shop')
     is_ok(meter, Pyjo.Metrics.singleton.meter('shop'), 'same meter')
