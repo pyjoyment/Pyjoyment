@@ -73,6 +73,13 @@ with subtest('original_remote_address'):
     tx.original_remote_address = '127.0.0.1'
     is_ok(tx.original_remote_address, '127.0.0.1', 'set')
 
+with subtest('route'):
+    tx = Pyjo.Transaction.HTTP.new()
+    route = tx.route
+    is_ok(route, None, 'default')
+    tx.route = '/users/:id'
+    is_ok(tx.route, '/users/:id', 'set')
+
 with subtest('times'):
     tx = Pyjo.Transaction.HTTP.new()
     times = tx.times

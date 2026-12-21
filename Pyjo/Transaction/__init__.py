@@ -129,6 +129,21 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         Remote interface address.
         """
 
+        # Not in Mojolicious: the route of the transaction, which the metrics take
+        self.route: str | None = None
+        """::
+
+            route = tx.route
+            tx.route = '/users/:id'
+
+        The pattern of the route that a framework has dispatched the
+        transaction to, as :mod:`Pyjoyment.Routes` sets it, the whole pattern of
+        the first router that matches, which the metrics of a server take for
+        the attribute ``http.route`` of OpenTelemetry, as the path of a request
+        with the values of its placeholders would make a series for each
+        value.
+        """
+
         # Not in Mojolicious: the moments of the transaction, which the instrumentation and the plugins take
         self.times: dict[str, float] = {'start': steady_time()}
         """::
