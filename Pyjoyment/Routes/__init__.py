@@ -308,13 +308,18 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         cache = self.cache
         if result := cache.get(key):
             match.endpoint, match.stack = result['endpoint'], result['stack']
+            # Not in Mojolicious: the pattern of the route, of the first router that matches, for the metrics
+            if tx.route is None:
+                tx.route = result['route']
             return
 
         # Check routes
         match.find(c, method=method, path=path, websocket=bool(ws))
         if (route := match.endpoint) is None:
             return
-        cache.set(key, {'endpoint': route, 'stack': match.stack})
+        cache.set(key, {'endpoint': route, 'route': (pattern := route.to_str() or '/'), 'stack': match.stack})
+        if tx.route is None:
+            tx.route = pattern
 
     def _callback(self, c: 'Pyjoyment.Controller.object', cb: Callable[..., Any], last: bool) -> Any:
         if last:

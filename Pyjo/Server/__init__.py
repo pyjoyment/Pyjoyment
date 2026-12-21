@@ -70,6 +70,7 @@ import Pyjo.EventEmitter
 import Pyjo.Exception
 import Pyjo.File
 import Pyjo.Log
+import Pyjo.Metrics
 import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
 
@@ -83,9 +84,11 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+import weakref
 
+from collections.abc import Callable
 from pkgutil import extend_path
-from typing import Any, NoReturn, Protocol
+from typing import Any, NoReturn, Protocol, Self
 
 
 type Anything = builtins.object
@@ -153,6 +156,9 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
         super().__init__()
 
         self._app = app
+
+        # What counts the requests in progress for the metrics, by the transaction whose request has not come yet
+        self._measured: weakref.WeakKeyDictionary[Any, Callable[[], None]] = weakref.WeakKeyDictionary()
 
         self._trusted_proxies: list[str] | None = trusted_proxies
         self._reverse_proxy: bool | None = reverse_proxy
@@ -262,7 +268,21 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
         tx.req.trusted_proxies.extend(self.trusted_proxies)
         if self.reverse_proxy:
             tx.req.reverse_proxy = True
+
+        # Not in Mojolicious: the metrics of the requests, while an exporter reads them
+        if (metrics := getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton).recording:
+            self._measured[tx] = _measure(tx, metrics)
         return tx
+
+    # Not in Mojolicious: a request is in progress for the metrics from its event, which every server emits, where only the
+    # transactions of HTTP/1.1 have an event of their own, and whose subscribers an application replaces. The transaction
+    # of a WebSocket is the one of its handshake.
+    def emit(self, name: str, *args: Any) -> Self:
+        if name == 'request' and args and (measured := self._measured):
+            tx = args[0]
+            if (request := measured.pop(getattr(tx, 'handshake', tx), None)) is not None:
+                request()
+        return super().emit(name, *args)
 
     def daemonize(self) -> None:
         """::
@@ -351,6 +371,58 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
 
         if isinstance(promise := self.app.server_stopped(self), Pyjo.Promise.object):
             promise.wait()
+
+
+# Not in Mojolicious: the duration of a request and the requests in progress, as the semantic conventions of HTTP of
+# OpenTelemetry have them, with the pattern of the route rather than the path
+def _measure(tx: Pyjo.Transaction.HTTP.object, metrics: Pyjo.Metrics.object) -> Callable[[], None]:
+    meter = metrics.meter('Pyjo.Server')
+    duration = meter.create_histogram(
+        'http.server.request.duration',
+        unit='s',
+        description='Duration of HTTP server requests.',
+        explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES,
+    )
+    active = meter.create_up_down_counter(
+        'http.server.active_requests', unit='{request}', description='Number of active HTTP server requests.'
+    )
+    started: dict[str, Any] = {}
+    ref = weakref.ref(tx)
+
+    def request() -> None:
+        if (tx := ref()) is None:
+            return
+        started.update({'http.request.method': Pyjo.Metrics.http_method(tx.req.method), 'url.scheme': _scheme(tx)})
+        active.add(1, started)
+
+    def finish(tx: Pyjo.Transaction.HTTP.object) -> None:
+        if started:
+            active.add(-1, started)
+        req, res = tx.req, tx.res
+        # A connection closed before a whole request has no request to measure
+        if not req.is_finished and res.code is None:
+            return
+        attributes: dict[str, Any] = {
+            'http.request.method': Pyjo.Metrics.http_method(req.method),
+            'url.scheme': _scheme(tx),
+        }
+        if (code := res.code) is not None:
+            attributes['http.response.status_code'] = code
+        if code is None or code >= 500:
+            attributes['error.type'] = str(code) if code is not None else '_OTHER'
+        if version := req.version:
+            attributes['network.protocol.version'] = version
+        if (route := tx.route) is not None:
+            attributes['http.route'] = route
+        times = tx.times
+        duration.record(times.get('finish', times['start']) - times['start'], attributes)
+
+    tx.on('finish', finish)
+    return request
+
+
+def _scheme(tx: Pyjo.Transaction.HTTP.object) -> str:
+    return 'https' if tx.req.is_secure else 'http'
 
 
 # Not in Mojolicious: the script as a module of its own with a loader, where runpy.run_path gives it none, so that

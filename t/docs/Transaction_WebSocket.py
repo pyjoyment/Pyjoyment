@@ -312,6 +312,14 @@ with subtest('resume'):
     ws = ws.resume()
     is_deeply_ok(resumed, [True], 'handshake resumed')
 
+with subtest('route'):
+    ws = Pyjo.Transaction.WebSocket.new()
+    ws.handshake.route = '/users/:id'
+    route = ws.route
+    is_ok(route, '/users/:id', 'route of the handshake')
+    ws.route = '/echo'
+    is_ok(ws.handshake.route, '/echo', 'set for the handshake')
+
 with subtest('send'):
     ws = Pyjo.Transaction.WebSocket.new()
     ws = ws.send({'binary': b'\x00'})

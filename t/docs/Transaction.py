@@ -305,6 +305,13 @@ with subtest('result'):
     tx.res.error = {'message': 'Connection refused'}
     throws_ok(handle, re.compile(r'^Connection refused'), 'connection error')
 
+with subtest('route'):
+    tx = Pyjo.Transaction.HTTP.new()
+    route = tx.route
+    is_ok(route, None, 'default')
+    tx.route = '/users/:id'
+    is_ok(tx.route, '/users/:id', 'set')
+
 with subtest('server_read'):
     tx = MyTransaction.new()
     throws_ok(lambda: Pyjo.Transaction.object.server_read(tx, b''), NotImplementedError, 'abstract')
