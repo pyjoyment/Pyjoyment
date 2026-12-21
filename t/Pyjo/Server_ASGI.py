@@ -5,6 +5,7 @@ import Pyjo.Server.ASGI
 from Pyjo.Test import *
 from Pyjo.WebSocket import WS_PING, WS_PONG
 
+import asyncio
 import importlib
 import os
 import re
@@ -261,6 +262,56 @@ with subtest('Finish event'):
     app = server(finish)
     ASGIClient.run(app, *ASGIClient.http('GET', '/'))
     is_deeply_ok(finished, [True], 'transaction is finished')
+
+with subtest('Finish event of a client that is gone'):
+
+    async def gone(app, scope, messages, cancel):
+        queue = list(messages)
+
+        async def receive():
+            if queue:
+                return queue.pop(0)
+            await asyncio.Event().wait()
+
+        # The client is gone once the response starts, or later, when the server cancels the application
+        async def send(message):
+            if not cancel:
+                raise OSError('Client disconnected')
+
+        task = asyncio.ensure_future(app(scope, receive, send))
+        if cancel:
+            await asyncio.sleep(0.1)
+            task.cancel()
+        try:
+            await task
+        except (OSError, asyncio.CancelledError) as e:
+            return type(e).__name__
+
+    finished = []
+
+    def never(tx):
+        tx.on('finish', lambda tx, *args: finished.append(args))
+        if tx.is_websocket:
+            tx.handshake.on('finish', lambda tx: finished.append('handshake'))
+            tx.res.code = 101
+            tx.resume()
+
+    def disconnected(tx):
+        never(tx)
+        if not tx.is_websocket:
+            hello(tx)
+
+    is_ok(asyncio.run(gone(server(disconnected), *ASGIClient.http(), cancel=False)), 'OSError', 'send fails')
+    is_deeply_ok(finished, [()], 'finished once')
+    finished.clear()
+    is_ok(asyncio.run(gone(server(never), *ASGIClient.http(), cancel=True)), 'CancelledError', 'cancelled')
+    is_deeply_ok(finished, [()], 'finished once')
+    finished.clear()
+    is_ok(asyncio.run(gone(server(never), *ASGIClient.websocket(), cancel=False)), 'OSError', 'WebSocket send fails')
+    is_deeply_ok(finished, ['handshake', (1006, None)], 'handshake and WebSocket finished once')
+    finished.clear()
+    is_ok(asyncio.run(gone(server(never), *ASGIClient.websocket(), cancel=True)), 'CancelledError', 'cancelled')
+    is_deeply_ok(finished, ['handshake', (1006, None)], 'handshake and WebSocket finished once')
 
 with subtest('WebSocket'):
     events = []

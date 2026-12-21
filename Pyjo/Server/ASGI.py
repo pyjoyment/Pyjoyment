@@ -228,47 +228,52 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
                     break
 
         resumed = _Resumed(tx)
-        self.emit('request', tx)
-        await resumed.wait()
+        try:
+            self.emit('request', tx)
+            await resumed.wait()
 
-        # Response headers, without the framing of chunked content, and without the Date header that fix_headers adds,
-        # as the ASGI server adds its own
-        res = tx.res
-        dated = res.headers.date is not None
-        res.fix_headers()
-        if not dated:
-            res.headers.remove('Date')
-        content = res.content
-        chunked = content.is_chunked
-        headers = [
-            (name.lower().encode('latin-1'), value.encode('latin-1'))
-            for name, value in res.headers.to_list()
-            if not chunked or name.lower() != 'transfer-encoding'
-        ]
-        await send({'type': 'http.response.start', 'status': res.code or 404, 'headers': headers})
+            # Response headers, without the framing of chunked content, and without the Date header that fix_headers adds,
+            # as the ASGI server adds its own
+            res = tx.res
+            dated = res.headers.date is not None
+            res.fix_headers()
+            if not dated:
+                res.headers.remove('Date')
+            content = res.content
+            chunked = content.is_chunked
+            headers = [
+                (name.lower().encode('latin-1'), value.encode('latin-1'))
+                for name, value in res.headers.to_list()
+                if not chunked or name.lower() != 'transfer-encoding'
+            ]
+            await send({'type': 'http.response.start', 'status': res.code or 404, 'headers': headers})
 
-        # Response body
-        if not tx.is_empty:
-            unchunk = _Unchunk() if chunked else None
-            offset = 0
-            while True:
-                # No content yet, try again later
-                if (chunk := res.get_body_chunk(offset)) is None:
-                    await resumed.wait()
-                    continue
+            # Response body
+            if not tx.is_empty:
+                unchunk = _Unchunk() if chunked else None
+                offset = 0
+                while True:
+                    # No content yet, try again later
+                    if (chunk := res.get_body_chunk(offset)) is None:
+                        await resumed.wait()
+                        continue
 
-                # End of content
-                if not len(chunk):
-                    break
+                    # End of content
+                    if not len(chunk):
+                        break
 
-                offset += len(chunk)
-                if unchunk is not None:
-                    chunk = unchunk.parse(chunk)
-                if len(chunk):
-                    await send({'type': 'http.response.body', 'body': chunk, 'more_body': True})
+                    offset += len(chunk)
+                    if unchunk is not None:
+                        chunk = unchunk.parse(chunk)
+                    if len(chunk):
+                        await send({'type': 'http.response.body', 'body': chunk, 'more_body': True})
 
-        await send({'type': 'http.response.body', 'body': b'', 'more_body': False})
-        tx.closed()
+            await send({'type': 'http.response.body', 'body': b'', 'more_body': False})
+
+        # The end of the transaction also when the client is gone, which a server tells with an exception of send, or by
+        # cancelling the application
+        finally:
+            tx.closed()
 
     # The start and the end of the server, which the application learns, and whose cleanup the ASGI server waits for
     async def _lifespan(self, receive: Receive, send: Send) -> None:
@@ -303,41 +308,43 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
             tx.req.headers.upgrade = 'websocket'
         ws = Pyjo.Transaction.WebSocket.new(handshake=tx)
         handshake = _Resumed(tx)
-        self.emit('request', server_handshake(ws))
-        await handshake.wait()
+        try:
+            try:
+                self.emit('request', server_handshake(ws))
+                await handshake.wait()
 
-        # Rejected
-        if ws.res.code != 101:
-            await send({'type': 'websocket.close', 'code': 1008})
-            tx.closed()
+                # Rejected
+                if ws.res.code != 101:
+                    await send({'type': 'websocket.close', 'code': 1008})
+                    return
+
+                # Established, the ASGI server compresses messages itself
+                await send({'type': 'websocket.accept', 'subprotocol': ws.protocol})
+            finally:
+                tx.closed()
+            ws.set(established=True, compressed=False)
+
+            # Write messages as they are sent, and read them as they arrive
+            writer = _Writer(ws, send)
+            while not writer.closed:
+                message = await receive()
+                if message['type'] == 'websocket.receive':
+                    if (text := message.get('text')) is not None:
+                        ws.parse_message((1, 0, 0, 0, WS_TEXT, text.encode()))
+                    else:
+                        ws.parse_message((1, 0, 0, 0, WS_BINARY, message.get('bytes') or b''))
+                elif message['type'] == 'websocket.disconnect':
+                    writer.stop()
+                    code = message.get('code', 1005)
+                    if code == 1005:
+                        ws.parse_message((1, 0, 0, 0, WS_CLOSE, b''))
+                    elif code != 1006:
+                        reason = (message.get('reason') or '').encode()
+                        ws.parse_message((1, 0, 0, 0, WS_CLOSE, struct.pack('>H', code) + reason))
+                    break
+            await writer.done
+        finally:
             ws.closed()
-            return
-
-        # Established, the ASGI server compresses messages itself
-        await send({'type': 'websocket.accept', 'subprotocol': ws.protocol})
-        tx.closed()
-        ws.set(established=True, compressed=False)
-
-        # Write messages as they are sent, and read them as they arrive
-        writer = _Writer(ws, send)
-        while not writer.closed:
-            message = await receive()
-            if message['type'] == 'websocket.receive':
-                if (text := message.get('text')) is not None:
-                    ws.parse_message((1, 0, 0, 0, WS_TEXT, text.encode()))
-                else:
-                    ws.parse_message((1, 0, 0, 0, WS_BINARY, message.get('bytes') or b''))
-            elif message['type'] == 'websocket.disconnect':
-                writer.stop()
-                code = message.get('code', 1005)
-                if code == 1005:
-                    ws.parse_message((1, 0, 0, 0, WS_CLOSE, b''))
-                elif code != 1006:
-                    reason = (message.get('reason') or '').encode()
-                    ws.parse_message((1, 0, 0, 0, WS_CLOSE, struct.pack('>H', code) + reason))
-                break
-        await writer.done
-        ws.closed()
 
 
 # The next resume event of a transaction, which may come before it is waited for
@@ -387,6 +394,12 @@ class _Writer:
         self._send = send
         self._stopped = False
         self._ws = ws
+
+        # It does not wait for more messages once the WebSocket is closed, as by a server that cancels the application
+        def finish(ws: Pyjo.Transaction.WebSocket.object, code: int, reason: str | None) -> None:
+            self.stop()
+
+        ws.on('finish', finish)
         self.done = Pyjo.Promise.new(self._write())
 
     def stop(self) -> None:
