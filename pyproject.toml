@@ -317,6 +317,8 @@ strict = [
   "Pyjo/Message/__init__.py",
   "Pyjo/Message/Request.py",
   "Pyjo/Message/Response.py",
+  "Pyjo/Metrics/__init__.py",
+  "Pyjo/Metrics/Export.py",
   "Pyjo/Parameters.py",
   "Pyjo/Path.py",
   "Pyjo/Promise.py",
