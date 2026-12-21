@@ -92,6 +92,20 @@ Kubernetes, which the kernel accepts into the backlog, as
 :mod:`Pyjoyment.Command.Author.generate.kubernetes` makes it with
 ``--liveness-probe``, and ``/readyz`` stays its readiness probe.
 
+On a port of management, as ``-l 'http://*:9090?management=1'``, with
+``management=True``, the probes are apart from the traffic of the application,
+on a port that the Ingress does not route to. With
+:mod:`Pyjo.Server.Prefork`, the worker of management answers them, so that a
+probe does not wait behind the workers of the application that are busy, and
+they tell of that worker only: a probe of liveness there answers also while
+every worker of the application hangs. An application that needs its liveness
+to see them keeps the probe of liveness on the port of the application, as
+``tcpSocket`` of Kubernetes, which connects to the port of the application,
+and ``/readyz`` on the port of management. ::
+
+    # The probes on the port of management of the server
+    app.plugin('Health', management=True)
+
 See :mod:`Pyjoyment.Plugins` for a list of plugins that are available by
 default.
 
@@ -120,6 +134,18 @@ Options
     app.plugin('Health', livez='/-/live')
 
     The path of liveness, defaults to ``/livez``, ``None`` leaves it out.
+
+``management`` ::
+
+    app.plugin('Health', management=True)
+    app.plugin('Health', management='only')
+
+    The probes on the listen sockets of management of
+    :attr:`Pyjo.Server.Daemon.Pyjo_Server_Daemon.listen`, with the value of
+    the condition ``management`` of :mod:`Pyjoyment.Routes`: ``True`` on
+    them, and on every listen socket of a server without them, ``'only'``
+    on them alone, and by default ``False``, where the application answers,
+    not on them.
 
 ``readyz`` ::
 
@@ -232,9 +258,14 @@ class Pyjoyment_Plugin_Health(Pyjoyment.Plugin.object):
         }
         ready = paths['readyz']
 
+        # The probes on the management port, with the condition management of the routes, or by default where the
+        # application answers, not on a listen socket of management
+        management = conf.get('management', False)
+        condition = app.routes.conditions['management']
+
         def around_dispatch(next: Callable[[], Any], c: 'Pyjoyment.Controller.object') -> Any:
             req = c.req
-            if req.method not in ('GET', 'HEAD'):
+            if req.method not in ('GET', 'HEAD') or not condition(app.routes, c, {}, management):
                 return next()
             route = req.url.path.to_route()
             if (found := live.get(route)) is not None:

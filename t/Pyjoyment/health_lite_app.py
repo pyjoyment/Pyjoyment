@@ -303,4 +303,24 @@ with subtest('Readiness while the daemon stops gracefully'):
     Pyjo.IOLoop.reset()
     ok(not Pyjo.IOLoop.is_stopping(), 'not stopping')
 
+with subtest('Port of management'):
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+    results = {}
+    for management in (False, True, 'only'):
+        other = application({'management': management})
+        with Pyjo.Server.Daemon.new(app=other, listen=listen, silent=True) as daemon:
+            ports = daemon.start().ports()
+            results[management] = [ua.get(f'http://127.0.0.1:{port}/livez').res.code for port in ports]
+            results[management].append(ua.get(f'http://127.0.0.1:{ports[0]}/').res.text)
+    is_ok(results[False], [200, 404, 'Hello!'], 'where the application answers by default')
+    is_ok(results[True], [404, 200, 'Hello!'], 'on the port of management')
+    is_ok(results['only'], [404, 200, 'Hello!'], 'on the port of management only')
+
+    # Without a port of management
+    t = Pyjo.Test.Pyjo.new(application({'management': True}))
+    t.get_ok('/livez').status_is(200)
+    t = Pyjo.Test.Pyjo.new(application({'management': 'only'}))
+    t.get_ok('/livez').status_is(404)
+
 done_testing()
