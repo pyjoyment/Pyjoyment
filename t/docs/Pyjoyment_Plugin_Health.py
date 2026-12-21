@@ -89,6 +89,22 @@ with subtest('Endpoints'):
     like_ok(str(logs), r'\[warn\] .*Health check "db" failed: Connection refused', 'right message')
     db.up = True
 
+with subtest('Port of management'):
+    import Pyjo.IOLoop
+    import Pyjo.Server.Daemon
+    import Pyjo.UserAgent
+
+    # The probes on the port of management of the server
+    app = application()
+    app.plugin('Health', management=True)
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
+    with Pyjo.Server.Daemon.new(app=app, listen=listen, silent=True) as daemon:
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        application_port, management_port = daemon.start().ports()
+        is_ok(ua.get(f'http://127.0.0.1:{management_port}/readyz').res.code, 200, 'on the port of management')
+        is_ok(ua.get(f'http://127.0.0.1:{application_port}/readyz').res.code, 404, 'not on the port of the application')
+        is_ok(ua.get(f'http://127.0.0.1:{application_port}/').res.text, 'Hello!', 'the application')
+
 with subtest('checks'):
     app = application()
     app.plugin('Health', checks={'db': lambda c: db.ping()})
@@ -106,6 +122,15 @@ with subtest('livez'):
     app = application()
     app.plugin('Health', livez='/-/live')
     Pyjo.Test.Pyjo.new(app).get_ok('/-/live').status_is(200).content_is('ok')
+
+with subtest('management'):
+    # A server without listen sockets of management, as the one of Pyjo.Test.Pyjo
+    app = application()
+    app.plugin('Health', management=True)
+    Pyjo.Test.Pyjo.new(app).get_ok('/livez').status_is(200).content_is('ok')
+    app = application()
+    app.plugin('Health', management='only')
+    Pyjo.Test.Pyjo.new(app).get_ok('/livez').status_is(404)
 
 with subtest('readyz'):
     app = application()

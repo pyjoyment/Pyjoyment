@@ -80,6 +80,16 @@ python app.py prefork -l 'h2c://127.0.0.1:8080'             # HTTP/2 with prior 
 - `-a` (`PYJO_ACCEPTS`, 10000) replaces a worker after as many connections,
   less up to half at random, so that the workers do not restart at once: it
   is the `--max-requests` of gunicorn with its jitter built in.
+- A listen location with `?management=1` is a port of management for the
+  probes and the metrics: `-l 'http://*:8080' -l 'http://*:9090?management=1'`,
+  `plugin('Health', management=True)` and
+  `r.get('/metrics').requires(management=True)`. The routes of the application
+  do not answer there, and `management=True` answers on every port of a server
+  without one, as `daemon` in development and `Pyjo.Test.Pyjo`, where
+  `management='only'` answers 404. `prefork` serves it with one worker of its
+  own, `prethread` with a thread, so the probes there tell of that worker only:
+  keep the liveness probe on the port of the application, as `tcpSocket`, and
+  expose the port of management in neither the Service nor the Ingress.
 
 ## From gunicorn
 

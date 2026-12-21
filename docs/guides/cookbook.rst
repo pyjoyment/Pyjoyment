@@ -752,6 +752,60 @@ for.
           myapp:
             condition: service_healthy
 
+Management port
+~~~~~~~~~~~~~~~
+
+The endpoints of the operation, as the probes and the metrics, are not for the
+clients of the application. A listen location with ``management=1`` is a port
+of management for them, apart from the port of the application, and a route
+with the condition ``management`` answers there, where the routes of the
+application and its static files do not.
+
+.. code-block:: console
+
+    $ python myapp.py prefork -l 'http://*:8080' -l 'http://*:9090?management=1'
+
+.. code-block:: python
+
+    app.plugin('Health', management=True)
+    app.routes.get('/metrics').requires(management=True).to('metrics#show')
+
+``management=True`` answers on the port of management, and on every port of a
+server without one, as ``daemon`` in development and the tests of
+:mod:`Pyjo.Test.Pyjo`; ``management='only'`` answers on the port of
+management alone, so that a server whose port of management is forgotten
+answers ``404 Not Found`` there instead of on the port of the application.
+
+:mod:`Pyjo.Server.Prefork` serves the port of management with a worker of its
+own, apart from the workers of the application, so that a probe or a scrape
+does not wait behind the workers that are busy, and
+:mod:`Pyjo.Server.Prethread` with a thread of its own. The probes there tell of
+that worker only: a liveness probe on the port of management passes also
+while every worker of the application hangs, so a deployment that needs its
+liveness to see them keeps it on the port of the application, as
+``tcpSocket``, and has the readiness probe and the metrics on the port of
+management.
+
+In Kubernetes, the port of management is a port of the container that the
+Service of the application and its Ingress do not expose. The kubelet
+reaches it for the probes, Prometheus through a Service of its own or the
+pod, and a NetworkPolicy lets in only the namespace of the monitoring.
+
+.. code-block:: yaml
+
+    ports:
+      - name: http
+        containerPort: 8080
+      - name: management
+        containerPort: 9090
+    livenessProbe:
+      tcpSocket:
+        port: http
+    readinessProbe:
+      httpGet:
+        path: /readyz
+        port: management
+
 Access log
 ~~~~~~~~~~
 
