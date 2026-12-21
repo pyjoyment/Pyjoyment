@@ -58,6 +58,16 @@ with subtest('Custom event loop'):
     ok(not fail, 'no error')
     is_deeply_ok(result, ['♥'], 'right structure')
 
+    # A promise of the event loop, which settles it without the singleton
+    result = []
+    promise = loop.subprocess().run_p(lambda subprocess: '♥')
+    is_ok(promise.ioloop, loop, 'promise of the loop')
+    promise.then(lambda *values: (result.extend(values), loop.stop()))
+    timer = loop.timer(30, lambda loop: loop.stop())
+    loop.start()
+    loop.remove(timer)
+    is_deeply_ok(result, ['♥'], 'settled in the loop')
+
 with subtest('Multiple return values'):
     fail = result = None
     subprocess = Pyjo.IOLoop.Subprocess.new()

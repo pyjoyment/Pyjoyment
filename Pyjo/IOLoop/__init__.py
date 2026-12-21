@@ -717,7 +717,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
         # Pyjo.IOLoop.ChildProcess uses Pyjo.IOLoop
         import Pyjo.IOLoop.ChildProcess
 
-        return Pyjo.IOLoop.ChildProcess.new(reactor=self.reactor).spawn(args, **options)
+        return Pyjo.IOLoop.ChildProcess.new(ioloop=self).spawn(args, **options)
 
     def start(self) -> None:
         """::

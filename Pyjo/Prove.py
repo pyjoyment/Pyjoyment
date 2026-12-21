@@ -614,7 +614,7 @@ def _spawn(
         result.timed_out = timeout
         _kill(child)
 
-    child = Pyjo.IOLoop.ChildProcess.new(reactor=loop.reactor)
+    child = Pyjo.IOLoop.ChildProcess.new(ioloop=loop)
     child.on('error', failed)
     child.on('exit', exited)
     child.on('close', closed)
@@ -658,7 +658,7 @@ def _wait(promise: Pyjo.Promise.object, loop: Pyjo.IOLoop.object) -> None:
 
 
 def _stop(loop: Pyjo.IOLoop.object) -> None:
-    children = [child for child in _CHILDREN if child.reactor is loop.reactor]
+    children = [child for child in _CHILDREN if child.ioloop is loop]
     for child in children:
         _kill(child)
     deadline = time.monotonic() + 5
@@ -1249,7 +1249,7 @@ def _python_p(command: Sequence[str], loop: Pyjo.IOLoop.object) -> Pyjo.Promise.
     def read(stream: Any, chunk: bytes) -> None:
         out.extend(chunk)
 
-    child = Pyjo.IOLoop.ChildProcess.new(reactor=loop.reactor)
+    child = Pyjo.IOLoop.ChildProcess.new(ioloop=loop)
     child.on('close', closed)
     child.on('error', failed)
     child.spawn([*command, '-c', 'import sys; print(*sys.version_info[:3])'], stdio=['ignore', 'pipe', 'ignore'])
