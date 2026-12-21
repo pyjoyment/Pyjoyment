@@ -108,6 +108,24 @@ def unlink_builtins(app, doctree):
             node.replace_self(node.children)
 
 
+# An annotation that autodoc cannot evaluate, as 'Pyjo.DOM.object' of a module that
+# imports Pyjo.DOM for type checkers only, keeps its text, where `object` is the
+# alias of the class that skip_alias leaves out, which has no target: it links to
+# the class itself. An annotation that autodoc evaluates names the class already.
+def link_object(app, env, node, contnode):
+    target = node.get('reftarget', '')
+    if node.get('refdomain') != 'py' or not target.endswith('.object'):
+        return None
+    try:
+        cls = importlib.import_module(target.removesuffix('.object')).object
+    except (ImportError, AttributeError):
+        return None
+    if not isinstance(cls, type):
+        return None
+    target = f'{cls.__module__}.{cls.__qualname__}'
+    return env.domains['py'].resolve_xref(env, node['refdoc'], app.builder, node['reftype'], target, node, contnode)
+
+
 # The attribute `__weakref__` that Python makes for a class without `__slots__`
 # is not an API of the class, but `:special-members:` without a list documents it
 def skip_weakref(app, what, name, obj, skip, options):
@@ -131,6 +149,7 @@ def source_link(app, pagename, templatename, context, doctree):
 
 def setup(app):
     app.connect('doctree-read', unlink_builtins)
+    app.connect('missing-reference', link_object)
     app.connect('autodoc-skip-member', skip_alias)
     app.connect('autodoc-skip-member', skip_weakref)
     app.connect('html-page-context', source_link)
