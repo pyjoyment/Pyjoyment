@@ -186,11 +186,8 @@ ignore = [
   "TID251",
 ]
 # TID251 "`asyncio` is banned: ...": the reactor is the one that uses the
-# event loop, the test harness runs the scripts with asyncio, and the examples
-# and the benchmarks are the code of a user.
+# event loop, and the examples and the benchmarks are the code of a user.
 "Pyjo/Reactor/**" = ["TID251"]
-"Pyjo/Prove.py" = ["TID251"]
-"Pyjo/Test/pytest_plugin.py" = ["TID251"]
 "benchmarks/**" = ["TID251"]
 "examples/**" = [
   "TID251",

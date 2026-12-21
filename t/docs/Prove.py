@@ -251,41 +251,71 @@ with tempfile.TemporaryDirectory() as tmp:
 
         with subtest('run_script'):
             names, _ = run("""
-                result = await run_script('t/test.py', [sys.executable], dict(os.environ))
+                result = run_script('t/test.py', [sys.executable], dict(os.environ))
             """)
             is_ok(names['result'].passed, True, 'result.passed')
             is_ok(names['result'].exit_status, 0, 'result.exit_status')
 
             names, _ = run("""
-                result = await run_script('t/test.py', [sys.executable], dict(os.environ), timeout=60)
+                result = run_script('t/test.py', [sys.executable], dict(os.environ), timeout=60)
             """)
             is_ok(names['result'].passed, True, 'result.passed with a timeout')
             is_ok(names['result'].timed_out, None, 'result.timed_out')
 
             names, _ = run("""
-                result = await run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True)
+                result = run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True)
             """)
             is_ok(names['result'].passed, True, 'result.passed with the standard error captured')
             is_deeply_ok(names['result'].stderr, [], 'result.stderr')
 
             names, _ = run("""
-                result = await run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True, stderr_lines=100)
+                result = run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True, stderr_lines=100)
             """)
             is_ok(names['result'].passed, True, 'result.passed with a limit of the standard error')
             is_ok(names['result'].stderr_left_out, 0, 'result.stderr_left_out')
 
             names, out = run("""
-                result = await run_script('t/test.py', [sys.executable], dict(os.environ), progress=print)
+                result = run_script('t/test.py', [sys.executable], dict(os.environ), progress=print)
             """)
             is_ok(names['result'].passed, True, 'result.passed with the progress')
             is_ok(out.count("Result(path='t/test.py'"), 2, 'progress at the start and after the test')
 
             shutil.copytree('t', os.path.join('project', 't'))
             names, _ = run("""
-                result = await run_script('t/test.py', [sys.executable], dict(os.environ), cwd='project')
+                result = run_script('t/test.py', [sys.executable], dict(os.environ), cwd='project')
             """)
             is_ok(names['result'].passed, True, 'result.passed in the directory')
             is_ok(names['result'].path, 't/test.py', 'result.path relative to the directory')
+
+        with subtest('run_script_p'):
+            import Pyjo.IOLoop
+            import Pyjo.Promise
+
+            names, _ = run("""
+                promise = run_script_p('t/test.py', [sys.executable], dict(os.environ))
+            """)
+            results = []
+            names['promise'].then(results.append).wait()
+            is_ok(results[0].passed, True, 'result of the promise')
+
+            names, _ = run(
+                """
+                loop = Pyjo.IOLoop.new()
+                promise = run_script_p('t/test.py', [sys.executable], dict(os.environ), ioloop=loop)
+            """,
+                Pyjo=Pyjo,
+            )
+            results = []
+            names['promise'].then(results.append).wait()
+            is_ok(results[0].passed, True, 'result of the promise of another event loop')
+
+            # A test script in an application, on any reactor
+            async def scenario():
+                return await Pyjo.Prove.run_script_p('t/test.py', [sys.executable], dict(os.environ), timeout=60)
+
+            results = []
+            Pyjo.Promise.new(scenario()).then(results.append).wait()
+            is_ok(results[0].passed, True, 'result awaited')
 
         with subtest('find_scripts'):
             names, _ = run("""
@@ -299,32 +329,32 @@ with tempfile.TemporaryDirectory() as tmp:
 
         with subtest('run'):
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=2))
+                results = run(['t/a.py', 't/b.py'], jobs=2)
             """)
             is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results')
             like_ok(out, r'(?m)^t/a\.py \.+ ok$', 'line for t/a.py')
             like_ok(out, r'(?m)^Result: PASS$', 'summary')
 
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=0))
+                results = run(['t/a.py', 't/b.py'], jobs=0)
             """)
             is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results with the jobs of the processors')
             like_ok(out, r'(?m)^Result: PASS$', 'summary with the jobs of the processors')
 
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], timeout=60, trap=True))
+                results = run(['t/a.py', 't/b.py'], timeout=60, trap=True)
             """)
             is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results with a timeout and trap')
             like_ok(out, r'(?m)^Result: PASS$', 'summary with a timeout and trap')
 
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True))
+                results = run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True)
             """)
             is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results with the standard error captured')
             like_ok(out, r'(?m)^Result: PASS$', 'summary with the standard error captured')
 
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True, stderr_lines=1000))
+                results = run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True, stderr_lines=1000)
             """)
             is_ok(
                 [r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results with a limit of the standard error'
@@ -332,22 +362,57 @@ with tempfile.TemporaryDirectory() as tmp:
             like_ok(out, r'(?m)^Result: PASS$', 'summary with a limit of the standard error')
 
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], color=False))
+                results = run(['t/a.py', 't/b.py'], color=False)
             """)
             is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results without colors')
             unlike_ok(out, r'\033', 'no colors')
 
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], count=False))
+                results = run(['t/a.py', 't/b.py'], count=False)
             """)
             is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results without the count')
             unlike_ok(out, r'\r', 'no count')
 
             names, out = run("""
-                results = asyncio.run(run(['t/a.py', 't/b.py'], skip={'t/b.py': 'not now'}))
+                results = run(['t/a.py', 't/b.py'], console=False)
+            """)
+            is_ok([r.path for r in names['results']], ['t/a.py', 't/b.py'], 'results without the console')
+            is_ok(out, '', 'no output')
+
+            names, out = run("""
+                results = run(['t/a.py', 't/b.py'], skip={'t/b.py': 'not now'})
             """)
             is_ok([r.skip_all for r in names['results']], [None, 'not now'], 'results with a skipped script')
             like_ok(out, r'(?m)^t/b\.py \.+ skipped: not now$', 'line of the skipped script')
+
+        with subtest('run_p'):
+            names, _ = run("""
+                promise = run_p(['t/a.py', 't/b.py'], jobs=2)
+            """)
+            results = []
+            with contextlib.redirect_stdout(io.StringIO()):
+                names['promise'].then(results.append).wait()
+            is_ok([r.path for r in results[0]], ['t/a.py', 't/b.py'], 'results of the promise')
+
+            names, _ = run(
+                """
+                loop = Pyjo.IOLoop.new()
+                promise = run_p(['t/a.py', 't/b.py'], jobs=2, ioloop=loop)
+            """,
+                Pyjo=Pyjo,
+            )
+            results = []
+            with contextlib.redirect_stdout(io.StringIO()):
+                names['promise'].then(results.append).wait()
+            is_ok([r.path for r in results[0]], ['t/a.py', 't/b.py'], 'results of the promise of another event loop')
+
+            # The test scripts in an application, on any reactor
+            async def scripts_p():
+                return await Pyjo.Prove.run_p(['t/a.py', 't/b.py'], jobs=2, console=False)
+
+            results = []
+            Pyjo.Promise.new(scripts_p()).then(results.append).wait()
+            is_ok([r.passed for r in results[0]], [True, True], 'results awaited')
 
         with subtest('main'):
             names, out = run("""

@@ -197,8 +197,12 @@ Functions
 ---------
 """
 
+import Pyjo.IOLoop
+import Pyjo.IOLoop.ChildProcess
+import Pyjo.Promise
+import Pyjo.Reactor.Poll
+
 import argparse
-import asyncio
 import collections
 import contextlib
 import io
@@ -210,17 +214,33 @@ import signal
 import sys
 import time
 import tomllib
+import weakref
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, Any, TextIO, TypedDict, Unpack
 
 
 if TYPE_CHECKING:
     import Pyjo.DOM
 
 
-__all__ = ['Point', 'Result', 'find_scripts', 'finish', 'junit', 'main', 'markdown', 'parse', 'run', 'run_script']
+__all__ = [
+    'Point',
+    'Result',
+    'RunOptions',
+    'ScriptOptions',
+    'find_scripts',
+    'finish',
+    'junit',
+    'main',
+    'markdown',
+    'parse',
+    'run',
+    'run_p',
+    'run_script',
+    'run_script_p',
+]
 
 
 RE_VERSION = re.compile(r'TAP version (\d+)\s*$')
@@ -406,114 +426,252 @@ def finish(result: Result) -> None:
         result.errors.append(f'Non-zero exit status: {result.exit_status}')
 
 
-async def run_script(
+class ScriptOptions(TypedDict, total=False):
+    """
+    The options of :func:`run_script` and :func:`run_script_p`.
+    """
+
+    verbose: bool
+    stream: bool
+    timeout: float | None
+    capture_stderr: bool
+    stderr_lines: int | None
+    color: bool
+    progress: Callable[[Result], object] | None
+    cwd: str | None
+
+
+def run_script(path: str, command: Sequence[str], env: dict[str, str], **options: Unpack[ScriptOptions]) -> Result:
+    """::
+
+        result = run_script('t/test.py', [sys.executable], dict(os.environ))
+        result = run_script('t/test.py', [sys.executable], dict(os.environ), timeout=60)
+        result = run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True)
+        result = run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True, stderr_lines=100)
+        result = run_script('t/test.py', [sys.executable], dict(os.environ), progress=print)
+        result = run_script('t/test.py', [sys.executable], dict(os.environ), cwd='project')
+
+    Run a test script and parse its TAP output, and block until it has ended,
+    in an event loop of its own, on :mod:`Pyjo.Reactor.Poll`, apart from the
+    reactor of ``PYJO_REACTOR``, which the scripts get, so that a defect of
+    the reactor that they test does not take the harness down with them. The
+    standard error of the script goes to the standard error of this process,
+    or with ``capture_stderr`` to the lines of :attr:`Result.stderr`, at most
+    ``stderr_lines`` of them, the first half and the last half, with the
+    number of the lines between them in :attr:`Result.stderr_left_out`. With
+    ``verbose`` and ``stream``, the TAP output is printed as it comes, colored
+    with ``color``. ``progress`` is called with the result when the script
+    starts and after each of its tests. A script that runs longer than
+    ``timeout`` seconds is killed, with the processes it started. A script
+    whose ``requires-python`` the Python of the command does not satisfy is
+    skipped without running. The script runs in the directory ``cwd``, the
+    current one by default, which its path is relative to.
+    """
+    loop = _loop()
+    results: list[Result] = []
+    _wait(run_script_p(path, command, env, ioloop=loop, **options).then(results.append), loop)
+    return results[0]
+
+
+def run_script_p(
     path: str,
     command: Sequence[str],
     env: dict[str, str],
     *,
-    verbose: bool = False,
-    stream: bool = False,
-    timeout: float | None = None,
-    capture_stderr: bool = False,
-    stderr_lines: int | None = None,
-    color: bool = False,
-    progress: Callable[[Result], object] | None = None,
-    cwd: str | None = None,
-) -> Result:
+    ioloop: Pyjo.IOLoop.object | None = None,
+    **options: Unpack[ScriptOptions],
+) -> Pyjo.Promise.object:
     """::
 
-        result = await run_script('t/test.py', [sys.executable], dict(os.environ))
-        result = await run_script('t/test.py', [sys.executable], dict(os.environ), timeout=60)
-        result = await run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True)
-        result = await run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True, stderr_lines=100)
-        result = await run_script('t/test.py', [sys.executable], dict(os.environ), progress=print)
-        result = await run_script('t/test.py', [sys.executable], dict(os.environ), cwd='project')
+        promise = run_script_p('t/test.py', [sys.executable], dict(os.environ))
+        loop = Pyjo.IOLoop.new()
+        promise = run_script_p('t/test.py', [sys.executable], dict(os.environ), ioloop=loop)
 
-    Run a test script and parse its TAP output. The standard error of the
-    script goes to the standard error of this process, or with
-    ``capture_stderr`` to the lines of :attr:`Result.stderr`, at most
-    ``stderr_lines`` of them, the first half and the last half, with the number
-    of the lines between them in :attr:`Result.stderr_left_out`. With ``verbose``
-    and ``stream``, the TAP output is printed as it comes, colored with
-    ``color``. ``progress`` is called with the result when the script starts
-    and after each of its tests. A script that runs
-    longer than ``timeout`` seconds is killed, with the processes it started.
-    A script whose ``requires-python`` the Python of the command does not
-    satisfy is skipped without running.
-    The script runs in the directory ``cwd``, the current one by default, which
-    its path is relative to.
+    Same as :func:`run_script`, but non-blocking, in the event loop
+    ``ioloop``, :data:`Pyjo.IOLoop.singleton` by default, with the scripts
+    in processes of :mod:`Pyjo.IOLoop.ChildProcess`, and returns a
+    :mod:`Pyjo.Promise` object, which is fulfilled with the :class:`Result`.
+    ::
+
+        # A test script in an application, on any reactor
+        result = await run_script_p('t/scenario.py', [sys.executable], dict(os.environ), timeout=60)
     """
+    loop = ioloop or Pyjo.IOLoop.singleton
+    promise = Pyjo.Promise.new()
+    promise.ioloop = loop
     result = Result(path)
     try:
+        cwd = options.get('cwd')
         requires = _requires_python(os.path.join(cwd, path) if cwd is not None else path)
-        if requires is not None and (version := await _python(command)) is not None:
-            if not _satisfies(version, requires):
-                result.planned = 0
-                result.skip_all = f'requires Python {requires}'
-                return result
     except ValueError as e:
         result.errors.append(f'Invalid script metadata: {e}')
-        return result
+        return promise.resolve(result)
+    if requires is None:
+        _spawn(promise, result, loop, command, env, options)
+        return promise
 
-    # The script leads a process group of its own, so that the processes it starts are killed with it, or on Windows
-    # joins a job, before it runs, as it starts suspended, so that a process that it starts at once joins the job too, as
-    # the interpreter that the launcher of a virtual environment starts in a job of its own, whose processes break away
-    # from it; a command that cannot start fails the script with the reason, and the run goes on
-    try:
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE if capture_stderr else None,
-            env=env,
-            cwd=cwd,
-            process_group=0 if hasattr(os, 'killpg') else None,
-            creationflags=_SUSPENDED,
-        )
-    except OSError as e:
-        result.errors.append(f"Can't run {command[0]}: {e.strerror or e}")
-        return result
-    job = _job(process.pid)
-    if not _resume(process.pid):
-        _kill(process, job)
-    assert process.stdout is not None
+    def check(version: tuple[int, ...] | None) -> None:
+        try:
+            unsatisfied = version is not None and not _satisfies(version, requires)
+        except ValueError as e:
+            result.errors.append(f'Invalid script metadata: {e}')
+            promise.resolve(result)
+            return
+        if unsatisfied:
+            result.planned = 0
+            result.skip_all = f'requires Python {requires}'
+            promise.resolve(result)
+        else:
+            _spawn(promise, result, loop, command, env, options)
+
+    _python_p(command, loop).then(check).catch(promise.reject)
+    return promise
+
+
+# The test scripts that run, which an interrupted run kills
+_CHILDREN: 'weakref.WeakSet[Pyjo.IOLoop.ChildProcess.object]' = weakref.WeakSet()
+
+
+# The script leads a process group of its own, or on Windows a job, so that the processes it starts are killed with it,
+# as ChildProcess runs a detached process; its standard input is the one of the harness, its output a pipe, and its error
+# too when the harness captures it; a command that cannot start fails the script with the reason, and the run goes on
+def _spawn(
+    promise: Pyjo.Promise.object,
+    result: Result,
+    loop: Pyjo.IOLoop.object,
+    command: Sequence[str],
+    env: dict[str, str],
+    options: ScriptOptions,
+) -> None:
+    verbose, stream, color = options.get('verbose', False), options.get('stream', False), options.get('color', False)
+    progress, timeout = options.get('progress'), options.get('timeout')
+    limit = options.get('stderr_lines')
+    head = None if limit is None else _head(limit)
+    tail = collections.deque[str](maxlen=None if limit is None else limit // 2)
+    out, err = bytearray(), bytearray()
+    timers: list[str] = []
+
+    def line(raw: bytes) -> None:
+        text = raw.decode('utf-8', 'replace').rstrip('\r\n')
+        tests = result.tests
+        parse(result, text, at=time.monotonic())
+        if progress is not None and result.tests != tests:
+            progress(result)
+        if verbose and stream:
+            print(_tap_line(text, color), flush=True)
+
+    # The first half of the lines of the standard error, and the last half in a queue that leaves out the lines before
+    def error_line(raw: bytes) -> None:
+        text = raw.decode('utf-8', 'replace').rstrip('\r\n')
+        if head is None or len(result.stderr) < head:
+            result.stderr.append(text)
+            return
+        if len(tail) == tail.maxlen:
+            result.stderr_left_out += 1
+        tail.append(text)
+
+    def lines(buffer: bytearray, chunk: bytes, cb: Callable[[bytes], None]) -> None:
+        buffer.extend(chunk)
+        while (end := buffer.find(b'\n')) >= 0:
+            raw = bytes(buffer[: end + 1])
+            del buffer[: end + 1]
+            cb(raw)
+
+    def output(stream: Any, chunk: bytes) -> None:
+        lines(out, chunk, line)
+
+    def errors(stream: Any, chunk: bytes) -> None:
+        lines(err, chunk, error_line)
+
+    def failed(child: Any, e: BaseException) -> None:
+        result.errors.append(f"Can't run {command[0]}: {getattr(e, 'strerror', None) or e}")
+        promise.resolve(result)
+
+    # A process that the script started may keep its output or its error open after it exits
+    def exited(child: Any, code: int | None, signal: int | None) -> None:
+        result.exit_status = code if code is not None else -(signal or 0)
+        timers.append(loop.timer(5, held))
+
+    def held(loop: Any) -> None:
+        for stream in (child.stdout, child.stderr):
+            if stream is not None:
+                stream.close()
+
+    def closed(child: Any, code: int | None, signal: int | None) -> None:
+        _CHILDREN.discard(child)
+        for timer in timers:
+            loop.remove(timer)
+        if out:
+            line(bytes(out))
+        if err:
+            error_line(bytes(err))
+        result.stderr.extend(tail)
+        result.time = time.monotonic() - started
+        finish(result)
+        promise.resolve(result)
+
+    def timed_out(loop: Any) -> None:
+        result.timed_out = timeout
+        _kill(child)
+
+    child = Pyjo.IOLoop.ChildProcess.new(reactor=loop.reactor)
+    child.on('error', failed)
+    child.on('exit', exited)
+    child.on('close', closed)
+    stderr = 'pipe' if options.get('capture_stderr') else 'inherit'
+    child.spawn(
+        [*command, result.path],
+        cwd=options.get('cwd'),
+        env=env,
+        detached=True,
+        stdio=['inherit', 'pipe', stderr],
+    )
     started = result.mark = time.monotonic()
+    if child.stdout is None:
+        return
+    _CHILDREN.add(child)
+    child.stdout.on('read', output)
+    if child.stderr is not None:
+        child.stderr.on('read', errors)
     if progress is not None:
         progress(result)
-    stderr = (
-        asyncio.create_task(_read_lines(process.stderr, result, stderr_lines)) if process.stderr is not None else None
-    )
+    if timeout is not None:
+        timers.append(loop.timer(timeout, timed_out))
+
+
+# The event loop of the harness, on a reactor of its own
+def _loop() -> Pyjo.IOLoop.object:
+    return Pyjo.IOLoop.new(reactor=Pyjo.Reactor.Poll.new())
+
+
+# The event loop until the promise settles, which kills the test scripts of the loop that run when Ctrl-C interrupts it,
+# with the processes they started, and waits for them, so that they do not outlive the harness
+def _wait(promise: Pyjo.Promise.object, loop: Pyjo.IOLoop.object) -> None:
+    errors: list[Any] = []
     try:
-        async with asyncio.timeout(timeout):
-            while raw := await process.stdout.readline():
-                line = raw.decode('utf-8', 'replace').rstrip('\r\n')
-                tests = result.tests
-                parse(result, line, at=time.monotonic())
-                if progress is not None and result.tests != tests:
-                    progress(result)
-                if verbose and stream:
-                    print(_tap_line(line, color), flush=True)
-            result.exit_status = await process.wait()
-    except TimeoutError:
-        result.timed_out = timeout
-        _kill(process, job)
-        result.exit_status = await process.wait()
-    finally:
-        # Ctrl-C reaches the foreground process group only, not the one of the script, which the harness waits for,
-        # so that it does not outlive the harness
-        if process.returncode is None:
-            _kill(process, job)
-            await process.wait()
-        _close_job(job)
-        # A process that the script started may keep the standard error open after the script exits
-        if stderr is not None:
-            try:
-                await asyncio.wait_for(stderr, 5)
-            except TimeoutError:
-                pass
-    result.time = time.monotonic() - started
-    finish(result)
-    return result
+        promise.catch(errors.append).wait()
+    except KeyboardInterrupt:
+        _stop(loop)
+        raise
+    if errors:
+        raise errors[0] if isinstance(errors[0], BaseException) else RuntimeError(errors[0])
+
+
+def _stop(loop: Pyjo.IOLoop.object) -> None:
+    children = [child for child in _CHILDREN if child.reactor is loop.reactor]
+    for child in children:
+        _kill(child)
+    deadline = time.monotonic() + 5
+    while any(child in _CHILDREN for child in children) and time.monotonic() < deadline:
+        loop.one_tick()
+
+
+# The process group of a script, or its job on Windows, which has no SIGKILL
+def _kill(child: Pyjo.IOLoop.ChildProcess.object) -> None:
+    if sys.platform == 'win32':
+        child.kill()
+    else:
+        child.kill(signal.SIGKILL)
 
 
 def find_scripts(paths: Sequence[str], ext: str, recurse: bool) -> list[str]:
@@ -541,134 +699,218 @@ def find_scripts(paths: Sequence[str], ext: str, recurse: bool) -> list[str]:
     return scripts
 
 
-async def run(
+class RunOptions(TypedDict, total=False):
+    """
+    The options of :func:`run` and :func:`run_p`.
+    """
+
+    jobs: int
+    verbose: bool
+    timeout: float | None
+    capture_stderr: bool
+    stderr_lines: int | None
+    color: bool | None
+    count: bool | None
+    console: bool
+    skip: Mapping[str, str] | None
+
+
+def run(
     scripts: Sequence[str],
     command: Sequence[str] | None = None,
     env: dict[str, str] | None = None,
     *,
-    jobs: int = 1,
-    verbose: bool = False,
-    timeout: float | None = None,
     trap: bool = False,
-    capture_stderr: bool = False,
-    stderr_lines: int | None = None,
-    color: bool | None = None,
-    count: bool | None = None,
-    console: bool = True,
-    skip: Mapping[str, str] | None = None,
+    **options: Unpack[RunOptions],
 ) -> list[Result]:
     """::
 
-        results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=2))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=0))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], timeout=60, trap=True))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True, stderr_lines=1000))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], color=False))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], count=False))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], console=False))
-        results = asyncio.run(run(['t/a.py', 't/b.py'], skip={'t/b.py': 'not now'}))
+        results = run(['t/a.py', 't/b.py'], jobs=2)
+        results = run(['t/a.py', 't/b.py'], jobs=0)
+        results = run(['t/a.py', 't/b.py'], timeout=60, trap=True)
+        results = run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True)
+        results = run(['t/a.py', 't/b.py'], jobs=2, capture_stderr=True, stderr_lines=1000)
+        results = run(['t/a.py', 't/b.py'], color=False)
+        results = run(['t/a.py', 't/b.py'], count=False)
+        results = run(['t/a.py', 't/b.py'], console=False)
+        results = run(['t/a.py', 't/b.py'], skip={'t/b.py': 'not now'})
 
     Run the test scripts, up to ``jobs`` of them at the same time, or with
     ``0`` as many as the processors that the process may use, print a line
     for each of them and a summary, and return the results in the order of
-    the scripts. With ``trap``, a run that
-    Ctrl-C interrupts prints the summary and returns the results of the test
-    scripts that have finished. The output is colored with ``color``, and the
-    tests of the test scripts are counted while they run with ``count``, both
-    by default when the output goes to a terminal, the count without
-    ``verbose`` only. Without ``console``, nothing goes to the standard output,
-    as when another formatter writes there, and the standard error that was
-    captured still goes to the standard error. A test script of ``skip`` is
-    skipped without running, with the reason of its path, as :func:`main`
-    skips the ones of ``--skip-file``, ``--skip-pattern`` and
-    ``--skip-list``.
+    the scripts, in an event loop of its own, as :func:`run_script` does.
+    Ctrl-C kills the test scripts that run, with the processes they started,
+    and with ``trap`` prints the summary and returns the results of the test
+    scripts that have finished, or raises :exc:`KeyboardInterrupt` without.
+    The output is colored with ``color``, and the tests of the test scripts
+    are counted while they run with ``count``, both by default when the output
+    goes to a terminal, the count without ``verbose`` only. Without
+    ``console``, nothing goes to the standard output, as when another
+    formatter writes there, and the standard error that was captured still
+    goes to the standard error. A test script of ``skip`` is skipped without
+    running, with the reason of its path, as :func:`main` skips the ones of
+    ``--skip-file``, ``--skip-pattern`` and ``--skip-list``.
     """
-    command = list(command or [sys.executable])
-    env = dict(os.environ if env is None else env)
-    # Not in prove: no number of jobs, which is as many as the processors that the process may use
-    if jobs == 0:
-        jobs = _cpu_count()
-    # Not in prove: PYJO_HARNESS_ACTIVE and PYJO_HARNESS_IS_VERBOSE, where prove sets HARNESS_ACTIVE and
-    # HARNESS_IS_VERBOSE
-    env['PYJO_HARNESS_ACTIVE'] = '1'
-    if verbose:
-        env['PYJO_HARNESS_IS_VERBOSE'] = '1'
-    width = max((len(s) for s in scripts), default=0) + 3
-    semaphore = asyncio.Semaphore(max(jobs, 1))
-    bailed_out = asyncio.Event()
-    started = time.monotonic()
-    out_color = _color_default(sys.stdout) if color is None else color
-    err_color = _color_default(sys.stderr) if color is None else color
-    counter = (
-        _Count(width, jobs > 1, out_color)
-        if console and not verbose and (_tty(sys.stdout) if count is None else count)
-        else None
-    )
-
-    finished: dict[int, Result] = {}
-    interrupted = False
-
-    async def one(i: int, path: str) -> None:
-        async with semaphore:
-            if bailed_out.is_set():
-                return
-            stream = jobs <= 1
-            if stream and verbose and console:
-                print(f'{path} ..', flush=True)
-            # Not in prove: a script skipped without running, as one whose plan skips it
-            if skip is not None and path in skip:
-                result = Result(path, planned=0, skip_all=skip[path])
-            else:
-                result = await run_script(
-                    path,
-                    command,
-                    env,
-                    verbose=verbose and console,
-                    stream=stream,
-                    timeout=timeout,
-                    capture_stderr=capture_stderr,
-                    stderr_lines=stderr_lines,
-                    color=out_color,
-                    progress=counter.update if counter is not None else None,
-                )
-            if counter is not None:
-                counter.finish(result)
-            if verbose and not stream and console:
-                print(f'{path} ..', *(_tap_line(line, out_color) for line in result.output), sep='\n', flush=True)
-            if console:
-                print(_status_line(result, width, out_color), flush=True)
-            lines = [f'{path}: {line}' for line in result.stderr]
-            if result.stderr_left_out:
-                lines.insert(_head(stderr_lines or 0), f'{path}: [{result.stderr_left_out} lines left out]')
-            for line in lines:
-                print(_paint(line, 'red', err_color), file=sys.stderr, flush=True)
-            if counter is not None:
-                counter.show(refresh=True)
-            if result.bail_out is not None:
-                bailed_out.set()
-            finished[i] = result
-
+    loop = _loop()
+    harness = _Harness(scripts, command, env, loop, options)
     try:
-        if jobs <= 1:
-            for i, path in enumerate(scripts):
-                await one(i, path)
-        else:
-            await asyncio.gather(*(one(i, path) for i, path in enumerate(scripts)))
-    except asyncio.CancelledError:
-        # Ctrl-C, which asyncio.run() turns into the cancellation of the run
+        _wait(harness.start(), loop)
+    except KeyboardInterrupt:
         if not trap:
             raise
-        interrupted = True
-        if counter is not None:
-            counter.clear()
-        if console:
-            print(flush=True)
+        harness.interrupt()
+    return harness.done()
 
-    done = [finished[i] for i in sorted(finished)]
-    if console:
-        _summary(done, time.monotonic() - started, interrupted, color=out_color, err_color=err_color)
-    return done
+
+def run_p(
+    scripts: Sequence[str],
+    command: Sequence[str] | None = None,
+    env: dict[str, str] | None = None,
+    *,
+    ioloop: Pyjo.IOLoop.object | None = None,
+    **options: Unpack[RunOptions],
+) -> Pyjo.Promise.object:
+    """::
+
+        promise = run_p(['t/a.py', 't/b.py'], jobs=2)
+        loop = Pyjo.IOLoop.new()
+        promise = run_p(['t/a.py', 't/b.py'], jobs=2, ioloop=loop)
+
+    Same as :func:`run`, but non-blocking, in the event loop ``ioloop``,
+    :data:`Pyjo.IOLoop.singleton` by default, and returns a
+    :mod:`Pyjo.Promise` object, which is fulfilled with the results. ::
+
+        # The test scripts in an application, on any reactor
+        results = await run_p(['t/a.py', 't/b.py'], jobs=2, console=False)
+    """
+    return _Harness(scripts, command, env, ioloop or Pyjo.IOLoop.singleton, options).start()
+
+
+# The run of the test scripts, up to the number of jobs at a time, with the line of each and the summary
+class _Harness:
+    def __init__(
+        self,
+        scripts: Sequence[str],
+        command: Sequence[str] | None,
+        env: dict[str, str] | None,
+        loop: Pyjo.IOLoop.object,
+        options: RunOptions,
+    ) -> None:
+        self.scripts = list(scripts)
+        self.command = list(command or [sys.executable])
+        env = dict(os.environ if env is None else env)
+        self.loop = loop
+        self.verbose = options.get('verbose', False)
+        self.timeout = options.get('timeout')
+        self.capture_stderr = options.get('capture_stderr', False)
+        self.stderr_lines = options.get('stderr_lines')
+        self.console = options.get('console', True)
+        self.skip = options.get('skip') or {}
+        # Not in prove: no number of jobs, which is as many as the processors that the process may use
+        jobs = options.get('jobs', 1)
+        self.jobs = _cpu_count() if jobs == 0 else jobs
+        # Not in prove: PYJO_HARNESS_ACTIVE and PYJO_HARNESS_IS_VERBOSE, where prove sets HARNESS_ACTIVE and
+        # HARNESS_IS_VERBOSE
+        env['PYJO_HARNESS_ACTIVE'] = '1'
+        if self.verbose:
+            env['PYJO_HARNESS_IS_VERBOSE'] = '1'
+        self.env = env
+        self.width = max((len(s) for s in self.scripts), default=0) + 3
+        color, count = options.get('color'), options.get('count')
+        self.out_color = _color_default(sys.stdout) if color is None else color
+        self.err_color = _color_default(sys.stderr) if color is None else color
+        self.counter = (
+            _Count(self.width, self.jobs > 1, self.out_color)
+            if self.console and not self.verbose and (_tty(sys.stdout) if count is None else count)
+            else None
+        )
+        self.finished: dict[int, Result] = {}
+        self.queue = list(enumerate(self.scripts))
+        self.running = 0
+        self.bailed_out = False
+        self.interrupted = False
+        self.started = time.monotonic()
+        self.promise = Pyjo.Promise.new()
+        self.promise.ioloop = loop
+
+    def start(self) -> Pyjo.Promise.object:
+        self.started = time.monotonic()
+        self._next()
+        return self.promise
+
+    # The results of the test scripts that have finished, after the summary
+    def done(self) -> list[Result]:
+        return [self.finished[i] for i in sorted(self.finished)]
+
+    # Ctrl-C, after which the test scripts that ran are killed, as _wait does
+    def interrupt(self) -> None:
+        self.interrupted = True
+        if self.counter is not None:
+            self.counter.clear()
+        if self.console:
+            print(flush=True)
+            _summary(self.done(), time.monotonic() - self.started, True, color=self.out_color, err_color=self.err_color)
+
+    def _next(self) -> None:
+        while self.queue and self.running < max(self.jobs, 1) and not self.bailed_out:
+            i, path = self.queue.pop(0)
+            self.running += 1
+            self._one(i, path)
+        if not self.running and (not self.queue or self.bailed_out):
+            done = self.done()
+            if self.console:
+                elapsed = time.monotonic() - self.started
+                _summary(done, elapsed, color=self.out_color, err_color=self.err_color)
+            self.promise.resolve(done)
+
+    def _one(self, i: int, path: str) -> None:
+        stream = self.jobs <= 1
+        if stream and self.verbose and self.console:
+            print(f'{path} ..', flush=True)
+
+        def finished(result: Result) -> None:
+            self._finished(i, path, result)
+
+        # Not in prove: a script skipped without running, as one whose plan skips it
+        if path in self.skip:
+            self.loop.next_tick(lambda loop: self._finished(i, path, Result(path, planned=0, skip_all=self.skip[path])))
+            return
+        run_script_p(
+            path,
+            self.command,
+            self.env,
+            ioloop=self.loop,
+            verbose=self.verbose and self.console,
+            stream=stream,
+            timeout=self.timeout,
+            capture_stderr=self.capture_stderr,
+            stderr_lines=self.stderr_lines,
+            color=self.out_color,
+            progress=self.counter.update if self.counter is not None else None,
+        ).then(finished).catch(self.promise.reject)
+
+    def _finished(self, i: int, path: str, result: Result) -> None:
+        if self.interrupted:
+            return
+        stream = self.jobs <= 1
+        if self.counter is not None:
+            self.counter.finish(result)
+        if self.verbose and not stream and self.console:
+            print(f'{path} ..', *(_tap_line(line, self.out_color) for line in result.output), sep='\n', flush=True)
+        if self.console:
+            print(_status_line(result, self.width, self.out_color), flush=True)
+        lines = [f'{path}: {line}' for line in result.stderr]
+        if result.stderr_left_out:
+            lines.insert(_head(self.stderr_lines or 0), f'{path}: [{result.stderr_left_out} lines left out]')
+        for line in lines:
+            print(_paint(line, 'red', self.err_color), file=sys.stderr, flush=True)
+        if self.counter is not None:
+            self.counter.show(refresh=True)
+        if result.bail_out is not None:
+            self.bailed_out = True
+        self.finished[i] = result
+        self.running -= 1
+        self._next()
 
 
 def junit(results: Sequence[Result]) -> 'Pyjo.DOM.object':
@@ -917,26 +1159,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         if console and console[0] is not None:
             stack.enter_context(contextlib.redirect_stdout(stack.enter_context(_open(console[0]))))
         try:
-            # The scripts get the development mode of Python from the environment, while the harness runs its event
-            # loop without the debug mode of asyncio, which would write its own slow callbacks to the standard error,
-            # among the lines of the scripts
-            results = asyncio.run(
-                run(
-                    scripts,
-                    command,
-                    env,
-                    jobs=args.jobs,
-                    verbose=args.verbose,
-                    timeout=args.timeout,
-                    trap=args.trap,
-                    capture_stderr=args.capture_stderr,
-                    stderr_lines=args.stderr_lines,
-                    color=args.color,
-                    count=args.count,
-                    console=bool(console),
-                    skip=skip,
-                ),
-                debug=False,
+            results = run(
+                scripts,
+                command,
+                env,
+                jobs=args.jobs,
+                verbose=args.verbose,
+                timeout=args.timeout,
+                trap=args.trap,
+                capture_stderr=args.capture_stderr,
+                stderr_lines=args.stderr_lines,
+                color=args.color,
+                count=args.count,
+                console=bool(console),
+                skip=skip,
             )
         except KeyboardInterrupt:
             # Die of the signal, as a process that does not handle it does, without a traceback
@@ -971,7 +1207,8 @@ def _open(path: str) -> TextIO:
     return open(path, 'w', encoding='utf-8', newline='\n')
 
 
-# The version of the Python that a command runs, asked once for a command other than this Python
+# The version of the Python that a command runs, asked once for a command other than this Python, and kept once it is
+# known, so that the scripts that ask at the same time ask it each, rather than getting no version
 _PYTHONS: dict[tuple[str, ...], tuple[int, ...] | None] = {}
 
 _OPERATORS: dict[str, Callable[[tuple[int, ...], tuple[int, ...]], bool]] = {
@@ -985,27 +1222,40 @@ _OPERATORS: dict[str, Callable[[tuple[int, ...], tuple[int, ...]], bool]] = {
 }
 
 
-async def _python(command: Sequence[str]) -> tuple[int, ...] | None:
+def _python_p(command: Sequence[str], loop: Pyjo.IOLoop.object) -> Pyjo.Promise.object:
     key = tuple(command)
-    if key not in _PYTHONS:
-        if list(command) == [sys.executable]:
-            _PYTHONS[key] = tuple(sys.version_info[:3])
-        else:
-            _PYTHONS[key] = None
-            try:
-                process = await asyncio.create_subprocess_exec(
-                    *command,
-                    '-c',
-                    'import sys; print(*sys.version_info[:3])',
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                out, _ = await process.communicate()
-                if process.returncode == 0 and len(version := tuple(int(n) for n in out.split())) == 3:
-                    _PYTHONS[key] = version
-            except (OSError, ValueError):
-                pass
-    return _PYTHONS[key]
+    promise = Pyjo.Promise.new()
+    promise.ioloop = loop
+    if key not in _PYTHONS and list(command) == [sys.executable]:
+        _PYTHONS[key] = tuple(sys.version_info[:3])
+    if key in _PYTHONS:
+        return promise.resolve(_PYTHONS[key])
+    out = bytearray()
+
+    def closed(child: Any, code: int | None, signal: int | None) -> None:
+        version = None
+        try:
+            if code == 0 and len(numbers := tuple(int(n) for n in out.split())) == 3:
+                version = numbers
+        except ValueError:
+            pass
+        _PYTHONS[key] = version
+        promise.resolve(version)
+
+    def failed(child: Any, e: BaseException) -> None:
+        _PYTHONS[key] = None
+        promise.resolve(None)
+
+    def read(stream: Any, chunk: bytes) -> None:
+        out.extend(chunk)
+
+    child = Pyjo.IOLoop.ChildProcess.new(reactor=loop.reactor)
+    child.on('close', closed)
+    child.on('error', failed)
+    child.spawn([*command, '-c', 'import sys; print(*sys.version_info[:3])'], stdio=['ignore', 'pipe', 'ignore'])
+    if child.stdout is not None:
+        child.stdout.on('read', read)
+    return promise
 
 
 def _cpu_count() -> int:
@@ -1185,23 +1435,6 @@ class _Count:
         self.length = len(line) if length is None else length
 
 
-# The first half of the lines, and the last half in a queue that leaves out the lines before them
-async def _read_lines(stream: asyncio.StreamReader, result: Result, limit: int | None) -> None:
-    head = None if limit is None else _head(limit)
-    tail = collections.deque[str](maxlen=None if limit is None else limit // 2)
-    try:
-        while raw := await stream.readline():
-            line = raw.decode('utf-8', 'replace').rstrip('\r\n')
-            if head is None or len(result.stderr) < head:
-                result.stderr.append(line)
-                continue
-            if len(tail) == tail.maxlen:
-                result.stderr_left_out += 1
-            tail.append(line)
-    finally:
-        result.stderr.extend(tail)
-
-
 def _head(limit: int) -> int:
     return (limit + 1) // 2
 
@@ -1264,78 +1497,6 @@ def _skip(
         elif pattern := next((p for p in patterns if p.search(path)), None):
             skip[script] = f'--skip-pattern {pattern.pattern}'
     return skip
-
-
-# Not in prove: Windows has no process group that a signal kills, and a job, which the processes that the script starts
-# join, kills them with the script, also when the script has ended before them, as a process group does elsewhere
-if sys.platform == 'win32':
-    import ctypes
-
-    from ctypes import wintypes
-
-    _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-    _kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
-    _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
-    _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    _kernel32.OpenProcess.restype = wintypes.HANDLE
-    _kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
-    _kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
-    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-
-    # NtResumeProcess resumes the threads of a process, its one thread of a process that starts suspended, as
-    # psutil.Process.resume does on Windows
-    _ntdll = ctypes.WinDLL('ntdll')
-    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
-    _ntdll.NtResumeProcess.restype = ctypes.c_long
-
-    # PROCESS_SET_QUOTA and PROCESS_TERMINATE, which AssignProcessToJobObject needs, PROCESS_SUSPEND_RESUME, and
-    # CREATE_SUSPENDED
-    _ASSIGN = 0x0100 | 0x0001
-    _RESUME = 0x0800
-    _SUSPENDED = 0x00000004
-else:
-    _SUSPENDED = 0
-
-
-def _job(pid: int) -> int | None:
-    if sys.platform != 'win32' or not (job := _kernel32.CreateJobObjectW(None, None)):
-        return None
-    process = _kernel32.OpenProcess(_ASSIGN, False, pid)
-    assigned = bool(process) and bool(_kernel32.AssignProcessToJobObject(job, process))
-    if process:
-        _kernel32.CloseHandle(process)
-    if not assigned:
-        _kernel32.CloseHandle(job)
-        return None
-    return job
-
-
-def _resume(pid: int) -> bool:
-    if sys.platform != 'win32':
-        return True
-    if not (process := _kernel32.OpenProcess(_RESUME, False, pid)):
-        return False
-    resumed = _ntdll.NtResumeProcess(process) >= 0
-    _kernel32.CloseHandle(process)
-    return resumed
-
-
-def _close_job(job: int | None) -> None:
-    if sys.platform == 'win32' and job is not None:
-        _kernel32.CloseHandle(job)
-
-
-def _kill(process: asyncio.subprocess.Process, job: int | None) -> None:
-    try:
-        if sys.platform == 'win32':
-            if job is None or not _kernel32.TerminateJobObject(job, 1):
-                process.kill()
-        elif hasattr(os, 'killpg'):
-            os.killpg(process.pid, signal.SIGKILL)
-        else:
-            process.kill()
-    except ProcessLookupError:
-        pass
 
 
 # The diagnostics of the failures in the standard error, which go to the test points that failed, as Pyjo.Test writes

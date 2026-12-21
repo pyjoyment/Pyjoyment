@@ -88,9 +88,10 @@ of them is a regression.
   loop, so the I/O of Pyjoyment and the coroutines and tasks of asyncio run in
   the same loop. Only a reactor uses the event loop: everything else goes
   through the methods of `Pyjo.Reactor`, and ruff's TID251 rejects
-  `import asyncio` outside `Pyjo/Reactor/`, the test harness, the tests and
-  the examples. Another reactor, on uvloop, Trio, gevent or anything else,
-  comes from another distribution, in the namespace `Pyjo.Reactor` that
+  `import asyncio` outside `Pyjo/Reactor/`, the tests and the examples, as
+  `Pyjo.Prove` runs the test scripts on a reactor of its own. Another
+  reactor, on uvloop, Trio, gevent or anything else, comes from another
+  distribution, in the namespace `Pyjo.Reactor` that
   `extend_path` keeps open, and `PYJO_REACTOR` selects it, as
   `Mojo::Reactor::EV` replaces `Mojo::Reactor::Poll`. `Pyjo.Reactor.Poll`, the port of
   `Mojo::Reactor::Poll` on `select.poll`, or `select.select` on Windows, is a reactor without asyncio that
