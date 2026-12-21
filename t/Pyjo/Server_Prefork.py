@@ -146,6 +146,7 @@ with subtest('Multiple workers and graceful shutdown'):
     ok(worker in spawn, 'worker has a heartbeat')
     ok(graceful, 'server has been stopped gracefully')
     is_deeply_ok(sorted(spawn), sorted(reap), 'same process ids')
+    is_ok(tx.error, None, 'no error')
     is_ok(tx.res.code, 200, 'right status')
     is_ok(tx.res.body, b'just works!', 'right content')
     like_ok(log, r'Listening at', 'right message')
@@ -478,7 +479,11 @@ with subtest('Worker of management'):
         application, management = prefork.ports()
         ua = Pyjo.UserAgent.new()
         try:
-            metrics = int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text)
+            tx = ua.get(f'http://127.0.0.1:{management}/metrics')
+            if (error := tx.error) is not None:
+                got.setdefault('errors', []).append(error)
+                return
+            metrics = int(tx.res.text)
             if 'first' not in got:
                 got['first'] = {int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text) for _ in range(4)}
                 got['application'] = {int(ua.get(f'http://127.0.0.1:{application}/').res.text) for _ in range(4)}
@@ -494,6 +499,7 @@ with subtest('Worker of management'):
             ua.ioloop.reset()
 
     prefork.run()
+    is_deeply_ok(got.get('errors', []), [], 'no error')
     is_ok(len(got['first']), 1, 'one worker of management')
     ok(not got['first'] & got['application'], 'apart from the workers of the application')
     ok(got['first'] < set(spawn), 'a worker of the server')
