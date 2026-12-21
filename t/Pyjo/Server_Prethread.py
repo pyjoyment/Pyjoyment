@@ -529,4 +529,55 @@ with subtest('The manager leaves the children of the application'):
         prethread.run()
         is_deeply_ok(handlers, [handler], 'no handler of CHLD')
 
+# Not in Mojolicious: a thread of management, which serves the listen sockets of management alone, apart from the threads
+# of the application, and starts again when it stops
+with subtest('Thread of management'):
+    import Pyjoyment
+
+    app = Pyjoyment.new()
+    app.routes.get('/', lambda c: c.render(text=str(threading.get_native_id())))
+    app.routes.get('/metrics').requires(management=True).to(cb=lambda c: c.render(text=str(threading.get_native_id())))
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
+    prethread = Pyjo.Server.Prethread.new(
+        app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prethread.pid'), workers=2
+    )
+    spawn, reap, got = [], [], {}
+    prethread.on('spawn', lambda prethread, id: spawn.append(id))
+    prethread.on('reap', lambda prethread, id: reap.append(id))
+    prethread.app.log.level = 'trace'
+    prethread.app.log.unsubscribe('message')
+    log = ''
+    cb = prethread.app.log.on('message', message)
+
+    @prethread.on('heartbeat')
+    def heartbeat(prethread, id):
+        if prethread.healthy < 3 or 'second' in got:
+            return
+        application, management = prethread.ports()
+        with Pyjo.UserAgent.new() as ua:
+            metrics = int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text)
+            if 'first' not in got:
+                got['first'] = {int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text) for _ in range(4)}
+                got['application'] = {int(ua.get(f'http://127.0.0.1:{application}/').res.text) for _ in range(4)}
+                got['codes'] = [
+                    ua.get(f'http://127.0.0.1:{management}/').res.code,
+                    ua.get(f'http://127.0.0.1:{application}/metrics').res.code,
+                ]
+                # The manager stops the thread gracefully, as it does a worker without a heartbeat
+                prethread._kill_worker(metrics, True)
+            elif metrics not in got['first']:
+                got['second'] = metrics
+                signal.raise_signal(signal.SIGTERM)
+
+    prethread.run()
+    is_ok(len(got['first']), 1, 'one thread of management')
+    ok(not got['first'] & got['application'], 'apart from the threads of the application')
+    ok(got['first'] < set(spawn), 'a thread of the server')
+    is_deeply_ok(got['codes'], [404, 404], 'each route on its own port')
+    ok(got['second'] in spawn, 'started again')
+    is_ok(len(spawn), 4, 'two threads of the application and two of management')
+    is_deeply_ok(sorted(spawn), sorted(reap), 'all reaped')
+    like_ok(log, rf'Worker {got["second"]} of management started', 'right message')
+    prethread.app.log.unsubscribe('message', cb)
+
 done_testing()
