@@ -345,6 +345,10 @@ os.waitpid(pid, 0)
 
 
 async def follow():
+    # The loop of asyncio.run is not one of the reactor, which
+    # PYJO_ASYNCIO_SLOW_CALLBACK sets, and the wait for the child of a busy
+    # runner takes longer than 0.1 seconds, which the debug mode logs
+    asyncio.get_running_loop().slow_callback_duration = 5
     reactor.loop
     pid = os.fork()
     if not pid:
