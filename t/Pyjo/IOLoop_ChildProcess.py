@@ -2,6 +2,7 @@ import Pyjo.IOLoop
 import Pyjo.IOLoop.ChildProcess
 import Pyjo.IOLoop.Stream
 import Pyjo.Promise
+import Pyjo.Reactor.Poll
 import Pyjo.String.Bytes
 
 from Pyjo.Test import *
@@ -334,6 +335,17 @@ with subtest('Promise'):
     run_coroutine().then(lambda *values: results.extend(values)).wait()
     is_deeply_ok(results, [(0, b'coroutine')], 'awaited')
 
+    # In an event loop on a reactor of its own, which settles it without the singleton
+    results = []
+    loop = Pyjo.IOLoop.new(reactor=Pyjo.Reactor.Poll.new())
+    p = Pyjo.IOLoop.ChildProcess.new(ioloop=loop).run_p([PYTHON, '-c', 'print("loop")'])
+    is_ok(p.ioloop, loop, 'promise of the loop')
+    p.then(lambda *values: (results.extend(values), loop.stop()))
+    timer = loop.timer(10, lambda loop: loop.stop())
+    loop.start()
+    loop.remove(timer)
+    is_ok(results[1].strip() if results else None, b'loop', 'settled in the loop')
+
 with subtest('The child of a fork leaves the processes of its parent'):
     if not hasattr(os, 'fork'):
         skip('no fork', 3)
@@ -378,6 +390,7 @@ with subtest('The child of a fork closes the pipes of a process whose event loop
 with subtest('Event loop'):
     loop = Pyjo.IOLoop.new()
     child = loop.spawn([PYTHON, '-c', 'print("loop")'])
+    is_ok(child.ioloop, loop, 'event loop')
     is_ok(child.reactor, loop.reactor, 'reactor of the loop')
     chunks = output(child.stdout)
     child.on('close', lambda child, code, signal: loop.stop())

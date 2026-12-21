@@ -284,14 +284,18 @@ class Pyjo_IOLoop_Subprocess(Pyjo.EventEmitter.object):
 
             promise = subprocess.run_p(lambda subprocess: ...)
 
-        Same as :meth:`run`, but returns a :mod:`Pyjo.Promise` object instead of
-        accepting a second callback. ::
+        Same as :meth:`run`, but returns a :mod:`Pyjo.Promise` object of the
+        event loop of :attr:`ioloop` instead of accepting a second callback. ::
 
             subprocess.run_p(blocking).then(lambda *results: print(f'I {results[0]} {results[1]}!')).catch(
                 lambda err: print(f'Subprocess error: {err}')
             ).wait()
         """
         p = Pyjo.Promise.new()
+
+        # Unlike Mojolicious: the promise belongs to the event loop of the subprocess, which settles it, where Mojo makes it
+        # with Mojo::Promise->new, in the singleton, whose callbacks of then run only once the singleton runs
+        p.ioloop = self.ioloop
 
         def parent(self: Pyjo_IOLoop_Subprocess, err: Any, *results: Any) -> None:
             p.reject(err) if err else p.resolve(*results)

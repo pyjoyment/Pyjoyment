@@ -110,6 +110,14 @@ with subtest('exit_code'):
     wait(child)
     is_ok(child.exit_code, 0, 'exit code')
 
+with subtest('ioloop'):
+    child = Pyjo.IOLoop.ChildProcess.new()
+    loop = child.ioloop
+    is_ok(loop, Pyjo.IOLoop.singleton, 'event loop of the singleton')
+    other = Pyjo.IOLoop.new()
+    child.ioloop = other
+    is_ok(child.ioloop, other, 'event loop')
+
 with subtest('pid'):
     child = Pyjo.IOLoop.ChildProcess.new()
     pid = child.pid
@@ -123,9 +131,11 @@ with subtest('reactor'):
     child = Pyjo.IOLoop.ChildProcess.new()
     reactor = child.reactor
     is_ok(reactor, Pyjo.IOLoop.singleton.reactor, 'reactor of the singleton')
-    poll = Pyjo.Reactor.Poll.new()
-    child.reactor = poll
-    is_ok(child.reactor, poll, 'reactor')
+
+    # A process on a reactor of its own
+    loop = Pyjo.IOLoop.new(reactor=Pyjo.Reactor.Poll.new())
+    child = Pyjo.IOLoop.ChildProcess.new(ioloop=loop)
+    is_ok(child.reactor, loop.reactor, 'reactor of the loop')
 
 with subtest('signal_code'):
     child = Pyjo.IOLoop.ChildProcess.new().spawn([sys.executable, '-c', 'import time; time.sleep(10)'])

@@ -267,11 +267,11 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
     :mod:`Pyjo.EventEmitter` and implements the following new ones.
     """
 
-    def __init__(self, *, reactor: Pyjo.Reactor.object | None = None) -> None:
+    def __init__(self, *, ioloop: Pyjo.IOLoop.object | None = None) -> None:
         """::
 
             child = Pyjo.IOLoop.ChildProcess.new()
-            child = Pyjo.IOLoop.ChildProcess.new(reactor=Pyjo.Reactor.Poll.new())
+            child = Pyjo.IOLoop.ChildProcess.new(ioloop=loop)
 
         Construct a new :mod:`Pyjo.IOLoop.ChildProcess` object.
         """
@@ -283,15 +283,15 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         self._job: int | None = None
         self._outputs = 0
         self._exit_code: int | None = None
+        self._ioloop: weakref.ref[Pyjo.IOLoop.object] | None = None
         self._process: subprocess.Popen[bytes] | None = None
-        self._reactor: weakref.ref[Pyjo.Reactor.object] | None = None
         self._signal_code: int | None = None
         self._stderr: Pyjo.IOLoop.Stream.object | None = None
         self._stdin: Pyjo.IOLoop.Stream.object | None = None
         self._stdout: Pyjo.IOLoop.Stream.object | None = None
         self._timer: str | None = None
-        if reactor is not None:
-            self.reactor = reactor
+        if ioloop is not None:
+            self.ioloop = ioloop
 
     @property
     def exit_code(self) -> int | None:
@@ -303,6 +303,29 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         signal terminated it.
         """
         return self._exit_code
+
+    @property
+    def ioloop(self) -> Pyjo.IOLoop.object:
+        """::
+
+            loop = child.ioloop
+            child.ioloop = Pyjo.IOLoop.new()
+
+        Event loop object of the process, whose reactor watches its pipes and
+        reaps it, and which the promise of :meth:`run_p` belongs to, defaults
+        to the global :mod:`Pyjo.IOLoop` singleton, as
+        :attr:`Pyjo.IOLoop.Subprocess.Pyjo_IOLoop_Subprocess.ioloop` does.
+        Note that this attribute is weakened.
+        """
+        if self._ioloop is None:
+            self._ioloop = weakref.ref(Pyjo.IOLoop.singleton)
+        if (loop := self._ioloop()) is None:
+            raise ReferenceError('weakly-referenced object no longer exists')
+        return loop
+
+    @ioloop.setter
+    def ioloop(self, value: Pyjo.IOLoop.object) -> None:
+        self._ioloop = weakref.ref(value)
 
     @property
     def pid(self) -> int | None:
@@ -319,21 +342,16 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         """::
 
             reactor = child.reactor
-            child.reactor = Pyjo.Reactor.Poll.new()
 
-        Low-level event reactor, defaults to the ``reactor`` attribute value of
-        the global :mod:`Pyjo.IOLoop` singleton. Note that this attribute is
-        weakened.
+        Low-level event reactor, the ``reactor`` attribute value of
+        :attr:`ioloop`, which a process of another reactor takes from an event
+        loop of its own. ::
+
+            # A process on a reactor of its own
+            loop = Pyjo.IOLoop.new(reactor=Pyjo.Reactor.Poll.new())
+            child = Pyjo.IOLoop.ChildProcess.new(ioloop=loop)
         """
-        if self._reactor is None:
-            self._reactor = weakref.ref(Pyjo.IOLoop.singleton.reactor)
-        if (reactor := self._reactor()) is None:
-            raise ReferenceError('weakly-referenced object no longer exists')
-        return reactor
-
-    @reactor.setter
-    def reactor(self, value: Pyjo.Reactor.object) -> None:
-        self._reactor = weakref.ref(value)
+        return self.ioloop.reactor
 
     @property
     def signal_code(self) -> int | None:
@@ -433,10 +451,10 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
 
         Same as :meth:`spawn`, with the options of :meth:`spawn`, but writes
         ``input`` to the standard input of the process and ends it, and
-        returns a :mod:`Pyjo.Promise` object, which is fulfilled with the exit
-        code, ``None`` for a signal, and the whole output and error of the
-        process as :mod:`Pyjo.String.Bytes` objects once it closes, or
-        rejected if the program could not be run. ::
+        returns a :mod:`Pyjo.Promise` object of the event loop of :attr:`ioloop`,
+        which is fulfilled with the exit code, ``None`` for a signal, and the
+        whole output and error of the process as :mod:`Pyjo.String.Bytes`
+        objects once it closes, or rejected if the program could not be run. ::
 
             # The output of a program in a coroutine
             code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['git', 'log', '-1'])
@@ -446,6 +464,7 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         import Pyjo.String.Bytes
 
         p = Pyjo.Promise.new()
+        p.ioloop = self.ioloop
         out: list[bytes] = []
         err: list[bytes] = []
 
@@ -593,9 +612,9 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
             process.poll()
         if (timer := self._timer) is not None:
             self._timer = None
-            # The reactor of an event loop that is gone has no timer to remove, and the pipes are closed all the same
-            if self._reactor is not None and (reactor := self._reactor()) is not None:
-                reactor.remove(timer)
+            # An event loop that is gone has no timer to remove, and the pipes are closed all the same
+            if self._ioloop is not None and (loop := self._ioloop()) is not None:
+                loop.reactor.remove(timer)
         for stream in (self._stdin, self._stdout, self._stderr):
             if stream is not None:
                 stream.close()
