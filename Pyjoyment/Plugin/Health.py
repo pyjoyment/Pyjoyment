@@ -72,6 +72,7 @@ them. ::
 
     $ curl 'http://127.0.0.1:3000/readyz?verbose'
     [+]shutdown ok
+    [+]started ok
     [+]db ok
     readyz check passed
 
