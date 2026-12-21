@@ -304,6 +304,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
         self._connections: dict[str, dict[str, Any]] = {}
         self._servers: dict[str, Any] = {}
+
+        # Not in Mojolicious: the acceptors of the listen sockets of management, which the workers of Pyjo.Server.Prefork divide
+        self._managing: set[str] = set()
         _DAEMONS.add(self)
 
     @property
@@ -480,6 +483,10 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             as the metrics and the probes, whose routes have the condition
             ``management`` of :mod:`Pyjoyment.Routes`, and where the routes of
             the application and its static files do not answer.
+            :mod:`Pyjo.Server.Prefork` serves such sockets with a worker of
+            management, one, apart from the workers of the application, so that
+            a scrape or a probe does not wait behind the workers that are busy,
+            and :mod:`Pyjo.Server.Prethread` with a thread of management.
 
         reuse
             ::
@@ -692,7 +699,10 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # Resume accepting connections
         if servers := self._servers:
             for id in list(servers):
-                self.acceptors.append(loop.acceptor(servers.pop(id)))
+                self.acceptors.append(acceptor := loop.acceptor(servers.pop(id)))
+                if id in self._managing:
+                    self._managing.discard(id)
+                    self._managing.add(acceptor)
 
         # Start listening
         elif not len(self.acceptors):
@@ -808,6 +818,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         for id in self.acceptors:
             loop.remove(id)
         self.acceptors = []
+        self._managing = set()
         # Not in Mojolicious: the listen sockets of a stopped daemon, which Perl closes as it frees them
         for server in self._servers.values():
             server.close()
@@ -1008,7 +1019,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             stream.on('read', read)
             stream.on('timeout', timeout)
 
-        self.acceptors.append(self.ioloop.server(server, **options))
+        self.acceptors.append(id := self.ioloop.server(server, **options))
+        if management:
+            self._managing.add(id)
 
         if self.silent:
             return

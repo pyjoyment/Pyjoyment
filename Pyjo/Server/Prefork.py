@@ -227,6 +227,7 @@ class _Worker(TypedDict, total=False):
     graceful: float | None
     delayed: bool
     healthy: bool
+    management: bool
     quit: int
     time: float
 
@@ -374,6 +375,8 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         benefit from decreasing concurrency with
         :attr:`Pyjo.Server.Daemon.Pyjo_Server_Daemon.max_clients` (often as
         low as ``1``).
+        A server with listen sockets of management has a worker of management
+        too, which serves them alone, apart from these workers.
         """
 
         self._delayed: float | None = None
@@ -551,10 +554,16 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
 
         # Spawn more workers if necessary and check PID file
         if not self._finished:
-            graceful = sum(1 for w in self._pool.values() if w.get('graceful'))
+            # Not in Mojolicious: the worker of management, one, which serves the listen sockets of management alone, and
+            # starts again while the one before stops gracefully, apart from the workers of the application
+            pool = list(self._pool.values())
+            if self._managing and not any(w.get('management') and not w.get('graceful') for w in pool):
+                self._spawn(True)
+            pool = [w for w in pool if not w.get('management')]
+            graceful = sum(1 for w in pool if w.get('graceful'))
             spare = self.spare
             spare = (spare if graceful > spare else graceful) if graceful else 0
-            need = (self.workers - len(self._pool)) + spare
+            need = (self.workers - len(pool)) + spare
             while need > 0:
                 self._spawn()
                 need -= 1
@@ -667,7 +676,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         self.app.log.info(f'Stopping gracefully in {_number(delay)} seconds')
         self._delayed = time.monotonic() + delay
 
-    def _spawn(self) -> None:
+    def _spawn(self, management: bool = False) -> None:
         # Manager
         # Not in Mojolicious: the buffers of the standard streams are written before, so that the worker does not write
         # them again
@@ -683,10 +692,10 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             raise OSError(e.errno, f"Can't fork: {e.strerror}") from e
         if pid:
             signal.pthread_sigmask(signal.SIG_UNBLOCK, _WORKER)
-            self.emit('spawn', pid)._pool[pid] = {'time': time.monotonic()}
+            self.emit('spawn', pid)._pool[pid] = {'time': time.monotonic(), 'management': management}
             return
 
-        self._worker()
+        self._worker(management)
 
     def _stopped(self, pid: int) -> None:
         if (w := self._pool.pop(pid, None)) is None:
@@ -748,7 +757,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                 w['quit'] = w.get('quit', 0) + 1
 
     # The worker, a fork of the manager, which runs the event loop until it stops, and exits
-    def _worker(self) -> NoReturn:
+    def _worker(self, management: bool = False) -> NoReturn:
         code = 0
         try:
             # Heartbeat messages
@@ -828,9 +837,17 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             if (reader := self._reader) is not None:
                 self._reader = None
                 os.close(reader)
+            # Not in Mojolicious: the worker of management serves the listen sockets of management alone, and the other
+            # workers the other ones, as each closes its copies of the listen sockets of the others
+            if managing := self._managing:
+                for id in list(self.acceptors):
+                    if (id in managing) != management:
+                        loop.remove(id)
+                        self.acceptors.remove(id)
+
             # Left out from Mojolicious: srand, as random seeds itself again in the child of a fork
 
-            self.app.log.info(f'Worker {os.getpid()} started')
+            self.app.log.info(f'Worker {os.getpid()} {"of management " if management else ""}started')
             loop.start()
 
             # Not in Mojolicious: the end of the server in the worker, unless it has stopped immediately

@@ -258,21 +258,24 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
         if sys.platform != 'win32':
             super()._close_listen()
 
-    def _spawn(self) -> None:
-        # The listen sockets of the manager, which the worker duplicates, or shares on Windows
-        loop = self.ioloop
+    def _spawn(self, management: bool = False) -> None:
+        # The listen sockets of the manager, which the worker duplicates, or shares on Windows: those of management for
+        # the worker of management, and the other ones for the other workers
+        loop, managing = self.ioloop, self._managing
         listen = [
-            (location, loop.acceptor(id).handle) for location, id in zip(self.listen, self.acceptors, strict=True)
+            (location, loop.acceptor(id).handle)
+            for location, id in zip(self.listen, self.acceptors, strict=True)
+            if (id in managing) == management
         ]
         control, wakee = socket.socketpair()
         ended = threading.Event()
         thread = threading.Thread(
-            target=self._serve, args=(listen, wakee, ended), name='Pyjo.Server.Prethread', daemon=True
+            target=self._serve, args=(listen, wakee, ended, management), name='Pyjo.Server.Prethread', daemon=True
         )
         thread.start()
         assert (id := thread.native_id) is not None
         self._threads[id] = {'control': control, 'ended': ended, 'thread': thread}
-        self.emit('spawn', id)._pool[id] = {'time': time.monotonic()}
+        self.emit('spawn', id)._pool[id] = {'time': time.monotonic(), 'management': management}
 
     def _wait(self) -> None:
         super()._wait()
@@ -290,11 +293,15 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
 
     # The worker, a copy of the server in a thread, which runs the event loop of the thread until it stops
     def _serve(
-        self, listen: list[tuple[Any, socket.socket | None]], control: socket.socket, ended: threading.Event
+        self,
+        listen: list[tuple[Any, socket.socket | None]],
+        control: socket.socket,
+        ended: threading.Event,
+        management: bool = False,
     ) -> None:
         worker = copy.copy(self)
         loop = worker.ioloop = Pyjo.IOLoop.singleton
-        worker.acceptors, worker._connections, worker._servers = [], {}, {}
+        worker.acceptors, worker._connections, worker._servers, worker._managing = [], {}, {}, set()
         worker.cleanup, worker.silent = False, True
         try:
             # The listen sockets of the manager, duplicated, as the worker closes them. On Windows, the workers share the
@@ -350,7 +357,7 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
 
             loop.reactor.io(control, command).watch(control, True, False)
 
-            self.app.log.info(f'Worker {threading.get_native_id()} started')
+            self.app.log.info(f'Worker {threading.get_native_id()} {"of management " if management else ""}started')
             loop.start()
 
             # Not in Mojolicious: the end of the server in the thread of the worker, unless it has stopped immediately

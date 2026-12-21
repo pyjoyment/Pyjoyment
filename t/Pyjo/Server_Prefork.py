@@ -454,4 +454,52 @@ with subtest('HUP'):
     prefork.run()
     is_deeply_ok(reloads, [True], 'event emitted')
 
+# Not in Mojolicious: a worker of management, which serves the listen sockets of management alone, apart from the workers
+# of the application, and starts again when it stops
+with subtest('Worker of management'):
+    import Pyjoyment
+
+    app = Pyjoyment.new()
+    app.routes.get('/', lambda c: c.render(text=str(os.getpid())))
+    app.routes.get('/metrics').requires(management=True).to(cb=lambda c: c.render(text=str(os.getpid())))
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
+    prefork = Pyjo.Server.Prefork.new(
+        app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prefork.pid'), workers=2
+    )
+    prefork.app.log.level = 'fatal'
+    spawn, reap, got = [], [], {}
+    prefork.on('spawn', lambda prefork, pid: spawn.append(pid))
+    prefork.on('reap', lambda prefork, pid: reap.append(pid))
+
+    @prefork.on('heartbeat')
+    def heartbeat(prefork, pid):
+        if prefork.healthy < 3:
+            return
+        application, management = prefork.ports()
+        ua = Pyjo.UserAgent.new()
+        try:
+            metrics = int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text)
+            if 'first' not in got:
+                got['first'] = {int(ua.get(f'http://127.0.0.1:{management}/metrics').res.text) for _ in range(4)}
+                got['application'] = {int(ua.get(f'http://127.0.0.1:{application}/').res.text) for _ in range(4)}
+                got['codes'] = [
+                    ua.get(f'http://127.0.0.1:{management}/').res.code,
+                    ua.get(f'http://127.0.0.1:{application}/metrics').res.code,
+                ]
+                os.kill(metrics, signal.SIGTERM)
+            elif metrics not in got['first']:
+                got['second'] = metrics
+                os.kill(os.getpid(), signal.SIGTERM)
+        finally:
+            ua.ioloop.reset()
+
+    prefork.run()
+    is_ok(len(got['first']), 1, 'one worker of management')
+    ok(not got['first'] & got['application'], 'apart from the workers of the application')
+    ok(got['first'] < set(spawn), 'a worker of the server')
+    is_deeply_ok(got['codes'], [404, 404], 'each route on its own port')
+    ok(got['second'] in spawn, 'started again')
+    is_ok(len(spawn), 4, 'two workers of the application and two of management')
+    is_deeply_ok(sorted(spawn), sorted(reap), 'all reaped')
+
 done_testing()
