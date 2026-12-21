@@ -333,6 +333,15 @@ with subtest('max_response_size'):
     ua.max_response_size = 16777216
     is_ok(ua.max_response_size, 16777216, 'ua.max_response_size')
 
+with subtest('metrics'):
+    import Pyjo.Metrics
+
+    metrics = ua.metrics
+    is_ok(metrics, Pyjo.Metrics.singleton, 'default')
+    ua.metrics = Pyjo.Metrics.new()
+    isnt_ok(ua.metrics, metrics, 'set')
+    ua.metrics = metrics
+
 with subtest('proxy'):
     import Pyjo.UserAgent.Proxy
 

@@ -189,6 +189,7 @@ import Pyjo.EventEmitter
 import Pyjo.IOLoop
 import Pyjo.IOLoop.Stream
 import Pyjo.IOLoop.TLS
+import Pyjo.Metrics
 import Pyjo.Promise
 import Pyjo.Reactor
 import Pyjo.Transaction
@@ -315,6 +316,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         max_connections: int = 5,
         max_redirects: int | None = None,
         max_response_size: int | None = None,
+        metrics: Pyjo.Metrics.object | None = None,
         proxy: 'Pyjo.UserAgent.Proxy.object | None' = None,
         request_timeout: float | None = None,
         server: 'Pyjo.UserAgent.Server.object | None' = None,
@@ -495,6 +497,19 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         usage, should you for example attempt to parse an excessively large
         response body with the methods ``dom`` or ``json`` of
         :mod:`Pyjo.Message`.
+        """
+
+        # Not in Mojolicious: the metrics of the requests
+        self.metrics: Pyjo.Metrics.object = metrics if metrics is not None else Pyjo.Metrics.singleton
+        """::
+
+            metrics = ua.metrics
+            ua.metrics = Pyjo.Metrics.new()
+
+        The metrics that the duration of each request is recorded to, as
+        ``http.client.request.duration`` of the semantic conventions of
+        OpenTelemetry, while an exporter reads them, defaults to
+        :data:`Pyjo.Metrics.singleton`.
         """
 
         self.proxy = proxy if proxy is not None else Pyjo.UserAgent.Proxy.new()
@@ -1407,6 +1422,8 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
     def _start(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback) -> str | None:
         # Not in Mojolicious: the start of the transaction, rather than the moment that it was built
         tx.times['start'] = steady_time()
+        if (metrics := self.metrics).recording:
+            _measure(tx, metrics)
 
         # Application server
         self.emit('prepare', tx)
@@ -1505,6 +1522,36 @@ def _number(value: str | None, or_: bool, default: float = 0) -> float:
 
 def _url(tx: Pyjo.Transaction.object) -> str:
     return str(tx.req.url.to_abs())
+
+
+# Not in Mojolicious: the duration of a request, as the semantic conventions of HTTP of OpenTelemetry have it
+def _measure(tx: Pyjo.Transaction.HTTP.object, metrics: Pyjo.Metrics.object) -> None:
+    duration = metrics.meter('Pyjo.UserAgent').create_histogram(
+        'http.client.request.duration',
+        unit='s',
+        description='Duration of HTTP client requests.',
+        explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES,
+    )
+
+    def finish(tx: Pyjo.Transaction.HTTP.object) -> None:
+        req, res = tx.req, tx.res
+        url = req.url
+        scheme = 'https' if (url.scheme or '').lower() in ('https', 'wss', 'h2') else 'http'
+        attributes: dict[str, Any] = {'http.request.method': Pyjo.Metrics.http_method(req.method), 'url.scheme': scheme}
+        if host := url.host:
+            attributes['server.address'] = host
+        if port := url.port or (443 if scheme == 'https' else 80):
+            attributes['server.port'] = port
+        if (code := res.code) is not None:
+            attributes['http.response.status_code'] = code
+            if version := res.version:
+                attributes['network.protocol.version'] = version
+        if code is None or code >= 400:
+            attributes['error.type'] = str(code) if code is not None else '_OTHER'
+        times = tx.times
+        duration.record(times.get('finish', times['start']) - times['start'], attributes)
+
+    tx.on('finish', finish)
 
 
 new = Pyjo_UserAgent.new
