@@ -23,6 +23,10 @@ PORTS = range(20000, 30000)
 # The locks of a process are released when it closes any descriptor of the file, so it keeps one
 _locks = None
 
+# The ports that the process has got, as its own lock does not keep a port from the process itself, which would get the
+# same one twice now and then
+_ports = set()
+
 ATTEMPTS = 3
 
 
@@ -35,6 +39,8 @@ def port():
         )
     while True:
         port = random.choice(PORTS)
+        if port in _ports:
+            continue
         try:
             _lock(_locks, port)
         except OSError:
@@ -45,6 +51,7 @@ def port():
                     sock.bind(('127.0.0.1', port))
         except OSError:
             continue
+        _ports.add(port)
         return port
 
 
