@@ -275,6 +275,27 @@ with subtest('Health checks'):
         if os.path.isdir(uploads):
             os.rmdir(uploads)
 
+with subtest('Metrics'):
+    with cookbook('metrics') as t:
+        t.post_ok('/orders', json={'amount': 42}).status_is(201).json_is({'paid': True})
+        t.post_ok('/orders', json={'amount': 0}).status_is(201).json_is({'paid': False})
+        t.get_ok('/metrics').status_is(200)
+        metrics = t.tx.res.json()
+        is_deeply_ok(
+            sorted(metrics['shop.orders'], key=str),
+            [{'attributes': {'status': 'declined'}, 'value': 1}, {'attributes': {'status': 'paid'}, 'value': 1}],
+            'orders',
+        )
+        is_deeply_ok(
+            [(p['attributes'], p['count']) for p in metrics['shop.payment.duration']],
+            [({'step': 'pay'}, 2)],
+            'payments',
+        )
+        is_deeply_ok(metrics['shop.queue.size'], [{'attributes': {}, 'value': 2}], 'queue')
+        routes = {p['attributes'].get('http.route') for p in metrics['http.server.request.duration']}
+        is_deeply_ok(sorted(routes), ['/orders'], 'requests of the server, by their route')
+        sandbox('metrics').reader.shutdown()
+
 with subtest('Access log'):
 
     def logged(t, *args):
