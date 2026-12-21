@@ -580,4 +580,47 @@ with subtest('Thread of management'):
     like_ok(log, rf'Worker {got["second"]} of management started', 'right message')
     prethread.app.log.unsubscribe('message', cb)
 
+with subtest('Threads that are ready'):
+    import Pyjo.Promise
+    import Pyjoyment
+
+    # The threads are ready once a file exists, and a route of management tells how many the thread of management knows
+    gate, local = tempdir().child('gate'), threading.local()
+    app = Pyjoyment.new()
+
+    @app.hook('after_server_start')
+    def after_server_start(server, app):
+        local.server = server
+        promise = Pyjo.Promise.new()
+        timer = promise.ioloop.recurring(0.05, lambda loop: os.path.exists(gate) and promise.resolve())
+        return promise.then(lambda *args: promise.ioloop.remove(timer))
+
+    app.routes.get('/ready').requires(management=True).to(cb=lambda c: c.render(text=str(local.server.ready)))
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
+    prethread = Pyjo.Server.Prethread.new(
+        app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prethread.pid'), workers=2
+    )
+    prethread.app.log.level = 'fatal'
+    ready, got = [], {}
+    prethread.on('ready', lambda prethread, id: ready.append(id))
+
+    @prethread.on('heartbeat')
+    def heartbeat(prethread, id):
+        if prethread.healthy < 3 or 'after' in got:
+            return
+        management = prethread.ports()[1]
+        with Pyjo.UserAgent.new() as ua:
+            told = ua.get(f'http://127.0.0.1:{management}/ready').res.text
+        if 'before' not in got:
+            got['before'] = (told, prethread.ready)
+            gate.touch()
+        elif told == '2':
+            got['after'] = (told, prethread.ready)
+            signal.raise_signal(signal.SIGTERM)
+
+    prethread.run()
+    is_deeply_ok(got['before'], ('0', 0), 'no thread is ready')
+    is_deeply_ok(got['after'], ('2', 2), 'the threads of the application are ready')
+    is_ok(len(ready), 3, 'each thread has told that it is ready')
+
 done_testing()

@@ -122,7 +122,15 @@ of them is a regression.
   and `wsgi.run_once` say, comes from the server, through `server` of the
   application and the hook `before_server_start`, or from the environment of
   an outer WSGI server, best-effort, not from an environment variable, which
-  every server of the process and its children would share. The end of a
+  every server of the process and its children would share. What a process or thread
+  needs, as the connections of a pool, starts with `server_started` of the
+  application and the hook `after_server_start`, once its event loop runs,
+  as `before_server_start` runs in the manager of `Pyjo.Server.Prefork`
+  before the fork, and the server is ready once the promise that they return
+  is fulfilled: a worker tells its manager on the pipe of its heartbeats, and
+  the manager tells the worker of management through a socket pair of its
+  own, each channel one way, which the readiness of `Pyjoyment.Plugin.Health`
+  takes. The end of a
   server is the counterpart of its start: `server_stopped` of the application
   and the hook `after_server_stop`, once the server has stopped gracefully,
   in each process and thread that has run the application, with the event
