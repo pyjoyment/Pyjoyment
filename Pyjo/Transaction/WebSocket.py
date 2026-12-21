@@ -563,6 +563,22 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         self.handshake.resume()
         return self
 
+    # Not in Mojolicious: the route of the transaction, which the metrics take
+    @property
+    def route(self) -> str | None:
+        """::
+
+            route = ws.route
+
+        The pattern of the route that a framework has dispatched the handshake
+        to, as ``/users/:id``.
+        """
+        return self.handshake.route
+
+    @route.setter
+    def route(self, value: str | None) -> None:
+        self.handshake.route = value
+
     def send(self, msg: str | Mapping[str, Any] | Sequence[Any], cb: Callable[..., Anything] | None = None) -> Self:
         """::
 

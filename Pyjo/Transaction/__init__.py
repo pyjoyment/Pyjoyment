@@ -129,21 +129,6 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         Remote interface address.
         """
 
-        # Not in Mojolicious: the route of the transaction, which the metrics take
-        self.route: str | None = None
-        """::
-
-            route = tx.route
-            tx.route = '/users/:id'
-
-        The pattern of the route that a framework has dispatched the
-        transaction to, as :mod:`Pyjoyment.Routes` sets it, the whole pattern of
-        the first router that matches, which the metrics of a server take for
-        the attribute ``http.route`` of OpenTelemetry, as the path of a request
-        with the values of its placeholders would make a series for each
-        value.
-        """
-
         # Not in Mojolicious: the moments of the transaction, which the instrumentation and the plugins take
         self.times: dict[str, float] = {'start': steady_time()}
         """::
@@ -169,6 +154,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         self._remote_port = remote_port
         self._req = req
         self._res = res
+        self._route: str | None = None
 
         # The state of the transaction, as the keys of Mojo's hash
         self._completed = False
@@ -538,6 +524,27 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         if not err or err.get('code'):
             return self.res
         raise Pyjo.Exception.new(err['message'])
+
+    # Not in Mojolicious: the route of the transaction, which the metrics take
+    @property
+    def route(self) -> str | None:
+        """::
+
+            route = tx.route
+            tx.route = '/users/:id'
+
+        The pattern of the route that a framework has dispatched the
+        transaction to, as :mod:`Pyjoyment.Routes` sets it, the whole pattern of
+        the first router that matches, which the metrics of a server take for
+        the attribute ``http.route`` of OpenTelemetry, as the path of a request
+        with the values of its placeholders would make a series for each
+        value. The one of a WebSocket is the one of its handshake.
+        """
+        return self._route
+
+    @route.setter
+    def route(self, value: str | None) -> None:
+        self._route = value
 
     def server_read(self, chunk: bytes) -> Anything:
         """::
