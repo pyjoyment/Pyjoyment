@@ -95,9 +95,10 @@ of ``PYJO_LISTEN`` with ``management=1``, a port named ``management`` of the
 container and of the Service, which an Ingress that routes to ``http`` does
 not reach, and with ``management=True`` of :mod:`Pyjoyment.Plugin.Health`,
 which the probes of the generator take from it, the startup and the readiness
-probes there. The liveness probe stays on the port of the application, with
-``tcpSocket``, as the probes on the worker of management of
-:mod:`Pyjo.Server.Prefork` tell of that worker only. The port goes into
+probes there, both of its readiness, which fails there until a worker of the
+application of :mod:`Pyjo.Server.Prefork` is ready. The liveness probe stays on
+the port of the application, with ``tcpSocket``, as the liveness on the worker
+of management tells of that worker only. The port goes into
 ``base/deployment.yaml`` and ``base/service.yaml``, which are written once, so
 a project that has them already gets it with them removed first.
 
@@ -458,7 +459,7 @@ spec:
           startupProbe:
 % if probes:
             httpGet:
-              path: <%= probes['livez'] %>
+              path: <%= probes['readyz' if managed else 'livez'] %>
               port: <%= 'management' if managed else 'http' %>
 % else:
             tcpSocket:
