@@ -8,7 +8,9 @@ from Pyjo.Test import *
 from Pyjo.Util import warn
 from Pyjoyment.Lite import *
 
+import contextlib
 import gc
+import io
 import time
 import warnings
 
@@ -107,6 +109,15 @@ ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
 def collect():
     for _ in range(3):
         gc.collect()
+
+
+# Not in Mojolicious: the coroutines of callbacks run as promises that nothing
+# waits for, so a test waits for what they do, which another reactor or a busy
+# runner does later than a fixed time
+def wait_until(check, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not check() and time.monotonic() < deadline:
+        Pyjo.Promise.timer(0.01).wait()
 
 
 @Pyjo.Promise.coroutine
@@ -272,25 +283,35 @@ with subtest('Coroutine function as a subscriber of an event'):
         await Pyjo.Promise.timer(0.01)
         events.append('once')
 
+    # The subscribers run at once, in no order that a reactor keeps, as Trio
+    # shuffles its tasks
     e.emit('foo', 1).emit('bar').emit('bar')
-    Pyjo.Promise.timer(0.1).wait()
-    is_deeply_ok(events, ['start 1', 'end 1', 'once'], 'subscribers ran to their end')
+    wait_until(lambda: len(events) >= 3)
+    is_deeply_ok(sorted(events), ['end 1', 'once', 'start 1'], 'subscribers ran to their end')
 
     @e.on('baz')
     async def baz(e):
         await Pyjo.Promise.timer(0.01)
         raise ValueError('Failed subscriber')
 
-    with warnings.catch_warnings(record=True) as caught:
+    # The finalizer of the promise warns where it is freed, also in a callback of
+    # the event loop, which runs in the context that it was scheduled in: with the
+    # context-aware warnings of a free-threaded build, catch_warnings does not see
+    # it there, but the warning is written to the standard error
+    shown = io.StringIO()
+    with warnings.catch_warnings(record=True) as caught, contextlib.redirect_stderr(shown):
         warnings.simplefilter('always')
         e.emit('baz')
-        Pyjo.Promise.timer(0.1).wait()
-        collect()
-        like_ok(
-            ' '.join(str(w.message) for w in caught),
-            r'Unhandled rejected promise: Failed subscriber',
-            'rejection of a subscriber',
-        )
+
+        def messages():
+            return ' '.join([*(str(w.message) for w in caught), shown.getvalue()])
+
+        def warned():
+            collect()
+            return 'Failed subscriber' in messages()
+
+        wait_until(warned)
+    like_ok(messages(), r'Unhandled rejected promise: Failed subscriber', 'rejection of a subscriber')
 
 with subtest('Coroutine function as a callback of the event loop'):
     ticks = []
@@ -311,7 +332,7 @@ with subtest('Coroutine function as a callback of the event loop'):
         loop.remove(id)
 
     id = recurring
-    Pyjo.Promise.timer(0.1).wait()
+    wait_until(lambda: len(ticks) >= 3)
     is_deeply_ok(sorted(ticks), ['next tick', 'recurring', 'timer'], 'callbacks ran to their end')
 
     # The coroutine runs with the event loop of its callback
@@ -357,7 +378,7 @@ def helper_then(c):
 
 with subtest('Coroutine function as a hook'):
     t.get_ok('/hooked').status_is(200).content_is('hooked')
-    Pyjo.Promise.timer(0.1).wait()
+    wait_until(lambda: hooked)
     is_deeply_ok(hooked, ['after_dispatch'], 'hook ran to its end')
 
 with subtest('Coroutine function as a helper'):

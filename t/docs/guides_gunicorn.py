@@ -39,7 +39,7 @@ with subtest('Options'):
             long = name.lower().replace('_', '-')
             # The variable of an option, or one that the toolkit reads
             if long not in prefork.values():
-                found = any(f'PYJO_{name}' in file.read_text() for file in TOOLKIT.rglob('*.py'))
+                found = any(f'PYJO_{name}' in file.read_text(encoding='utf-8') for file in TOOLKIT.rglob('*.py'))
                 ok(found, f'{gunicorn}: PYJO_{name} of the toolkit')
             else:
                 pass_ok(f'{gunicorn}: PYJO_{name} of --{long}')

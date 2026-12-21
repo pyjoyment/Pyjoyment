@@ -13,6 +13,17 @@ import tempfile
 ROOT = curfile().dirname().dirname().dirname().dirname()
 EXAMPLE = ROOT.child('examples', 'test_service')
 
+# A scenario waits for the file of TEST_SERVICE_GATE, which the test creates once it has requested the page before the
+# first run: the request runs the event loop of the singleton, which the end of the run stops, so a run that ended
+# during it, as one that dies at once on a slow runner, would end the request without its response
+GATE = """
+import os
+import time
+
+while not os.path.exists(os.environ['TEST_SERVICE_GATE']):
+    time.sleep(0.01)
+"""
+
 SCENARIOS = {
     'passing.py': """
 from Pyjo.Test import *
@@ -44,6 +55,7 @@ raise SystemExit('boom')
 def service(scenario):
     os.environ['TEST_SERVICE_SCENARIO'] = scenario
     os.environ['TEST_SERVICE_INTERVAL'] = '30'
+    os.environ['TEST_SERVICE_GATE'] = gate = f'{scenario}.gate'
     t = Pyjo.Test.Pyjo.new(EXAMPLE.child('service.py'))
     lines = []
 
@@ -55,6 +67,7 @@ def service(scenario):
     with t.app.log.capture('info'):
         t.app.log.on('message', message)
         t.get_ok('/').status_is(503).json_is('/error', 'no run yet')
+        Pyjo.File.path(gate).touch()
         timer = Pyjo.IOLoop.timer(30, lambda loop: loop.stop())
         Pyjo.IOLoop.start()
         Pyjo.IOLoop.remove(timer)
@@ -63,7 +76,7 @@ def service(scenario):
 
 with tempfile.TemporaryDirectory() as dir:
     for name, source in SCENARIOS.items():
-        Pyjo.File.path(dir, name).spew(source, 'UTF-8')
+        Pyjo.File.path(dir, name).spew(GATE + source, 'UTF-8')
 
     with subtest('A scenario that passes'):
         t, lines = service(os.path.join(dir, 'passing.py'))
