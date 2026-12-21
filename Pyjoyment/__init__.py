@@ -729,7 +729,8 @@ class Pyjoyment_App(_Base):
 
         # Try to find a static file
         tx: Any = c.tx
-        if not tx.res.code and self.static.dispatch(c):
+        # Unlike Mojolicious: not on a listen socket of management, where the routes of the application do not answer either
+        if not tx.res.code and tx.management is not True and self.static.dispatch(c):
             plugins.emit_hook('after_static', c)
 
         # Start timer (ignore static files)

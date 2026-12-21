@@ -235,6 +235,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         self._keep_alive_timeout: float | None = keep_alive_timeout
         self._locations: list[Location] | None = list(listen) if listen is not None else None
 
+        # Not in Mojolicious: whether a location of listen is one of management, which a transaction tells, see _management
+        self._managed: bool | None = None
+
         # Not in Mojolicious: the rest of a request that has its response already, as one over a limit, is read before the
         # connection is closed, as a close with unread data resets it, which loses the response on Windows
         self.lingering_timeout = lingering_timeout
@@ -394,6 +397,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             # Listen on two ports with HTTP and HTTPS at the same time
             daemon.listen = ['http://*:3000', 'https://*:4000']
 
+            # The application on one port, and the metrics and the probes on a port of management
+            daemon.listen = ['http://*:8080', 'http://*:9090?management=1']
+
             # Location of a URL object
             daemon.listen = [Pyjo.URL.new().set(scheme='http', host='127.0.0.1', port=3000)]
 
@@ -465,6 +471,16 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
             Path to the TLS key file, defaults to a built-in test key.
 
+        management
+            ::
+
+                management=1
+
+            A listen socket of management, for the services of the operation,
+            as the metrics and the probes, whose routes have the condition
+            ``management`` of :mod:`Pyjoyment.Routes`, and where the routes of
+            the application and its static files do not answer.
+
         reuse
             ::
 
@@ -506,6 +522,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
     @listen.setter
     def listen(self, value: Sequence[Location]) -> None:
         self._locations = list(value)
+        self._managed = None
 
     def __del__(self) -> None:
         try:
@@ -715,6 +732,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             tx.local_address, tx.local_port, tx.remote_address, tx.remote_port = addr
         if c.get('tls'):
             tx.req.url.base.scheme = 'https'
+        tx.management = self._management(c)
 
         ref = weakref.ref(self)
 
@@ -885,6 +903,14 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
                 handle.shutdown(socket.SHUT_WR)
         self.ioloop.timer(self.lingering_timeout, lambda loop: loop.remove(id))
 
+    # Not in Mojolicious: a connection through a listen socket of management, or None for a server without one, as the
+    # condition management of Pyjoyment.Routes takes it; a worker of Pyjo.Server.Prefork that closed the listen sockets
+    # of management after the fork tells False, as its locations name them still
+    def _management(self, c: dict[str, Any]) -> bool | None:
+        if self._managed is None:
+            self._managed = any(_managed(location) for location in self.listen)
+        return bool(c.get('management')) if self._managed else None
+
     def _listen(self, listen: Location) -> None:
         # A Pyjo.URL stringifies, as a Mojo::URL does for Mojo::URL->new
         url = Pyjo.URL.new(str(listen))
@@ -901,7 +927,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         if (fd := query.param('fd')) is not None:
             options['fd'] = int(fd)
         for name in ('single_accept', 'reuse'):
-            options[name] = (value := query.param(name)) is not None and value not in ('', '0')
+            options[name] = _flag(query, name)
+        management = _flag(query, 'management')
         if proto in ('http+unix', 'fcgi+unix', 'h2c+unix'):
             options['path'] = url.host
         else:
@@ -953,7 +980,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
                 if DEBUG:
                     warn(f'-- Close {id} without h2 of ALPN ({_peer(stream.handle)})\n')
                 return stream.close()
-            this._connections[id] = {'tls': tls}
+            this._connections[id] = {'management': management, 'tls': tls}
             # Not in Mojolicious: FastCGI, whose records Pyjo.Server.FastCGI reads and writes
             if fcgi:
                 this._connections[id]['fcgi'] = Pyjo.Server.FastCGI.new(this, id)
@@ -1068,6 +1095,16 @@ def _address(name: Callable[[], Any]) -> tuple[str | None, int | None]:
 def _call(ref: 'weakref.ref[Any]', method: str, *args: Any) -> None:
     if (daemon := ref()) is not None:
         getattr(daemon, method)(*args)
+
+
+# Not in Mojolicious: a parameter of a listen location that is true unless it is empty or 0, as reuse and management
+def _flag(query: Any, name: str) -> bool:
+    return (value := query.param(name)) is not None and value not in ('', '0')
+
+
+# Not in Mojolicious: a listen location of management
+def _managed(location: Location) -> bool:
+    return _flag(Pyjo.URL.new(str(location)).query, 'management')
 
 
 def _number(value: str | None, default: float) -> float:

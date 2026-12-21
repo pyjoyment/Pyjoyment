@@ -108,13 +108,26 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         Routing cache, defaults to a :mod:`Pyjo.Cache` object.
         """
 
-        self.conditions: dict[str, Condition] = {}
+        # Not in Mojolicious: the condition of the routes of management, which Pyjoyment.Routes.Match knows
+        self.conditions: dict[str, Condition] = {'management': _management}
         """::
 
             conditions = r.conditions
             r.conditions = {'foo': lambda route, c, captures, arg: ...}
 
-        Contains all available conditions.
+        Contains all available conditions, with ``management`` of the routes of
+        the services of the operation, as the metrics and the probes, which
+        answer on the listen sockets of management of
+        :attr:`Pyjo.Server.Daemon.Pyjo_Server_Daemon.listen`, and on every
+        one of a server without them, unless they require ``'only'``. The
+        routes of the application do not answer on a listen socket of
+        management. ::
+
+            # The metrics on the management port, or on every port without one
+            r.get('/metrics').requires(management=True).to('metrics#show')
+
+            # The metrics on the management port only
+            r.get('/metrics').requires(management='only').to('metrics#show')
         """
 
         self.namespaces: list[str] = []
@@ -287,6 +300,9 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         tx: Any = c.tx
         ws = 1 if tx.is_websocket else 0
         key = f'{ws}:{len(method)}:{method}:{path}'
+        # Not in Mojolicious: a request of management, where the routes of the application do not answer, has keys of its own
+        if tx.management is True:
+            key = f'management:{key}'
         match = c.match
         match.root = self
         cache = self.cache
@@ -435,6 +451,15 @@ def _render(c: 'Pyjoyment.Controller.object') -> None:
                 f'Action returned a {returned}, which is not a response: c.render(text=...) renders a text and '
                 'c.render(json=...) a JSON document'
             )
+
+
+# Not in Mojolicious: a route of management answers on a listen socket of management, and on every one of a server without
+# them, unless it requires 'only'; one that requires a false value answers where the routes of the application do
+def _management(route: Pyjoyment_Routes_Route, c: Any, captures: dict[str, Any], value: Any) -> bool:
+    management = tx.management if c is not None and (tx := c.tx) is not None else None
+    if not value:
+        return management is not True
+    return management is True or (management is None and value != 'only')
 
 
 new = Pyjoyment_Routes.new

@@ -258,6 +258,7 @@ class Pyjo_Server_FastCGI(Pyjo.Base.object):
 
         tx = req['tx'] = daemon.build_tx()
         tx.connection = self.id
+        tx.management = daemon._management(daemon._connections.get(self.id, {}))  # pyright: ignore[reportPrivateUsage]
         # Unlike Mojolicious: Pyjoyment names itself
         tx.res.headers.server = 'Pyjoyment (Python)'
 
