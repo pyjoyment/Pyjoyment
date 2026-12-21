@@ -121,6 +121,8 @@ with subtest('Requests with prior knowledge'):
     t.get_ok('/hello').status_is(200).json_is('/version', '2').json_like('/agent', r'Pyjoyment')
     is_ok(t.tx.res.version, '2', 'version of the response')
     is_ok(url.scheme, 'h2c', 'URL of the server')
+    times = t.tx.times
+    ok(times['start'] <= times['response'] <= times['finish'], 'times of the transaction')
     t.post_ok('/echo', large).status_is(200)
     ok(t.tx.res.body == large, 'body over the windows both ways')
     t.head_ok('/hello').status_is(200).content_is('')

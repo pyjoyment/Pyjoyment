@@ -73,6 +73,16 @@ with subtest('original_remote_address'):
     tx.original_remote_address = '127.0.0.1'
     is_ok(tx.original_remote_address, '127.0.0.1', 'set')
 
+with subtest('times'):
+    tx = Pyjo.Transaction.HTTP.new()
+    times = tx.times
+    is_deeply_ok(sorted(times), ['start'], 'started')
+    tx.resume()
+    tx.closed()
+    duration = tx.times['finish'] - tx.times['start']
+    ok(duration >= 0, 'duration')
+    ok(tx.times['start'] <= tx.times['response'] <= tx.times['finish'], 'in order')
+
 with subtest('inactivity_timeout'):
     tx = Pyjo.Transaction.HTTP.new()
     timeouts = []
