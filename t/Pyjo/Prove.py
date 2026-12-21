@@ -600,9 +600,10 @@ with subtest('Timeout'):
 with subtest('A process that the script starts at once'):
     harness = textwrap.dedent("""
         import sys, time
+        import Pyjo.IOLoop.ChildProcess
         import Pyjo.Prove
-        job = Pyjo.Prove._job
-        Pyjo.Prove._job = lambda pid: (time.sleep(1), job(pid))[1]
+        job = Pyjo.IOLoop.ChildProcess._job
+        Pyjo.IOLoop.ChildProcess._job = lambda pid: (time.sleep(1), job(pid))[1]
         sys.argv[0] = 'prove'
         sys.exit(Pyjo.Prove.main())
     """)
@@ -659,20 +660,23 @@ with subtest('Capture the standard error'):
 
 # The event loop of the harness without the debug mode of asyncio, which the development mode of Python turns on, as it
 # would write the slow callbacks of the harness to the standard error, among the lines of the scripts
+# Not in prove: the harness runs the scripts on a reactor of its own, apart from the one of PYJO_REACTOR, which the
+# scripts get, and without the debug mode of asyncio, whose slow callbacks would go among the lines of the scripts
 with subtest('Development mode'):
     code = textwrap.dedent("""
-        import asyncio
+        import os
         import sys
 
         import Pyjo.Prove
 
-        run = Pyjo.Prove.run
+        loop = Pyjo.Prove._loop
 
-        async def checked(*args, **kwargs):
-            print(f'debug: {asyncio.get_running_loop().get_debug()}', file=sys.stderr)
-            return await run(*args, **kwargs)
+        def checked():
+            ioloop = loop()
+            print(f'reactor: {type(ioloop.reactor).__name__} of {os.environ.get("PYJO_REACTOR")}', file=sys.stderr)
+            return ioloop
 
-        Pyjo.Prove.run = checked
+        Pyjo.Prove._loop = checked
         sys.exit(Pyjo.Prove.main(['pass.py']))
     """)
     with tempfile.TemporaryDirectory() as tmp:
@@ -681,9 +685,14 @@ with subtest('Development mode'):
         env = {k: v for k, v in os.environ.items() if k != 'PYJO_PROVE_OPTS'} | {
             'PYTHONPATH': ROOT,
             'PYTHONDEVMODE': '1',
+            'PYJO_REACTOR': 'Pyjo.Reactor.Asyncio',
         }
         p = subprocess.run([sys.executable, '-c', code], cwd=tmp, env=env, capture_output=True)
-    like_ok(p.stderr.decode().replace('\r\n', '\n'), r'(?m)^debug: False$', 'no debug mode of asyncio')
+    is_ok(
+        p.stderr.decode().replace('\r\n', '\n'),
+        'reactor: Pyjo_Reactor_Poll of Pyjo.Reactor.Asyncio\n',
+        'a reactor of its own, apart from PYJO_REACTOR',
+    )
     is_ok(p.returncode, 0, 'right exit status')
 
 with subtest('Limit the lines of the standard error'):

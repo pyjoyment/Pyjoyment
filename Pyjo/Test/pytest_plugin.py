@@ -136,7 +136,6 @@ See also
 import Pyjo.Prove
 import Pyjo.Test
 
-import asyncio
 import os
 import sys
 import unittest
@@ -246,19 +245,14 @@ class ScriptItem(pytest.Item):
         config = self.config
         path = Path(os.path.relpath(self.path, config.rootpath)).as_posix()
         timeout = str(config.getini('pyjo_prove_timeout')).strip()
-        # Without the debug mode of asyncio, as Pyjo.Prove runs its event loop, which would write its own slow callbacks
-        # to the standard error of the test
-        result = asyncio.run(
-            Pyjo.Prove.run_script(
-                path,
-                [sys.executable],
-                config.stash[_env_key],
-                timeout=float(timeout) if timeout else None,
-                capture_stderr=True,
-                stderr_lines=STDERR_LINES,
-                cwd=str(config.rootpath),
-            ),
-            debug=False,
+        result = Pyjo.Prove.run_script(
+            path,
+            [sys.executable],
+            config.stash[_env_key],
+            timeout=float(timeout) if timeout else None,
+            capture_stderr=True,
+            stderr_lines=STDERR_LINES,
+            cwd=str(config.rootpath),
         )
         stderr = list(result.stderr)
         if result.stderr_left_out:
