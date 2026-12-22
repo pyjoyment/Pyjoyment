@@ -203,6 +203,22 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
     implements the following new ones.
     """
 
+    # Not in Mojolicious: the cancellation of a coroutine, whose promise is not reported when nothing handles it
+    cancellations: tuple[type[BaseException], ...] = (CancelledError,)
+    """::
+
+        classes = reactor.cancellations
+
+    The exceptions that a coroutine gets when it is cancelled, also by the
+    reactor at its close. A promise that is rejected with one of them is not
+    reported as an unhandled rejected promise, as nothing has failed, the way
+    :mod:`asyncio` reports no task that is cancelled. Defaults to
+    :class:`CancelledError`. ::
+
+        class Pyjo_Reactor_MyLoop(Pyjo.Reactor.Poll.object):
+            cancellations = (Pyjo.Reactor.CancelledError, myloop.Cancelled)
+    """
+
     # Not in Mojolicious: the frames of an event loop, below which a finalizer defers its cleanup
     event_loop_modules: tuple[str, ...] = ()
     """::

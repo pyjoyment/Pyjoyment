@@ -126,6 +126,9 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
     :mod:`Pyjo.Reactor` and implements the following new ones.
     """
 
+    # Not in Mojolicious: the one of Pyjo.Steps too
+    cancellations = (Pyjo.Reactor.CancelledError, asyncio.CancelledError)
+
     # Not in Mojolicious: asyncio and the selectors of its event loop
     event_loop_modules = ('asyncio', 'selectors')
 
