@@ -1010,7 +1010,7 @@ def _heartbeat(c: 'Controller', interval: float | None = 20, timeout: float | No
         if (c := ref()) is None or (tx := c.tx) is None or tx.is_finished:
             return
         res = c.res
-        if res.content.is_dynamic and (res.headers.content_type or '').startswith('text/event-stream'):
+        if res.content.is_dynamic and res.content.is_sse:
             c.write_sse({'comment': 'heartbeat'})
 
     id = stash['pyjo.heartbeat'] = loop.recurring(interval, beat)

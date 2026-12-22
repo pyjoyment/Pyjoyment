@@ -774,6 +774,29 @@ with subtest('Parse HTTP 1.1 chunked SSE response'):
     is_ok(len(events), 41, 'right number of events')
     is_ok(events[40]['text'], '39 ' + 'x' * 50, 'right event')
 
+# Unlike Mojolicious: the media type of a stream of events with parameters and in any case, as Starlette sends it, which
+# Mojo does not take for one
+with subtest('Parse HTTP 1.1 SSE response with parameters of its Content-Type'):
+    event = b'data: one\x0a\x0a'
+    for framing, body in (
+        (b'Content-Length: %d' % len(event), event),
+        (b'Transfer-Encoding: chunked', b'%x\x0d\x0a%s\x0d\x0a0\x0d\x0a\x0d\x0a' % (len(event), event)),
+    ):
+        for type in b'text/event-stream; charset=utf-8', b'text/event-stream;charset=utf-8', b'Text/Event-Stream ;a=b':
+            res = Pyjo.Message.Response.new()
+            events = []
+            res.content.on('sse', lambda content, event, events=events: events.append(event))
+            res.parse(b'HTTP/1.1 200 OK\x0d\x0aContent-Type: %s\x0d\x0a%s\x0d\x0a\x0d\x0a' % (type, framing))
+            ok(res.content.is_sse, 'content is SSE')
+            res.parse(body)
+            is_deeply_ok(events, [None, {'type': 'message', 'text': 'one', 'id': None}], 'connection and event')
+            ok(res.is_finished, 'response is finished')
+            is_ok(res.body, b'', 'no content')
+    for type in 'text/event-streams', 'text/plain; a=text/event-stream', '':
+        res = Pyjo.Message.Response.new()
+        res.headers.content_type = type
+        ok(not res.content.is_sse, f'"{type}" is not SSE')
+
 # Unlike Mojolicious: one byte order mark at the start of a stream of events, which HTML ignores, where Mojo makes it a
 # part of the name of the first field
 with subtest('Parse HTTP 1.1 SSE response with a byte order mark'):

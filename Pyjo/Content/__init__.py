@@ -552,7 +552,9 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         Note that this method is **EXPERIMENTAL** and may change without
         warning!
         """
-        return (self.headers.content_type or '') == 'text/event-stream'
+        # Unlike Mojolicious: the media type without its parameters and in any case (RFC 9110 8.3.1), as Starlette and PHP
+        # send it with a charset, where Mojo compares the whole header and gives no events of such a stream
+        return (self.headers.content_type or '').partition(';')[0].strip().lower() == 'text/event-stream'
 
     def leftovers(self) -> bytes:
         """::
