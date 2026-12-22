@@ -889,8 +889,9 @@ An application in Kubernetes is watched through its metrics, as it is
 probed through :mod:`Pyjoyment.Plugin.Health`. :mod:`Pyjo.Metrics` keeps them
 with the API of OpenTelemetry, in ``app.metrics``, so that code written for
 ``opentelemetry-api`` ports with few changes, and an exporter of a
-distribution of its own reads them, as the text format of Prometheus, which a
-scrape reads, or OTLP, which it pushes.
+:doc:`distribution of its own </distributions>` reads them:
+``Pyjoyment.Plugin.Prometheus`` gives them to a scrape in the text format of
+Prometheus, and ``Pyjoyment.Plugin.OpenTelemetry`` pushes them with OTLP.
 
 .. literalinclude:: cookbook/metrics.py
     :language: python

@@ -41,6 +41,20 @@ Pyjoyment, and which adds what needs another library, as a handler of
 - `Pyjoyment.Plugin.JinjaRenderer - Jinja template renderer plugin for Pyjoyment
   <https://pyjoyment.readthedocs.io/projects/pyjoyment-plugin-jinjarenderer/en/stable/>`_
 
+Metrics
+-------
+
+An exporter gives the metrics of :mod:`Pyjo.Metrics`, those of an application
+and of Pyjoyment itself, to a backend: a plugin that adds it to an application,
+with modules of the namespace ``Pyjo`` that do without one.
+
+- `Pyjoyment.Plugin.OpenTelemetry - OpenTelemetry plugin
+  <https://pyjoyment.readthedocs.io/projects/pyjo-opentelemetry/>`_,
+  which pushes them with OTLP to a collector
+- `Pyjoyment.Plugin.Prometheus - Prometheus metrics plugin
+  <https://pyjoyment.readthedocs.io/projects/pyjo-prometheus/>`_,
+  whose text format a scrape reads
+
 Clouds
 ------
 
