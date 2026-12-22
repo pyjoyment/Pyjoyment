@@ -2038,6 +2038,32 @@ The coroutine of an event or of a hook runs at once until it first waits, so
 that it reads what the event gives it while it is there, as the transaction in
 a hook of ``after_dispatch``, which the server destroys once the hook returns.
 
+Context variables
+~~~~~~~~~~~~~~~~~
+
+What belongs to a request, as its ID for the lines of a log or the span of a
+trace, can be in a variable of :mod:`contextvars`, for code that does not get
+the controller. Each request has a context of its own, also the requests of one
+connection, and its callbacks have the value of their request, with every
+reactor.
+
+.. literalinclude:: cookbook/context.py
+    :language: python
+    :caption: myapp.py
+
+- A callback that is given to be called later, as the one of a timer, of
+  ``next_tick``, of :meth:`~Pyjo.Promise.Pyjo_Promise.then`, of a write, as of
+  ``c.write_chunk`` and ``c.send``, or of a request of :mod:`Pyjo.UserAgent`,
+  runs in the context in which it is given.
+- A subscriber of an event, as of ``c.on('message')`` or
+  ``ua.on('start')``, runs in the context in which the event is emitted, not in
+  the one in which it subscribes. The events of a transaction are emitted in the
+  context of its request, or of the code that has started it for a user agent.
+- A coroutine and a callback have a copy of the context: a variable that they
+  set is there for what they start, and not for the code that has started them.
+  A variable for the whole request is set in a hook as ``before_dispatch``, or
+  in the function of ``under``, not in a coroutine.
+
 Timers
 ~~~~~~
 

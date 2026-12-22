@@ -61,6 +61,13 @@ not required to do so. ::
 An unhandled error raises a :mod:`Pyjo.Exception` with the name of the class
 and the error in its message, and an error that is an exception is its cause.
 
+Context variables
+-----------------
+
+A subscriber runs in the context of :mod:`contextvars` in which the event is
+emitted, as with ``EventEmitter`` of Node.js, not in the one in which it has
+subscribed.
+
 Debugging
 ---------
 

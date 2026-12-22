@@ -35,6 +35,7 @@ Functions
 import ast
 import base64
 import codecs
+import contextvars
 import functools
 import hashlib
 import hmac
@@ -3596,6 +3597,12 @@ ENTITIES = {
 def _call_hint(e: TypeError, hint: str) -> None:  # pyright: ignore[reportUnusedFunction]
     if e.__traceback__ is not None and e.__traceback__.tb_next is None:
         e.args = (f'{e}: {hint}', *e.args[1:])
+
+
+# Not in Mojolicious: a callback that is given to be called once, later, as the one of a write, which runs in the context of
+# contextvars where it is given, as a callback of a promise and of a timer does
+def _bind_context[**P, R](cb: Callable[P, R]) -> Callable[P, R]:  # pyright: ignore[reportUnusedFunction]
+    return functools.partial(contextvars.copy_context().run, cb)
 
 
 def _entity(point: str | None, name: str | None, attr: bool) -> str:

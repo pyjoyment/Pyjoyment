@@ -327,7 +327,7 @@ class Pyjo_Server_FastCGI(Pyjo.Base.object):
             if (body := req.get('body')) is not None:
                 body += content
             elif len(content):
-                req['tx'].req.parse(content)
+                (tx := req['tx'])._in_context(tx.req.parse, content)
             if not len(content):
                 self._request_ready(req)
 
@@ -358,7 +358,7 @@ class Pyjo_Server_FastCGI(Pyjo.Base.object):
 
         req['resume'] = resume
         tx.on('resume', resume)
-        daemon.emit('request', tx)
+        tx._in_context(daemon.emit, 'request', tx)
         self._write()
 
     def _send(self, data: bytes, cb: Any = None) -> None:

@@ -119,6 +119,7 @@ import Pyjo.Headers
 import Pyjo.Promise
 
 from Pyjo.SSE import build_event, parse_event
+from Pyjo.Util import _bind_context  # pyright: ignore[reportPrivateUsage]
 
 import builtins
 import codecs
@@ -679,7 +680,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         if chunk is not None:
             self._body_buffer = (self._body_buffer or b'') + chunk
         if cb is not None:
-            self.once('drain', cb)
+            self.once('drain', _bind_context(cb))
         if chunk is not None and not len(chunk):
             self._eof = True
 
@@ -713,7 +714,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         if chunk is not None:
             self._body_buffer = (self._body_buffer or b'') + self._build_chunk(chunk)
         if cb is not None:
-            self.once('drain', cb)
+            self.once('drain', _bind_context(cb))
         if chunk is not None and not len(chunk):
             self._eof = True
 

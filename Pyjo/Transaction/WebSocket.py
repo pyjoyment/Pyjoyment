@@ -135,7 +135,7 @@ import Pyjo.Transaction.HTTP
 import Pyjo.WebSocket
 
 from Pyjo.JSON import encode_json, j
-from Pyjo.Util import decode, encode, steady_time, trim
+from Pyjo.Util import _bind_context, decode, encode, steady_time, trim  # pyright: ignore[reportPrivateUsage]
 from Pyjo.WebSocket import WS_BINARY, WS_CLOSE, WS_PING, WS_PONG, WS_TEXT, Frame
 
 import builtins
@@ -294,6 +294,10 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         """
         return self.server_write()
 
+    # Not in Mojolicious: the context of the handshake, so that the events of the WebSocket have what its action has set
+    def _in_context[**P, R](self, cb: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+        return self.handshake._in_context(cb, *args, **kwargs)
+
     def closed(self) -> Self:
         """::
 
@@ -306,7 +310,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         self.times.setdefault('finish', steady_time())
         self.completed()
         args = list(self._close) if self._close else [1006]
-        return self.emit('finish', *(args if len(args) > 1 else [*args, None]))
+        return self._in_context(self.emit, 'finish', *(args if len(args) > 1 else [*args, None]))
 
     @property
     def connection(self) -> str | None:
@@ -597,7 +601,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
             ws.send((1, 0, 0, 0, WS_PING, b'Hello World!'))
         """
         if cb is not None:
-            self.once('drain', cb)
+            self.once('drain', _bind_context(cb))
         frame = self.build_message(msg) if isinstance(msg, str | Mapping) else msg
         fin, rsv1, rsv2, rsv3, op, payload = frame
         self._write = (self._write or b'') + Pyjo.WebSocket.build_frame(self.masked, fin, rsv1, rsv2, rsv3, op, payload)
@@ -611,6 +615,9 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         Read data server-side, used to implement web servers such as
         :mod:`Pyjo.Server.Daemon`.
         """
+        self._in_context(self._server_read, chunk)
+
+    def _server_read(self, chunk: bytes) -> None:
         self._read += chunk
         max = self.max_websocket_size
         while frame := Pyjo.WebSocket.parse_frame(self._read, max):
@@ -631,8 +638,8 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         """
         if self._write is None:
             self._write = b''
-        if not len(self._write):
-            self.emit('drain')
+        if not len(self._write) and self.has_subscribers('drain'):
+            self._in_context(self.emit, 'drain')
         if not len(self._write or b'') and self._closing:
             self.completed()
         write, self._write = self._write or b'', None

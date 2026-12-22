@@ -89,6 +89,7 @@ from Pyjo.Util import _call_hint, md5_sum  # pyright: ignore[reportPrivateUsage]
 import asyncio
 import atexit
 import collections
+import contextvars
 import os
 import random
 import sys
@@ -100,8 +101,12 @@ from types import TracebackType
 from typing import Any, Self, TypedDict
 
 
+# The context of contextvars that a callback is given in, which it runs in, a copy of it each time for one that runs many
+# times, so that what one run sets is not there in the next one, where a handle of asyncio keeps one context for all of
+# its runs, the one of the last change of what it watches for
 class _IO(TypedDict):
     cb: IOCallback
+    context: contextvars.Context
     read: bool
     write: bool
 
@@ -109,6 +114,7 @@ class _IO(TypedDict):
 class _Timer(TypedDict):
     cb: TimerCallback | None
     after: float
+    context: contextvars.Context
     recurring: bool
     handle: asyncio.Handle
     deadline: float
@@ -142,7 +148,7 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         self._error: BaseException | None = None
         self._io: dict[int, _IO] = {}
         # A deque, whose popleft takes the first callback as shift of Perl does, where pop(0) of a list moves all the others
-        self._next_tick: collections.deque[TimerCallback] = collections.deque()
+        self._next_tick: collections.deque[tuple[TimerCallback, contextvars.Context]] = collections.deque()
         self._next_timer: str | None = None
         self._one = 0
         self._run = 0
@@ -405,7 +411,7 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
             # Callback will be executed twice if handle becomes readable and writable
             reactor.io(handle, lambda reactor, writable: print('Handle is writable' if writable else 'Handle is readable'))
         """
-        self._io[_fileno(handle)] = {'cb': cb, 'read': False, 'write': False}
+        self._io[_fileno(handle)] = {'cb': cb, 'context': contextvars.copy_context(), 'read': False, 'write': False}
         return self.watch(handle, True, True)
 
     @property
@@ -441,7 +447,7 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         callbacks that have been registered with this method, always returns
         ``None``.
         """
-        self._next_tick.append(cb)
+        self._next_tick.append((cb, contextvars.copy_context()))
         if self._next_timer is None:
             self._next_timer = self.timer(0, Pyjo_Reactor_Asyncio._next)
 
@@ -683,15 +689,17 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
             return
 
         # Recurring timer
+        context = timer['context']
         if timer['recurring']:
             timer['handle'], timer['deadline'] = self._schedule(loop, timer['after'], id)
+            context = context.copy()
 
         # Normal timer
         else:
             self.remove(id)
 
         if (cb := timer['cb']) is not None:
-            self._event('Timer', cb)
+            context.run(self._event, 'Timer', cb)
 
     # An event of a watcher or a timer, which ends one_tick, and start once the reactor stops or watches nothing
     def _event(self, what: str, cb: Any, *args: Any) -> None:
@@ -716,12 +724,13 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
     def _next(self) -> None:
         self._next_timer = None
         while len(self._next_tick):
-            self._next_tick.popleft()(self)
+            cb, context = self._next_tick.popleft()
+            context.run(cb, self)
 
     # A handle is ready
     def _ready(self, fd: int, writable: bool) -> None:
         if (io := self._io.get(fd)) is not None:
-            self._event('I/O watcher', io['cb'], writable)
+            io['context'].copy().run(self._event, 'I/O watcher', io['cb'], writable)
 
     # A step of a coroutine, which ends one_tick
     def _step(self) -> None:
@@ -735,7 +744,14 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
     def _timer(self, recurring: bool, after: float, cb: TimerCallback) -> str:
         id = self._id()
         handle, deadline = self._schedule(self.loop, after, id)
-        self._timers[id] = {'cb': cb, 'after': after, 'recurring': recurring, 'handle': handle, 'deadline': deadline}
+        self._timers[id] = {
+            'cb': cb,
+            'after': after,
+            'context': contextvars.copy_context(),
+            'recurring': recurring,
+            'handle': handle,
+            'deadline': deadline,
+        }
         return id
 
     def _try(self, what: str, cb: Any, *args: Any) -> None:

@@ -101,6 +101,17 @@ of them is a regression.
   awaiting it, the counterpart of Mojo's `AWAIT_*` methods, is `__await__`,
   which asks the reactor for what to wait on, so that it works with the event
   loop of any reactor.
+- **A callback has the context of who gives it, an event of who emits it.** A
+  callback that is given to be called later, to a reactor, a promise, a write
+  or a user agent, runs in the context of `contextvars` in which it is given,
+  as `AsyncLocalStorage` of Node.js does, on every reactor, and a new method
+  that keeps such a callback takes it with `_bind_context` of `Pyjo.Util`.
+  `on` of `Pyjo.EventEmitter` takes no context, as a subscriber of the start of
+  an application, as `ua.on('start')`, needs the one of the request that emits
+  the event. A transaction has a context of its own, which its methods that a
+  server or a user agent calls enter with `_in_context`, as the reactor calls
+  them in the context of the connection, which has other requests: a server
+  that emits `request` itself does it with `_in_context` too.
 - **Concurrency lives in the reactor and the servers.** The reactor runs the
   I/O, the timers and the coroutines, and the workers of
   `Pyjo.Server.Prefork` and `Pyjo.Server.Prethread` run what blocks, with

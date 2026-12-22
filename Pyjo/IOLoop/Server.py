@@ -61,6 +61,7 @@ import Pyjo.IOLoop
 import Pyjo.IOLoop.TLS
 import Pyjo.Reactor
 
+import contextvars
 import errno
 import os
 import re
@@ -89,6 +90,7 @@ class Pyjo_IOLoop_Server(Pyjo.EventEmitter.object):
         super().__init__()
         self._active = False
         self._args: dict[str, Any] = {}
+        self._context: contextvars.Context | None = None
         self._handle: socket.socket | None = None
         self._reactor: weakref.ref[Pyjo.Reactor.object] | None = None
         self._reuse: str | None = None
@@ -395,7 +397,12 @@ class Pyjo_IOLoop_Server(Pyjo.EventEmitter.object):
                 server._accept()
 
         self._active, self._watched = True, weakref.ref(reactor)
-        reactor.io(handle, cb).watch(handle, True, False)
+        # Not in Mojolicious: the context of contextvars of the first start, as a connection that closes in the context of
+        # its request starts an acceptor again that the limit of the connections has stopped
+        if self._context is None:
+            self._context = contextvars.copy_context()
+        self._context.copy().run(reactor.io, handle, cb)
+        reactor.watch(handle, True, False)
 
     def stop(self) -> None:
         """::

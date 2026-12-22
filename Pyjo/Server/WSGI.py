@@ -206,7 +206,7 @@ class Pyjo_Server_WSGI(Pyjo.Server.object):
             resumed.append(True)
 
         tx.once('resume', resume)
-        self.emit('request', tx)
+        tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         return tx, resumed
 
     def _response(

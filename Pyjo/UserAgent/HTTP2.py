@@ -781,7 +781,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         stream['resume'] = resume
         ws.on('resume', resume)
         ws.on('abort', abort)
-        stream['cb'](ua, ws)
+        ws._in_context(stream['cb'], ua, ws)  # pyright: ignore[reportPrivateUsage]
         self._write(stream)
 
     # The frames of a WebSocket, as much as the windows let through, and the end of its side once it has finished

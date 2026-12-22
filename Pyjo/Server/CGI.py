@@ -160,7 +160,7 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
         # event loop runs while the script waits, where Mojo writes the default response of a later one
         resumed: list[Any] = []
         tx.on('resume', resumed.append)
-        self.emit('request', tx)
+        tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         while not resumed:
             Pyjo.IOLoop.one_tick()
 
