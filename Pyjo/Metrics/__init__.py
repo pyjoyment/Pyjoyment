@@ -205,6 +205,9 @@ _HTTP_METHODS = frozenset(('CONNECT', 'DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH
 # The name of an instrument, as the API of OpenTelemetry has it
 _NAME = re.compile(r'[A-Za-z][A-Za-z0-9_./-]{0,254}')
 
+# The types of the values of the attributes that a key of a series has as they are
+_PLAIN = frozenset((bool, float, int, str))
+
 
 @dataclass(frozen=True)
 class Observation:
@@ -824,6 +827,9 @@ _CUMULATIVE = Export.AggregationTemporality.CUMULATIVE
 def _key(attributes: Attributes) -> _Key:
     if not attributes:
         return ()
+    # Each measurement makes a key, and a check of a type is much cheaper than the one of an abstract class
+    if _PLAIN.issuperset(map(type, attributes.values())):
+        return tuple(sorted(attributes.items()))
     return tuple(
         sorted(
             (name, tuple(value) if isinstance(value, Sequence) and not isinstance(value, str) else value)

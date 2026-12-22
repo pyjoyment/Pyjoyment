@@ -595,6 +595,10 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
 
         self._connections: dict[str, dict[str, Any]] = {}
         self._pid: int | None = None
+
+        # Not in Mojolicious: the metrics of the last request that was measured, and their histogram
+        self._measured: tuple[Pyjo.Metrics.object, Pyjo.Metrics.Histogram] | None = None
+
         self._queue: dict[Pyjo.IOLoop.object, list[tuple[str, str]]] = {}
 
         # Not in Mojolicious: the connections of HTTP/2 of each endpoint, the ones that are being made, whose protocol
@@ -1423,7 +1427,10 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         # Not in Mojolicious: the start of the transaction, rather than the moment that it was built
         tx.times['start'] = steady_time()
         if (metrics := self.metrics).recording:
-            _measure(tx, metrics)
+            # The histogram of the metrics that the last request had, looked up once, not for each request
+            if (measured := self._measured) is None or measured[0] is not metrics:
+                measured = self._measured = (metrics, _duration(metrics))
+            _measure(tx, measured[1])
 
         # Application server
         self.emit('prepare', tx)
@@ -1525,14 +1532,16 @@ def _url(tx: Pyjo.Transaction.object) -> str:
 
 
 # Not in Mojolicious: the duration of a request, as the semantic conventions of HTTP of OpenTelemetry have it
-def _measure(tx: Pyjo.Transaction.HTTP.object, metrics: Pyjo.Metrics.object) -> None:
-    duration = metrics.meter('Pyjo.UserAgent').create_histogram(
+def _duration(metrics: Pyjo.Metrics.object) -> Pyjo.Metrics.Histogram:
+    return metrics.meter('Pyjo.UserAgent').create_histogram(
         'http.client.request.duration',
         unit='s',
         description='Duration of HTTP client requests.',
         explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES,
     )
 
+
+def _measure(tx: Pyjo.Transaction.HTTP.object, duration: Pyjo.Metrics.Histogram) -> None:
     def finish(tx: Pyjo.Transaction.HTTP.object) -> None:
         req, res = tx.req, tx.res
         url = req.url

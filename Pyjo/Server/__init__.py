@@ -160,6 +160,9 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
         # What counts the requests in progress for the metrics, by the transaction whose request has not come yet
         self._measured: weakref.WeakKeyDictionary[Any, Callable[[], None]] = weakref.WeakKeyDictionary()
 
+        # The instruments of the metrics that the application had at the last request
+        self._instruments: _Instruments | None = None
+
         self._trusted_proxies: list[str] | None = trusted_proxies
         self._reverse_proxy: bool | None = reverse_proxy
 
@@ -271,7 +274,9 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
 
         # Not in Mojolicious: the metrics of the requests, while an exporter reads them
         if (metrics := getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton).recording:
-            self._measured[tx] = _measure(tx, metrics)
+            if (instruments := self._instruments) is None or instruments.metrics is not metrics:
+                instruments = self._instruments = _Instruments(metrics)
+            self._measured[tx] = _measure(tx, instruments)
         return tx
 
     # Not in Mojolicious: a request is in progress for the metrics from its event, which every server emits, where only the
@@ -373,19 +378,29 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
             promise.wait()
 
 
+# Not in Mojolicious: the instruments of the requests, looked up once, as a lookup takes the locks of the metrics and of
+# the meter for each request
+class _Instruments:
+    __slots__ = ('active', 'duration', 'metrics')
+
+    def __init__(self, metrics: Pyjo.Metrics.object) -> None:
+        self.metrics = metrics
+        meter = metrics.meter('Pyjo.Server')
+        self.duration = meter.create_histogram(
+            'http.server.request.duration',
+            unit='s',
+            description='Duration of HTTP server requests.',
+            explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES,
+        )
+        self.active = meter.create_up_down_counter(
+            'http.server.active_requests', unit='{request}', description='Number of active HTTP server requests.'
+        )
+
+
 # Not in Mojolicious: the duration of a request and the requests in progress, as the semantic conventions of HTTP of
 # OpenTelemetry have them, with the pattern of the route rather than the path
-def _measure(tx: Pyjo.Transaction.HTTP.object, metrics: Pyjo.Metrics.object) -> Callable[[], None]:
-    meter = metrics.meter('Pyjo.Server')
-    duration = meter.create_histogram(
-        'http.server.request.duration',
-        unit='s',
-        description='Duration of HTTP server requests.',
-        explicit_bucket_boundaries_advisory=Pyjo.Metrics.HTTP_DURATION_BOUNDARIES,
-    )
-    active = meter.create_up_down_counter(
-        'http.server.active_requests', unit='{request}', description='Number of active HTTP server requests.'
-    )
+def _measure(tx: Pyjo.Transaction.HTTP.object, instruments: _Instruments) -> Callable[[], None]:
+    active, duration = instruments.active, instruments.duration
     started: dict[str, Any] = {}
     ref = weakref.ref(tx)
 
