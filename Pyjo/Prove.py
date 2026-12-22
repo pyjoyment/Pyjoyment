@@ -191,6 +191,51 @@ Options
     ``prove`` takes the class of one formatter, which writes in the place of
     the usual output while the tests run, as ``TAP::Formatter::JUnit``.
 
+Metrics
+-------
+
+A test script that runs again and again against a live service, in an
+application that calls :func:`run_script_p` with a timer, is a check of
+monitoring, whose results are metrics of :mod:`Pyjo.Metrics`, which
+:func:`run`, :func:`run_script` and their non-blocking forms record to
+:data:`Pyjo.Metrics.singleton`, or to the option ``metrics``, while an exporter
+reads them, and :func:`record` records. They are gauges of the last run of each
+script, with the attribute ``script``, its path, and ``test``, the name of the
+test point, a subtest as one, whose time is the one of a step of a scenario. A
+test point without a name has its number, and the ones after the first of the
+same name have ``(2)``, ``(3)`` and so on after it. A test point that the last
+run did not reach has no value.
+
+``pyjo.prove.script.success``
+    ``1`` for a script that passed, and ``0`` for one that did not. A script
+    that was skipped as a whole has none, as it has checked nothing.
+
+``pyjo.prove.script.error``
+    ``1`` for a script that went wrong as a whole, as one that died, ran out of
+    its time or had a bad plan, and ``0`` for the others, also for one whose
+    tests failed only.
+
+``pyjo.prove.script.skipped``
+    ``1`` for a script that was skipped as a whole, and ``0`` otherwise.
+
+``pyjo.prove.script.duration``
+    The time that the script took, in seconds.
+
+``pyjo.prove.script.last_run.timestamp``
+    The time of the end of the last run, in seconds since the epoch, as a
+    service that runs no scripts anymore has the values of the last one still.
+
+``pyjo.prove.test.success``
+    ``1`` for a test point that passed, and ``0`` for one that failed. One that
+    was skipped, or a ``TODO`` test that failed, as expected, has none.
+
+``pyjo.prove.test.skipped``
+    ``1`` for a test point that was skipped, or a ``TODO`` test that failed, and
+    ``0`` otherwise.
+
+``pyjo.prove.test.duration``
+    The time that the test point took, since the line before it, in seconds.
+
 Environment
 -----------
 
@@ -215,6 +260,7 @@ Functions
 
 import Pyjo.IOLoop
 import Pyjo.IOLoop.ChildProcess
+import Pyjo.Metrics
 import Pyjo.Promise
 import Pyjo.Reactor.Poll
 
@@ -255,6 +301,7 @@ __all__ = [
     'main',
     'markdown',
     'parse',
+    'record',
     'run',
     'run_p',
     'run_script',
@@ -458,6 +505,7 @@ class ScriptOptions(TypedDict, total=False):
     color: bool
     progress: Callable[[Result], object] | None
     cwd: str | None
+    metrics: Pyjo.Metrics.object | None
 
 
 def run_script(path: str, command: Sequence[str], env: dict[str, str], **options: Unpack[ScriptOptions]) -> Result:
@@ -469,6 +517,7 @@ def run_script(path: str, command: Sequence[str], env: dict[str, str], **options
         result = run_script('t/test.py', [sys.executable], dict(os.environ), capture_stderr=True, stderr_lines=100)
         result = run_script('t/test.py', [sys.executable], dict(os.environ), progress=print)
         result = run_script('t/test.py', [sys.executable], dict(os.environ), cwd='project')
+        result = run_script('t/test.py', [sys.executable], dict(os.environ), metrics=Pyjo.Metrics.new())
 
     Run a test script and parse its TAP output, and block until it has ended,
     in an event loop of its own, on :mod:`Pyjo.Reactor.Poll`, apart from the
@@ -484,7 +533,9 @@ def run_script(path: str, command: Sequence[str], env: dict[str, str], **options
     ``timeout`` seconds is killed, with the processes it started. A script
     whose ``requires-python`` the Python of the command does not satisfy is
     skipped without running. The script runs in the directory ``cwd``, the
-    current one by default, which its path is relative to.
+    current one by default, which its path is relative to. The result is
+    recorded to ``metrics``, :data:`Pyjo.Metrics.singleton` by default, as
+    :func:`record` does.
     """
     loop = _loop()
     results: list[Result] = []
@@ -515,7 +566,21 @@ def run_script_p(
         # A test script in an application, on any reactor
         result = await run_script_p('t/scenario.py', [sys.executable], dict(os.environ), timeout=60)
     """
-    loop = ioloop or Pyjo.IOLoop.singleton
+    promise = _script_p(path, command, env, ioloop or Pyjo.IOLoop.singleton, options)
+    metrics = options.get('metrics') or Pyjo.Metrics.singleton
+    if not metrics.recording:
+        return promise
+
+    def recorded(result: Result) -> Result:
+        record([result], metrics)
+        return result
+
+    return promise.then(recorded)
+
+
+def _script_p(
+    path: str, command: Sequence[str], env: dict[str, str], loop: Pyjo.IOLoop.object, options: ScriptOptions
+) -> Pyjo.Promise.object:
     promise = Pyjo.Promise.new()
     promise.ioloop = loop
     result = Result(path)
@@ -732,6 +797,7 @@ class RunOptions(TypedDict, total=False):
     count: bool | None
     console: bool
     skip: Mapping[str, str] | None
+    metrics: Pyjo.Metrics.object | None
 
 
 def run(
@@ -753,6 +819,7 @@ def run(
         results = run(['t/a.py', 't/b.py'], count=False)
         results = run(['t/a.py', 't/b.py'], console=False)
         results = run(['t/a.py', 't/b.py'], skip={'t/b.py': 'not now'})
+        results = run(['t/a.py', 't/b.py'], metrics=Pyjo.Metrics.new())
 
     Run the test scripts, up to ``jobs`` of them at the same time, or with
     ``0`` as many as the processors that the process may use, print a line
@@ -768,7 +835,9 @@ def run(
     formatter writes there, and the standard error that was captured still
     goes to the standard error. A test script of ``skip`` is skipped without
     running, with the reason of its path, as :func:`main` skips the ones of
-    ``--skip-file``, ``--skip-pattern`` and ``--skip-list``.
+    ``--skip-file``, ``--skip-pattern`` and ``--skip-list``. The results are
+    recorded to ``metrics``, :data:`Pyjo.Metrics.singleton` by default, as
+    :func:`record` does.
     """
     loop = _loop()
     harness = _Harness(scripts, command, env, loop, options)
@@ -825,6 +894,7 @@ class _Harness:
         self.stderr_lines = options.get('stderr_lines')
         self.console = options.get('console', True)
         self.skip = options.get('skip') or {}
+        self.metrics = options.get('metrics') or Pyjo.Metrics.singleton
         # Not in prove: no number of jobs, which is as many as the processors that the process may use
         jobs = options.get('jobs', 1)
         self.jobs = _cpu_count() if jobs == 0 else jobs
@@ -892,7 +962,9 @@ class _Harness:
 
         # Not in prove: a script skipped without running, as one whose plan skips it
         if path in self.skip:
-            self.loop.next_tick(lambda loop: self._finished(i, path, Result(path, planned=0, skip_all=self.skip[path])))
+            result = Result(path, planned=0, skip_all=self.skip[path])
+            record([result], self.metrics)
+            self.loop.next_tick(lambda loop: self._finished(i, path, result))
             return
         run_script_p(
             path,
@@ -906,6 +978,7 @@ class _Harness:
             stderr_lines=self.stderr_lines,
             color=self.out_color,
             progress=self.counter.update if self.counter is not None else None,
+            metrics=self.metrics,
         ).then(finished).catch(self.promise.reject)
 
     def _finished(self, i: int, path: str, result: Result) -> None:
@@ -930,6 +1003,102 @@ class _Harness:
         self.finished[i] = result
         self.running -= 1
         self._next()
+
+
+def record(results: Sequence[Result], metrics: Pyjo.Metrics.object | None = None) -> None:
+    """::
+
+        record(results)
+        record(results, Pyjo.Metrics.new())
+
+    Record the results of test scripts to :mod:`Pyjo.Metrics`,
+    :data:`Pyjo.Metrics.singleton` by default, as the gauges of the section
+    Metrics, in the place of the ones of the last run of each script, unless
+    nothing reads the metrics. ::
+
+        # The metrics of a run in the text format of Prometheus, of a formatter
+        def format(results, elapsed):
+            metrics = Pyjo.Metrics.new().add_reader(prometheus := Pyjo.Prometheus.new())
+            record(results, metrics)
+            return prometheus.render()
+    """
+    metrics = metrics or Pyjo.Metrics.singleton
+    if not metrics.recording:
+        return
+    if (runs := _RUNS.get(metrics)) is None:
+        runs = _RUNS[metrics] = _Runs(metrics)
+    now = time.time()
+    for result in results:
+        runs.scripts[result.path] = _values(result, now)
+
+
+# The values of the last run of each script, by the metric, with the test points of the ones that have them
+type _Values = dict[str, list[tuple[str | None, int | float]]]
+
+_GAUGES = {
+    'script.success': ('', 'Whether the last run of the test script passed.'),
+    'script.error': ('', 'Whether the last run of the test script went wrong as a whole.'),
+    'script.skipped': ('', 'Whether the last run of the test script was skipped.'),
+    'script.duration': ('s', 'Duration of the last run of the test script.'),
+    'script.last_run.timestamp': ('s', 'Time of the end of the last run of the test script since the epoch.'),
+    'test.success': ('', 'Whether the test point passed in the last run.'),
+    'test.skipped': ('', 'Whether the test point was skipped in the last run.'),
+    'test.duration': ('s', 'Duration of the test point in the last run.'),
+}
+
+
+# The gauges are observable, whose callbacks give the values of the last run only, where a gauge that is set would keep
+# the value of a test point that the last run did not reach
+class _Runs:
+    def __init__(self, metrics: Pyjo.Metrics.object) -> None:
+        self.scripts: dict[str, _Values] = {}
+        meter = metrics.meter('Pyjo.Prove')
+        for name, (unit, description) in _GAUGES.items():
+            meter.create_observable_gauge(f'pyjo.prove.{name}', [self._callback(name)], unit, description)
+
+    def _callback(self, name: str) -> Callable[[Pyjo.Metrics.CallbackOptions], list[Pyjo.Metrics.Observation]]:
+        def observe(options: Pyjo.Metrics.CallbackOptions) -> list[Pyjo.Metrics.Observation]:
+            return [
+                Pyjo.Metrics.Observation(
+                    value, {'script': script} if test is None else {'script': script, 'test': test}
+                )
+                for script, values in list(self.scripts.items())
+                for test, value in values.get(name, ())
+            ]
+
+        return observe
+
+
+_RUNS: 'weakref.WeakKeyDictionary[Pyjo.Metrics.object, _Runs]' = weakref.WeakKeyDictionary()
+
+
+def _values(result: Result, now: float) -> _Values:
+    skipped = result.skip_all is not None and result.passed
+    values: _Values = {
+        'script.error': [(None, int(bool(_problems(result))))],
+        'script.skipped': [(None, int(skipped))],
+        'script.duration': [(None, result.time)],
+        'script.last_run.timestamp': [(None, now)],
+        'test.success': [],
+        'test.skipped': [],
+        'test.duration': [],
+    }
+    if not skipped:
+        values['script.success'] = [(None, int(result.passed))]
+    seen: set[str] = set()
+    for point in result.points:
+        name = base = point.name or str(point.number)
+        # A series of its own for each test point of the same name, also when another one is named so already
+        number = 1
+        while name in seen:
+            number += 1
+            name = f'{base} ({number})'
+        seen.add(name)
+        if not point.skipped:
+            values['test.success'].append((name, int(not point.failed)))
+        values['test.skipped'].append((name, int(point.skipped)))
+        values['test.duration'].append((name, point.time))
+    return values
 
 
 def junit(results: Sequence[Result]) -> 'Pyjo.DOM.object':

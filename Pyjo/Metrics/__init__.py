@@ -93,6 +93,10 @@ Prometheus has it, as ``http_server_request_duration_seconds``.
     ready, in the metrics of the worker of management, as
     :attr:`~Pyjo.Server.Prefork.Pyjo_Server_Prefork.ready` has them.
 
+``pyjo.prove``
+    The results of the test scripts that an application runs, as a check of a
+    live service, which :mod:`Pyjo.Prove` lists.
+
 The method of a request is one that the semantic conventions name, or
 ``_OTHER``, as :func:`http_method` gives it, and the durations of HTTP have
 the buckets of :data:`HTTP_DURATION_BOUNDARIES`.

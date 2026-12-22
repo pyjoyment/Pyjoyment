@@ -1,8 +1,11 @@
 import Pyjo.DOM
+import Pyjo.Metrics
 import Pyjo.Prove
 
 from Pyjo.Test import *
 
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -1093,5 +1096,112 @@ with subtest('The file of a formatter is replaced'):
                 is_deeply_ok((os.path.islink(link), f.read()), (True, 'fourth\n'), 'the file of a link')
             out, code = prove('--formatter', 'markdown=/dev/stdout', 'pass.py')
             like_ok(out, r'### Pyjo\.Prove\n', 'a pipe')
+
+# Not in prove: the results as metrics, for a script that checks a live service again and again
+with subtest('Metrics'):
+
+    def collected(reader):
+        return {
+            metric.name.removeprefix('pyjo.prove.'): {
+                (p.attributes['script'], p.attributes.get('test')): p.value for p in metric.data.data_points
+            }
+            for resource_metrics in reader.collect().resource_metrics
+            for scope_metrics in resource_metrics.scope_metrics
+            for metric in scope_metrics.metrics
+        }
+
+    def recorder():
+        reader = Pyjo.Metrics.Export.MetricReader.new()
+        return reader, Pyjo.Metrics.new().add_reader(reader)
+
+    def tap(path, *lines):
+        result = Pyjo.Prove.Result(path)
+        for line in lines:
+            Pyjo.Prove.parse(result, line)
+        Pyjo.Prove.finish(result)
+        return result
+
+    reader, metrics = recorder()
+    lines = (
+        'ok 1 - login',
+        'not ok 2 - pay',
+        'ok 3 - pay',
+        'ok 4 # skip not now',
+        'not ok 5 - later # TODO not yet',
+        'ok 6 - pay (2)',
+        '1..6',
+    )
+    result = tap('scenario.py', *lines)
+    result.time, result.points[0].time = 1.5, 0.25
+    before = time.time()
+    Pyjo.Prove.record([result, tap('skip.py', '1..0 # SKIP no network'), tap('die.py', 'ok 1 - login')], metrics)
+    got = collected(reader)
+    success = {('scenario.py', None): 0, ('die.py', None): 0}
+    is_deeply_ok(got['script.success'], success, 'success of the scripts, none of the one that was skipped')
+    error = {('scenario.py', None): 0, ('skip.py', None): 0, ('die.py', None): 1}
+    is_deeply_ok(got['script.error'], error, 'error of the script, not of its tests')
+    skipped = {('scenario.py', None): 0, ('skip.py', None): 1, ('die.py', None): 0}
+    is_deeply_ok(got['script.skipped'], skipped, 'skipped script')
+    is_ok(got['script.duration'][('scenario.py', None)], 1.5, 'duration of the script')
+    ok(before <= got['script.last_run.timestamp'][('skip.py', None)] <= time.time(), 'time of the last run')
+    success = {'login': 1, 'pay': 0, 'pay (2)': 1, 'pay (2) (2)': 1}
+    is_deeply_ok(
+        {test: value for (script, test), value in got['test.success'].items() if script == 'scenario.py'},
+        success,
+        'success of the test points, with a series for each of the same name',
+    )
+    skipped = {'login': 0, 'pay': 0, 'pay (2)': 0, '4': 1, 'later': 1, 'pay (2) (2)': 0}
+    is_deeply_ok(
+        {test: value for (script, test), value in got['test.skipped'].items() if script == 'scenario.py'},
+        skipped,
+        'skipped test point and TODO test that failed',
+    )
+    is_ok(got['test.duration'][('scenario.py', 'login')], 0.25, 'duration of the test point')
+
+    # A step that the next run does not reach
+    Pyjo.Prove.record([tap('scenario.py', 'not ok 1 - login', '1..1')], metrics)
+    got = collected(reader)
+    is_deeply_ok(
+        {key: value for key, value in got['test.success'].items() if key[0] == 'scenario.py'},
+        {('scenario.py', 'login'): 0},
+        'no value of the run before',
+    )
+    is_ok(got['script.error'][('die.py', None)], 1, 'the other script keeps its last run')
+
+    other, more = recorder()
+    Pyjo.Prove.record([result], more)
+    is_deeply_ok(set(collected(other)['script.success']), {('scenario.py', None)}, 'metrics of their own')
+
+    unread = Pyjo.Metrics.new()
+    Pyjo.Prove.record([result], unread)
+    unread.add_reader(reader := Pyjo.Metrics.Export.MetricReader.new())
+    is_deeply_ok(collected(reader), {}, 'nothing is recorded that nothing reads')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ('pass.py', 'fail.py'):
+            with open(os.path.join(tmp, name), 'w') as f:
+                f.write(textwrap.dedent(SCRIPTS[name]))
+        env = {**os.environ, 'PYTHONPATH': ROOT}
+
+        reader, metrics = recorder()
+        result = Pyjo.Prove.run_script('pass.py', [sys.executable], env, cwd=tmp, metrics=metrics)
+        got = collected(reader)
+        is_deeply_ok(got['script.success'], {('pass.py', None): 1}, 'run_script')
+        is_ok(got['script.duration'][('pass.py', None)], result.time, 'duration')
+
+        reader, metrics = recorder()
+        scripts = [os.path.join(tmp, name) for name in ('pass.py', 'fail.py', 'skipped.py')]
+        skip = {scripts[2]: 'not now'}
+        with contextlib.redirect_stderr(io.StringIO()):
+            Pyjo.Prove.run(scripts, None, env, console=False, capture_stderr=True, skip=skip, metrics=metrics)
+        got = collected(reader)
+        is_deeply_ok(got['script.success'], {(scripts[0], None): 1, (scripts[1], None): 0}, 'run')
+        is_ok(got['script.skipped'][(scripts[2], None)], 1, 'script of the option skip')
+
+        reader = Pyjo.Metrics.Export.MetricReader.new()
+        Pyjo.Metrics.singleton.add_reader(reader)
+        Pyjo.Prove.run_script('pass.py', [sys.executable], env, cwd=tmp)
+        is_deeply_ok(collected(reader)['script.success'], {('pass.py', None): 1}, 'the singleton by default')
+        reader.shutdown()
 
 done_testing()
