@@ -32,7 +32,10 @@ skipped unless `TEST_ONLINE` is set, as in Mojolicious. Its hosts are those of
 GitHub, which the runners of GitHub Actions reach the most reliably, as are
 the pages that the examples of the guides request, where Mojolicious requests
 its own site, which Pyjoyment does not have yet, so CI sets `TEST_ONLINE` in
-every job of its matrix. The requests to them are in a subtest with
+every job of its matrix. It passes `GITHUB_TOKEN` too, as the API of
+GitHub allows 60 requests an hour from an address without a token, and a test
+that runs a script of its own shows the output of the script when it fails, as
+its exit status does not tell which request failed. The requests to them are in a subtest with
 `reruns=2, reruns_delay=10`, so that a failure of the network runs it again
 instead of failing the job; such a subtest is a decorator or has a callback,
 as the block of `with` runs once, and makes its user agent itself, so that a

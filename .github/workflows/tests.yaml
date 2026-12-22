@@ -20,7 +20,9 @@ jobs:
   # The version pinned in mise.toml and verified against mise.lock. Each version
   # runs the tests on the reactor of asyncio, the default, and on the reactor
   # without asyncio, as a reactor has to pass them all, with the tests that
-  # request remote hosts, which are those of GitHub.
+  # request remote hosts, which are those of GitHub. They get the token of the
+  # workflow, which a step has only when it is passed: without it, the API of
+  # GitHub allows 60 requests an hour from an address, which runners share.
   prove-mise:
     name: prove (python mise, ${{ matrix.reactor }})
 
@@ -67,6 +69,7 @@ jobs:
           PYJO_ASYNCIO_SLOW_CALLBACK: "5"
           PYTHONWARNINGS: error::SyntaxWarning,error::DeprecationWarning
           TEST_ONLINE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python --version
           python -m Pyjo.Prove -l --color -j 4 --timeout 120 --capture-stderr --stderr-lines 1000 --formatter junit=prove-report.xml --formatter "markdown=$GITHUB_STEP_SUMMARY" -r t 2>&1 | tee prove.log
@@ -129,6 +132,7 @@ jobs:
           PYJO_ASYNCIO_SLOW_CALLBACK: "5"
           PYTHONWARNINGS: error::SyntaxWarning,error::DeprecationWarning
           TEST_ONLINE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           python --version
           python -m Pyjo.Prove -l --color -j 4 --timeout 120 --capture-stderr --stderr-lines 1000 --formatter junit=prove-report.xml --formatter "markdown=$GITHUB_STEP_SUMMARY" -r t 2>&1 | tee prove.log
@@ -196,6 +200,7 @@ jobs:
           PYJO_ASYNCIO_SLOW_CALLBACK: "5"
           PYTHONWARNINGS: error::SyntaxWarning,error::DeprecationWarning
           TEST_ONLINE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
         run: |-
           python --version
           python -m Pyjo.Prove -l --color -j 4 --timeout 120 --capture-stderr --stderr-lines 1000 --formatter junit=prove-report.xml --formatter "markdown=$GITHUB_STEP_SUMMARY" -r t 2>&1 | tee prove.log
@@ -359,6 +364,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
           PYTHONWARNINGS: error::SyntaxWarning,error::DeprecationWarning
           TEST_ONLINE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
         run: |-
           uv run --python "${{ matrix.python }}" --group pytest pytest -p no:cacheprovider --color=yes -v -n 4 -o pyjo_prove_timeout=60 --junitxml=pytest-report.xml | grep --line-buffered -Ev '^t[/\\][^ ]* [[:cntrl:]]?$'
 
