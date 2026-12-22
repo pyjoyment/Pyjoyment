@@ -512,6 +512,103 @@ with subtest('Request limit'):
     is_ok(tx.res.code, 200, 'right status')
     is_ok(tx.res.body, b'Whatever!', 'right content')
 
+# Unlike Mojolicious: a client of HTTP/1.0 is told that its connection is kept alive, and gets the chunks without their
+# sizes, until the end of the connection
+with subtest('Response to a client of HTTP/1.0'):
+    app_ = Pyjoyment.new()
+    app_.log.level = 'fatal'
+    routes = app_.routes
+    routes.any('/whole').to(cb=lambda c: c.render(text='Whole'))
+    routes.any('/none').to(cb=lambda c: c.rendered(204))
+
+    @routes.any('/close')
+    def close(c):
+        c.res.headers.connection = 'close'
+        c.render(text='Close')
+
+    @routes.any('/length')
+    def length(c):
+        c.res.headers.content_length = 6
+        c.write(b'Len', lambda c: c.write(b'gth'))
+
+    @routes.any('/write')
+    def write(c):
+        c.write(b'Wri', lambda c: c.write(b'te', lambda c: c.finish()))
+
+    # A chunk whose sizes are pieces of their own, one that comes later, and the last one of finish
+    @routes.any('/chunks')
+    def chunks(c):
+        def later(loop):
+            c.write_chunk(b'un', lambda c: c.finish(b'ks'))
+
+        c.write_chunk(b'C', lambda c: c.write_chunk(b'h', lambda c: Pyjo.IOLoop.timer(0.05, later)))
+
+    # Chunks that the application frames itself, with a length that does not count
+    @routes.any('/framed')
+    def framed(c):
+        c.res.headers.transfer_encoding = 'chunked'
+        c.res.headers.content_length = 23
+        c.res.content.write(b'3\r\nFra')
+        c.res.content.once('drain', lambda content, offset: content.write(b'\r'))
+        c.rendered()
+        steps = [b'\n', b'3\r\nmed', b'\r\n0\r\n\r\n', b'']
+
+        def step(content, offset):
+            if steps:
+                content.write(steps.pop(0), step if steps else None)
+
+        Pyjo.IOLoop.timer(0.05, lambda loop: (c.res.content.write(None, step), c.tx.resume()))
+
+    daemon = Pyjo.Server.Daemon.new(app=app_, listen=['http://127.0.0.1'], silent=True).start()
+    port = daemon.ports()[0]
+
+    # The first request, and one after it on the same connection, which answers only if the connection is kept alive, and
+    # ends it
+    def responses(path, connection='Connection: Keep-Alive\r\n', method='GET', version='1.0'):
+        buffer = []
+        promise = Pyjo.Promise.new()
+
+        @Pyjo.IOLoop.client(port=port)
+        def connected(loop, err, stream):
+            stream.on('read', lambda stream, chunk: buffer.append(chunk))
+            stream.on('close', lambda stream: promise.resolve())
+            stream.write(
+                f'{method} {path} HTTP/{version}\r\n{connection}Host: x\r\n\r\n'
+                f'GET /close HTTP/1.1\r\nHost: x\r\n\r\n'.encode()
+            )
+
+        Pyjo.Promise.race(promise, Pyjo.Promise.timeout(5, 'connection has not been closed')).wait()
+        first, end, second = b''.join(buffer).partition(b'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5')
+        if not len(first):
+            first, second = end + second, b''
+        head, _, body = first.partition(b'\r\n\r\n')
+        headers = dict(line.split(': ', 1) for line in head.decode().split('\r\n')[1:])
+        names = ('Connection', 'Content-Length', 'Transfer-Encoding')
+        return *(headers.get(name) for name in names), body, second.endswith(b'\r\n\r\nClose')
+
+    is_deeply_ok(responses('/whole'), ('keep-alive', '5', None, b'Whole', True), 'kept alive')
+    is_deeply_ok(responses('/whole', method='HEAD'), ('keep-alive', '5', None, b'', True), 'kept alive without content')
+    is_deeply_ok(responses('/length'), ('keep-alive', '6', None, b'Length', True), 'kept alive with the length')
+    is_deeply_ok(responses('/none')[0::4], ('keep-alive', True), 'kept alive without a body')
+    is_deeply_ok(responses('/whole', ''), (None, '5', None, b'Whole', False), 'not kept alive without the header')
+    is_deeply_ok(responses('/close'), ('close', '5', None, b'Close', False), 'closed by the application')
+    is_deeply_ok(responses('/write'), ('close', None, None, b'Write', False), 'closed at the end of the body')
+    is_deeply_ok(responses('/chunks'), ('close', None, None, b'Chunks', False), 'chunks without their sizes')
+    is_deeply_ok(responses('/chunks', ''), ('close', None, None, b'Chunks', False), 'chunks without the header')
+    is_deeply_ok(responses('/chunks', method='HEAD'), ('close', None, None, b'', False), 'chunks without content')
+    is_deeply_ok(responses('/framed'), ('close', None, None, b'Framed', False), 'chunks of the application')
+
+    # The last request of the connection
+    daemon.max_requests = 1
+    is_deeply_ok(responses('/whole'), ('close', '5', None, b'Whole', False), 'closed after the last request')
+    daemon.max_requests = None
+
+    # HTTP/1.1 as it was
+    is_deeply_ok(responses('/whole', '', version='1.1'), (None, '5', None, b'Whole', True), 'whole in HTTP/1.1')
+    chunked = b'1\r\nC\r\n1\r\nh\r\n2\r\nun\r\n2\r\nks\r\n0\r\n\r\n'
+    is_deeply_ok(responses('/chunks', '', version='1.1'), (None, None, 'chunked', chunked, True), 'chunks in HTTP/1.1')
+    daemon.stop()
+
 with subtest('File descriptor'):
     listen = socket.socket()
     listen.bind(('127.0.0.1', 0))

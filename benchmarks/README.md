@@ -143,10 +143,11 @@ PYTHON=... PYTHON_FT=... VENV=/tmp/venv-workers benchmarks/workers.sh 'pyjo*' gu
 
 - Pyjoyment closes a keep-alive connection after `max_requests` (100), as
   Mojolicious does; `ka.py` opens a new one.
-- `ab -k` waits on Pyjoyment, and on Mojolicious alike: to an HTTP/1.0 request
-  with `Connection: Keep-Alive` both answer HTTP/1.1 without
-  `Connection: keep-alive`, so ab waits for the close until
-  `keep_alive_timeout`. `bench.sh` runs `ab` without `-k`.
+- `ab -k` waits on Mojolicious: to an HTTP/1.0 request with
+  `Connection: Keep-Alive` it answers HTTP/1.1 without
+  `Connection: keep-alive`, so ab waits for the close until its keep-alive
+  timeout. Pyjoyment sends the header. `bench.sh` runs `ab` without `-k`, so
+  that both are measured alike.
 - The development server of Flask and gunicorn with its sync worker close the
   connection after every response, so they have no keep-alive numbers. The
   server of Flask closes it ~12 ms after the response, which `ab` waits for.

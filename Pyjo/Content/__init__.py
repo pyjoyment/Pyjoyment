@@ -474,9 +474,11 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             boolean = content.is_chunked
 
         Check if ``Transfer-Encoding`` header indicates chunked transfer
-        encoding.
+        encoding, or if the content has been written with :meth:`write_chunk`.
         """
-        return bool(self.headers.transfer_encoding)
+        # Unlike Mojolicious: also once a server has removed the header, as it sends the chunks without their sizes, so
+        # that finish of the controller, which comes later, still writes its last chunk as the ones before it
+        return self._chunked or bool(self.headers.transfer_encoding)
 
     @property
     def is_compressed(self) -> bool:
