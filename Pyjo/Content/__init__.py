@@ -94,8 +94,10 @@ sse
     content.on('sse', lambda content, event: ...)
 
 Emitted when a new Server-Sent Event (SSE) connection has been established,
-with ``None`` for the event, and for each new event that arrives. Note that
-this event is **EXPERIMENTAL** and may change without warning! ::
+with ``None`` for the event, and for each new event that arrives. A
+subscriber takes the events of the stream from the body, which has them, as
+of any other response, without one. Note that this event is
+**EXPERIMENTAL** and may change without warning! ::
 
     @content.on('sse')
     def sse(content, event):
@@ -552,7 +554,9 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         Note that this method is **EXPERIMENTAL** and may change without
         warning!
         """
-        return (self.headers.content_type or '') == 'text/event-stream'
+        # Unlike Mojolicious: the media type without its parameters and in any case (RFC 9110 8.3.1), as Starlette and PHP
+        # send it with a charset, where Mojo compares the whole header and gives no events of such a stream
+        return (self.headers.content_type or '').partition(';')[0].strip().lower() == 'text/event-stream'
 
     def leftovers(self) -> bytes:
         """::
@@ -583,13 +587,13 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             # Unlike Mojolicious: the events of a chunked stream are parsed from its payload, where Mojo parses only
             # the events of a stream that is not chunked, and a server of HTTP/1.1 other than Mojolicious, as uvicorn
             # or one of Pyjo.App.ASGI, sends a stream of events in chunks
-            if self.is_sse:
+            if self._takes_sse():
                 self._parse_sse(self._sse_chunks)
             if self._chunk_state == 'finished':
                 self._state = 'finished'
 
         # SSE
-        elif self.is_sse:
+        elif self._takes_sse():
             self._parse_sse(self._pre_buffer)
 
         # Not chunked, pass through to second buffer
@@ -803,7 +807,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
                 length = self._chunk_len
             # Not in Mojolicious: the payload of a stream of events goes to its events, and counts as the body that is
             # read, so that what follows the last chunk stays in the leftovers
-            if self.is_sse:
+            if self._takes_sse():
                 self._sse_chunks += self._pre_buffer[:length]
                 self._size += length
             else:
@@ -863,6 +867,11 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
                 return
             self._gz_total += len(out)
             yield out
+
+    # Unlike Mojolicious: the events are taken from the body only for a subscriber of the event sse, where Mojo takes them
+    # from every stream of events, which loses them for whatever reads the body, as the helpers of the proxy do
+    def _takes_sse(self) -> bool:
+        return self.is_sse and (self._sse or self.has_subscribers('sse'))
 
     def _parse_sse(self, buffer: bytearray) -> None:
         # Connection established, with None for the event that Mojo leaves out
