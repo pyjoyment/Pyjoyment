@@ -122,6 +122,15 @@ with subtest('Options of the reports'):
             like_ok(Path(tmp, 'report.xml').read_text(), r'<testsuites ', 'report')
             like_ok(Path(summary).read_text(), r'(?m)^Result: \*\*PASS\*\*$', 'summary')
 
+        # MyApp/Formatter.py, for --formatter MyApp.Formatter
+        os.mkdir(os.path.join(tmp, 'MyApp'))
+        Path(tmp, 'MyApp', 'Formatter.py').write_text(
+            'def format(results, elapsed):\n'
+            "    return ''.join(f'{result.path} {result.time:.3f}\\n' for result in results)\n"
+        )
+        out, code = shell('python -m Pyjo.Prove --formatter MyApp.Formatter -r t', tmp)
+        like_ok(out, r'\A(?:t/\S+ \d+\.\d{3}\n){5}\Z', '--formatter MyApp.Formatter')
+
 with subtest('Environment'):
     # A variable before the command is of a shell of POSIX, which the cmd.exe of Windows is not
     if sys.platform == 'win32':

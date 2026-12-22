@@ -1016,7 +1016,82 @@ with subtest('Formatters'):
     )
     is_ok(code, 2, 'right exit status')
     out, err, code = prove_stderr('--formatter', 'xml', 'pass.py')
-    like_ok(err, r"--formatter: unknown formatter 'xml', one of console, junit, markdown", 'unknown formatter')
+    like_ok(
+        err, r"--formatter: unknown formatter 'xml', one of console, junit, markdown, or a module", 'unknown formatter'
+    )
     is_ok(code, 2, 'right exit status')
+
+# Not in prove: a formatter of prove is a class, which writes while the tests run
+with subtest('Formatter of a module'):
+    scripts = {
+        **SCRIPTS,
+        'lib/MyApp/Formatter.py': """
+            def format(results, elapsed):
+                assert isinstance(elapsed, float)
+                return ''.join(f'{r.path} {len(r.points)} {r.passed} \u2705\\n' for r in results)
+        """,
+        'lib/MyApp/Broken.py': 'raise ValueError("broken")',
+        'lib/MyApp/Empty.py': '',
+    }
+    report = 'pass.py 2 True \u2705\n'
+    args = ('-l', '-I', 'lib', '--formatter')
+    out, err, code, files = prove_files(*args, 'MyApp.Formatter=r.txt', 'pass.py', scripts=scripts, files=['r.txt'])
+    is_ok(files['r.txt'], report, 'file')
+    like_ok(out, r'^pass\.py \.+ ok\nAll tests successful\.\n', 'usual output')
+    is_ok(code, 0, 'right exit status')
+
+    out, code = prove(*args, 'MyApp.Formatter', 'pass.py', scripts=scripts)
+    is_ok(out, report, 'in the place of the output')
+
+    for name, message in (
+        ('MyApp.Missing', r'no module MyApp\.Missing'),
+        ('MyApp.Broken', r'cannot load MyApp\.Broken: broken'),
+        ('MyApp.Empty', r'the module MyApp\.Empty has no function format'),
+    ):
+        out, err, code = prove_stderr(*args, name, 'pass.py', scripts=scripts)
+        like_ok(err, rf'pyjo-prove: error: --formatter: {message}', name)
+        is_deeply_ok((out, code), ('', 2), 'no test runs')
+
+# Not in prove: a reader of the file, as a collector of metrics, does not find a half of it
+with subtest('The file of a formatter is replaced'):
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'report.txt')
+        Pyjo.Prove._write(path, 'first\n')
+        with open(path) as reader:
+            Pyjo.Prove._write(path, 'second\n') if sys.platform != 'win32' else None
+            is_ok(reader.read(), 'first\n', 'who reads the file has the whole of the one before')
+        Pyjo.Prove._write(path, 'second\n')
+        with open(path) as f:
+            is_ok(f.read(), 'second\n', 'new file')
+        is_deeply_ok(os.listdir(tmp), ['report.txt'], 'no temporary file')
+
+        # As a file mounted on its own into a container
+        with mock.patch.object(os, 'replace', side_effect=OSError('busy')):
+            Pyjo.Prove._write(path, 'third\n')
+        with open(path) as f:
+            is_ok(f.read(), 'third\n', 'written directly when it cannot be replaced')
+        is_deeply_ok(os.listdir(tmp), ['report.txt'], 'no temporary file')
+
+        if sys.platform == 'win32':
+            skip('no modes, links and pipes of POSIX on Windows', 4)
+        else:
+            mask = os.umask(0o022)
+            try:
+                new = os.path.join(tmp, 'new.txt')
+                Pyjo.Prove._write(new, 'new\n')
+                is_ok(os.stat(new).st_mode & 0o777, 0o644, 'mode of a new file, which others read')
+            finally:
+                os.umask(mask)
+            os.chmod(path, 0o640)
+            link = os.path.join(tmp, 'link.txt')
+            os.symlink('report.txt', link)
+            Pyjo.Prove._write(link, 'fourth\n')
+            is_ok(os.stat(path).st_mode & 0o777, 0o640, 'mode of the file')
+            with open(path) as f:
+                is_deeply_ok((os.path.islink(link), f.read()), (True, 'fourth\n'), 'the file of a link')
+            out, code = prove('--formatter', 'markdown=/dev/stdout', 'pass.py')
+            like_ok(out, r'### Pyjo\.Prove\n', 'a pipe')
 
 done_testing()
