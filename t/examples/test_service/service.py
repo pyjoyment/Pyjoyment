@@ -119,7 +119,8 @@ def _():
         capture_output=True,
         text=True,
     )
-    is_ok(out.returncode, 0, 'the scenario passes')
+    # The output of the scenario tells which request failed, and how
+    is_ok(out.returncode, 0, 'the scenario passes') or diag(out.stdout, out.stderr)
 
 
 done_testing()
