@@ -454,7 +454,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         returns a :mod:`Pyjo.Promise` object of the event loop of :attr:`ioloop`,
         which is fulfilled with the exit code, ``None`` for a signal, and the
         whole output and error of the process as :mod:`Pyjo.String.Bytes`
-        objects once it closes, or rejected if the program could not be run. ::
+        objects once it closes, or rejected if the program could not be run. Its
+        :meth:`Pyjo.Promise.Pyjo_Promise.cancel` kills the process. ::
 
             # The output of a program in a coroutine
             code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['git', 'log', '-1'])
@@ -463,7 +464,8 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         import Pyjo.Promise
         import Pyjo.String.Bytes
 
-        p = Pyjo.Promise.new()
+        # The cancellation kills the process, whose close settles the promise
+        p = Pyjo.Promise.new(cancel=self.kill)
         p.ioloop = self.ioloop
         out: list[bytes] = []
         err: list[bytes] = []

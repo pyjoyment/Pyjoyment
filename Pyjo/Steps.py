@@ -61,12 +61,15 @@ Classes
 
 import Pyjo.Base
 import Pyjo.Exception
+import Pyjo.IOLoop
 import Pyjo.IOLoop.ChildProcess
 import Pyjo.Promise
+import Pyjo.Reactor
 import Pyjo.Transaction.HTTP
 import Pyjo.UserAgent
 
 import builtins
+import contextvars
 import subprocess
 import time
 
@@ -236,16 +239,37 @@ class Pyjo_Steps[T](Pyjo.Base.object):
         :meth:`Pyjo.IOLoop.ChildProcess.Pyjo_IOLoop_ChildProcess.run_p` and
         :meth:`Pyjo.Promise.Pyjo_Promise.timer`, and returns a
         :mod:`Pyjo.Promise` object.
+
+        :meth:`Pyjo.Promise.Pyjo_Promise.cancel` of the promise raises
+        :class:`Pyjo.Reactor.CancelledError` where the steps wait, which
+        ``except Exception`` does not catch, so that their ``finally`` blocks
+        run, closes the connection of the request that they wait for, and
+        kills the program. ::
+
+            # An action whose client is gone cancels the promise that it awaits
+            async def index(c):
+                c.render(text=await steps.run_p(c.ua()))
         """
         gen = self.__await__()
-        promise = Pyjo.Promise.new()
+        # The operation that the steps wait for, none while they run and once they have ended, and the context of
+        # contextvars in which they run
+        waiting: list[tuple[Pyjo.Promise.object, contextvars.Context]] = []
+
+        # As the cancellation of a coroutine of Pyjo.Reactor: the exception first, then what it waited for
+        def cancel() -> None:
+            if waiting:
+                started, context = waiting.pop()
+                context.run(step, error=Pyjo.Reactor.CancelledError())
+                started.cancel()
+
+        promise = Pyjo.Promise.new(cancel=cancel)
 
         # The reactor keeps the steps until they end, as run_coroutine keeps a coroutine: only the promise of their
         # operation refers to them otherwise, in a cycle that the garbage collector would free while they wait
         running = promise.ioloop.reactor._coroutines  # pyright: ignore[reportPrivateUsage]
         running.add(gen)
 
-        def step(value: Any = None, error: Exception | None = None) -> None:
+        def step(value: Any = None, error: BaseException | None = None) -> None:
             try:
                 op = gen.send(value) if error is None else gen.throw(error)
                 if unexpected := _unexpected(gen, op):
@@ -255,15 +279,25 @@ class Pyjo_Steps[T](Pyjo.Base.object):
                 running.discard(gen)
                 promise.resolve(e.value)
                 return
-            except Exception as e:
+            except (Exception, Pyjo.Reactor.CancelledError) as e:
                 running.discard(gen)
                 promise.reject(e)
                 return
+            operation = started, contextvars.copy_context()
+            waiting.append(operation)
+
+            # The end of an operation that the steps do not wait for anymore, as a request that is cancelled, is ignored
+            def done(value: Any = None) -> None:
+                if waiting and waiting[0] is operation:
+                    waiting.clear()
+                    step(value)
 
             def failed(reason: Anything) -> None:
-                step(error=_error(op, reason))
+                if waiting and waiting[0] is operation:
+                    waiting.clear()
+                    step(error=_error(op, reason))
 
-            started.then(step, failed)
+            started.then(done, failed)
 
         step()
         return promise
@@ -343,7 +377,11 @@ def _blocking(op: Operation, ua: Pyjo.UserAgent.object) -> Any:
 
 def _nonblocking_p(op: Operation, ua: Pyjo.UserAgent.object) -> Pyjo.Promise.object:
     if isinstance(op, Sleep):
-        return Pyjo.Promise.timer(op.seconds)
+        # The timer of a sleep that is cancelled would keep the event loop running
+        loop = Pyjo.IOLoop.singleton
+        slept = Pyjo.Promise.new(cancel=lambda: loop.remove(id))
+        id = loop.timer(op.seconds, lambda loop: slept.resolve())
+        return slept
     if isinstance(op, Command):
         child = Pyjo.IOLoop.ChildProcess.new()
         options: dict[str, Any] = {'env': op.env} if op.env is not None else {}

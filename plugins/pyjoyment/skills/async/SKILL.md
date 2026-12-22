@@ -80,7 +80,8 @@ app.start()
   cancelled where it waits: its `finally` blocks run, `except Exception` does
   not catch the cancellation, and the request of `get_p` that it waits for
   closes its connection. `promise.cancel()` does it for a promise of a
-  request or of a coroutine.
+  request, of a coroutine, of `Steps(...).run_p` and of `then` of one of
+  them.
 
 ## Code that blocks
 

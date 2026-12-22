@@ -269,7 +269,9 @@ class Pyjo_Promise(Pyjo.Base.object):
             promise = Pyjo.Promise.new(cancel=lambda: Pyjo.IOLoop.remove(id))
             id = Pyjo.IOLoop.timer(5, lambda loop: promise.resolve())
         """
+        self._branches = 0
         self._cancel = cancel
+        self._cancelled = False
         self._debug: Pyjo.Exception.object | None = None
         self._handled = False
         self._ioloop: weakref.ref[Pyjo.IOLoop.object] | None = None
@@ -403,7 +405,12 @@ class Pyjo_Promise(Pyjo.Base.object):
         The promise is settled as what it waits for ends, and is not reported
         as an unhandled rejected promise then. A promise that is settled, or
         has nothing to cancel, stays as it is. A coroutine that awaits a
-        promise cancels it when it is cancelled itself. ::
+        promise cancels it when it is cancelled itself.
+
+        A promise of :meth:`then`, :meth:`catch` or :meth:`lastly` cancels the
+        promise that it was made of, unless another promise was made of it
+        that is not cancelled, or a coroutine awaits it, which waits for it
+        still, and the promise that its handler has returned. ::
 
             # Cancel a coroutine, whose finally blocks run
             async def main():
@@ -416,7 +423,10 @@ class Pyjo_Promise(Pyjo.Base.object):
             Pyjo.IOLoop.timer(1, lambda loop: promise.cancel())
             promise.catch(lambda err: print(type(err).__name__)).wait()
         """
-        if self._status or (cancel := self._cancel) is None:
+        if self._status:
+            return self
+        self._cancelled = True
+        if (cancel := self._cancel) is None:
             return self
         self._cancel = None
         self._handled = True
@@ -605,6 +615,9 @@ class Pyjo_Promise(Pyjo.Base.object):
         """
         new = self.clone()
         self._handled = True
+        # Not in Mojolicious: the cancellation of the new promise
+        self._branches += 1
+        new._cancel = _cancel_branch(self)
         # Not in Mojolicious: a handler runs in the context of contextvars in which it is given, not in the one of what
         # settles the promise, as one of asyncio and of AsyncLocalStorage of Node.js
         context = contextvars.copy_context()
@@ -740,8 +753,17 @@ class Pyjo_Promise(Pyjo.Base.object):
 
             cast(Any, first).then(resolve, reject)
 
+            # Not in Mojolicious: the promise waits for this one now, which its cancellation cancels, also one that came
+            # before its handler has returned this one
+            if isinstance(first, Pyjo_Promise):
+                promise._cancel = _cancel_branch(first)
+                if promise._cancelled:
+                    promise.cancel()
+
         elif promise._results is None:
             promise._results, promise._status = results, status
+            # Not in Mojolicious: nothing to cancel anymore, whose function may refer to the promise in a cycle
+            promise._cancel = None
             promise._defer()
 
         return promise
@@ -777,6 +799,8 @@ class Pyjo_Promise(Pyjo.Base.object):
 
         before = self._handled
         self.catch(finally_cb)
+        # The promise of catch, which nobody has, does not wait for this one
+        self._branches -= 1
         then = self.then(finally_cb)
         if not before and not handled:
             self._handled = False
@@ -878,6 +902,21 @@ def _then_cb(new: Pyjo_Promise, cb: Handler | None, method: str, results: tuple[
         return new.reject(e)
     # Not in Mojolicious: a callback of Python returns one value, None is no value
     return new.resolve() if res is None else new.resolve(res)
+
+
+# Not in Mojolicious: the cancellation of a promise that waits for another one, which is cancelled once nothing else that
+# was made of it waits for it, weakly, as the one that settles it keeps it
+def _cancel_branch(promise: Pyjo_Promise) -> Callable[[], None]:
+    ref = weakref.ref(promise)
+
+    def cancel() -> None:
+        if (promise := ref()) is None or promise._status:  # pyright: ignore[reportPrivateUsage]
+            return
+        promise._branches -= 1  # pyright: ignore[reportPrivateUsage]
+        if promise._branches <= 0:  # pyright: ignore[reportPrivateUsage]
+            promise.cancel()
+
+    return cancel
 
 
 # Not in Mojolicious: the coroutine that a callback returns, which is the promise of a coroutine, as a callback of Mojo

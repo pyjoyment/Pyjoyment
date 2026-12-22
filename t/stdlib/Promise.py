@@ -376,4 +376,62 @@ with subtest('warnings'):
         gc.collect()
         pass_ok('warnings can be ignored')
 
+with subtest('Cancellation of a promise of then'):
+    log = []
+
+    def pending(name):
+        return Pyjo.Promise.new(cancel=lambda: log.append(name))
+
+    root = pending('root')
+    root.then(lambda *values: None).catch(lambda err: None).lastly(lambda: None).cancel()
+    is_deeply_ok(log, ['root'], 'through a chain')
+
+    # One of two promises, the other of which still waits
+    log.clear()
+    root = pending('root')
+    first, second = root.then(log.append), root.then(log.append)
+    first.cancel()
+    first.cancel()
+    is_deeply_ok(log, [], 'another promise waits')
+    second.cancel()
+    is_deeply_ok(log, ['root'], 'nothing waits')
+
+    # A coroutine that awaits the promise too
+    log.clear()
+    root = pending('root')
+
+    async def waits():
+        log.append(await root)
+
+    waiting = Pyjo.Promise.new(waits())
+    Pyjo.Promise.timer(0.01).wait()
+    root.then(lambda value: None).cancel()
+    is_deeply_ok(log, [], 'a coroutine waits')
+    root.resolve('value')
+    waiting.wait()
+    is_deeply_ok(log, ['value'], 'value')
+
+    # The promise that a handler returns, before it is called and after
+    log.clear()
+    promise = Pyjo.Promise.resolve().then(lambda: pending('early'))
+    promise.cancel()
+    Pyjo.Promise.timer(0.01).wait()
+    is_deeply_ok(log, ['early'], 'cancelled before its handler')
+    log.clear()
+    late = pending('late')
+    promise = Pyjo.Promise.resolve().then(lambda: late)
+    Pyjo.Promise.timer(0.01).wait()
+    is_deeply_ok(log, [], 'waits')
+    promise.cancel()
+    is_deeply_ok(log, ['late'], 'cancelled after its handler')
+
+    # Settled, or without anything to cancel
+    root = Pyjo.Promise.new()
+    promise = root.then(lambda value: value + 1)
+    promise.cancel()
+    root.resolve(1)
+    values = []
+    promise.then(values.append).wait()
+    is_deeply_ok(values, [2], 'nothing to cancel')
+
 done_testing()

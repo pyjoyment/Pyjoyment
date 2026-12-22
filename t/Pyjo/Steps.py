@@ -1,6 +1,8 @@
 import Pyjo.Exception
 import Pyjo.IOLoop
+import Pyjo.IOLoop.ChildProcess
 import Pyjo.Promise
+import Pyjo.Reactor
 import Pyjo.Steps
 import Pyjo.UserAgent
 
@@ -240,6 +242,106 @@ with subtest('Sleeps'):
 
     is_ok(Steps(retried()).run(ua), (2, 'abc'), 'request tried again, blocking')
     is_ok(wait(Steps(retried()).run_p(ua))['value'], (2, 'abc'), 'request tried again, non-blocking')
+
+with subtest('Cancellation'):
+    # A server that never answers, which tells when a connection closes
+    log = []
+
+    @Pyjo.IOLoop.server(address='127.0.0.1')
+    def silent(loop, stream, id):
+        stream.on('read', lambda stream, chunk: log.append('request'))
+        stream.on('close', lambda stream: log.append('closed'))
+
+    url = f'http://127.0.0.1:{Pyjo.IOLoop.acceptor(silent).port}/'
+
+    # Cancel after a while, and give the log a moment later
+    def cancelled(promise, target=None):
+        log.clear()
+        errors = []
+        promise.then(lambda *values: errors.append(values), errors.append)
+        Pyjo.IOLoop.timer(0.1, lambda loop: (target or promise).cancel())
+        Pyjo.Promise.timer(0.3).wait()
+        return errors
+
+    async def waiting():
+        try:
+            await Request(ua.build_tx('GET', url))
+        except Exception:
+            log.append('caught')
+        finally:
+            log.append('finally')
+
+    async def around(steps):
+        try:
+            return await steps
+        finally:
+            log.append('around')
+
+    for name, steps, expected in (
+        ('request', lambda: Steps(waiting()), ['request', 'finally', 'closed']),
+        ('nested', lambda: Steps(around(Steps(waiting()))), ['request', 'finally', 'around', 'closed']),
+    ):
+        errors = cancelled(steps().run_p(ua))
+        is_deeply_ok(log, expected, name)
+        ok(len(errors) == 1 and isinstance(errors[0], Pyjo.Reactor.CancelledError), f'{name}, rejected')
+
+    # Work after the cancellation, which the steps still do
+    async def cleanup():
+        try:
+            await Request(ua.build_tx('GET', url))
+        finally:
+            await Sleep(0.01)
+            tx = await Request(ua.build_tx('GET', '/token', {'X-Token': 'secret'}))
+            log.append(tx.res.json('/token'))
+
+    cancelled(Steps(cleanup()).run_p(ua))
+    is_deeply_ok(sorted(log), ['abc', 'closed', 'request'], 'requests of finally')
+
+    # A coroutine that awaits the promise
+    async def action():
+        await Steps(waiting()).run_p(ua)
+
+    cancelled(Pyjo.Promise.new(action()))
+    is_deeply_ok(log, ['request', 'finally', 'closed'], 'coroutine that awaits the steps')
+
+    # The promise of credentials and the one of a call that its handler returns, as in Pyjo-AWS
+    cancelled(Pyjo.Promise.resolve('credentials').then(lambda credentials: Steps(waiting()).run_p(ua)))
+    is_deeply_ok(log, ['request', 'finally', 'closed'], 'promise of a handler')
+    cancelled(Steps(waiting()).run_p(ua).then(lambda value: log.append('then')))
+    is_deeply_ok(log, ['request', 'finally', 'closed'], 'promise of then')
+
+    # A sleep, whose timer does not keep the event loop
+    async def sleeping():
+        await Sleep(60)
+
+    start = time.monotonic()
+    promise = Steps(sleeping()).run_p(ua)
+    Pyjo.IOLoop.timer(0.05, lambda loop: promise.cancel())
+    result = wait(promise)
+    ok(isinstance(result['error'], Pyjo.Reactor.CancelledError), 'sleep')
+    ok(time.monotonic() - start < 5, 'at once')
+
+    if sys.platform == 'win32':
+        skip('the reactor watches no pipes on Windows', 2)
+    else:
+
+        async def program():
+            await Command([sys.executable, '-c', 'import time; time.sleep(60)'])
+
+        promise = Steps(program()).run_p(ua)
+        Pyjo.IOLoop.timer(0.2, lambda loop: promise.cancel())
+        ok(isinstance(wait(promise)['error'], Pyjo.Reactor.CancelledError), 'program')
+        # The event loop reaps the process, which is killed, not after its minute
+        child = Pyjo.IOLoop.ChildProcess.new()
+        promise = child.run_p([sys.executable, '-c', 'import time; time.sleep(60)'])
+        Pyjo.IOLoop.timer(0.2, lambda loop: promise.cancel())
+        is_deeply_ok(wait(promise)['value'][0], None, 'process killed')
+
+    # Steps that have ended
+    promise = Steps(request('/token')).run_p(ua)
+    is_ok(wait(promise)['value'], 'abc', 'value')
+    is_ok(wait(promise.cancel())['value'], 'abc', 'nothing to cancel')
+    Pyjo.IOLoop.remove(silent)
 
 with subtest('Generators and coroutines'):
 
