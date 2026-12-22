@@ -141,6 +141,36 @@ with subtest('Requests of the user agent'):
     is_ok(point.attributes['error.type'], '_OTHER', 'error without a response')
     ok('http.response.status_code' not in point.attributes, 'no status')
 
+with subtest('Other metrics of the same server and user agent'):
+
+    class Metrics(Pyjo.Metrics.object):
+        # The metrics that count the lookups of a meter
+        lookups = 0
+
+        def meter(self, *args, **kwargs):
+            self.lookups += 1
+            return super().meter(*args, **kwargs)
+
+    def count(reader, name):
+        return sum(point.count for point in collect(reader).get(name, []))
+
+    names = 'http.server.request.duration', 'http.client.request.duration'
+    before = [count(reader, name) for name in names]
+    other = Metrics.new()
+    other.add_reader(other_reader := Pyjo.Metrics.Export.MetricReader.new())
+    app.metrics, t.ua.metrics, metrics = other, other, app.metrics
+    try:
+        for _ in range(3):
+            t.get_ok('/users/1').status_is(200)
+    finally:
+        app.metrics = t.ua.metrics = metrics
+    is_deeply_ok([count(other_reader, name) for name in names], [3, 3], 'recorded to the other metrics')
+    is_deeply_ok([count(reader, name) for name in names], before, 'not to the ones before')
+    is_ok(other.lookups, 2, 'instruments of the server and of the user agent looked up once')
+    t.get_ok('/users/1').status_is(200)
+    is_deeply_ok([count(reader, name) for name in names], [n + 1 for n in before], 'recorded to the first ones again')
+    is_deeply_ok([count(other_reader, name) for name in names], [3, 3], 'not to the other ones')
+
 with subtest('Delay of the event loop'):
     other = Pyjo.Metrics.new()
     other.add_reader(other_reader := Pyjo.Metrics.Export.MetricReader.new())

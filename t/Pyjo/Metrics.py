@@ -3,6 +3,7 @@ import Pyjo.Metrics
 import Pyjo.Metrics.Export
 
 from Pyjo.Metrics import Observation
+from Pyjo.String.Bytes import b
 from Pyjo.Test import *
 
 import asyncio
@@ -82,6 +83,18 @@ with subtest('Counter'):
     point = metric.data.data_points[0]
     ok(0 < point.start_time_unix_nano <= point.time_unix_nano, 'right times')
     is_deeply_ok(values(points(reader)['test.requests'])[0], ((('method', 'GET'), ('status', 200)), 3), 'cumulative')
+
+    # A sequence of any type is a tuple, and a subclass of a string the string that it is
+    tags = metrics.meter('test').create_counter('test.tags')
+    tags.add(1, {'tags': ['a', 'b'], 'size': 1.5, 'cached': True})
+    tags.add(1, {'cached': True, 'size': 1.5, 'tags': ('a', 'b')})
+    tags.add(1, {'name': b('shop').decode()})
+    tags.add(1, {'name': 'shop'})
+    is_deeply_ok(
+        values(points(reader)['test.tags']),
+        [((('cached', True), ('size', 1.5), ('tags', ('a', 'b'))), 2), ((('name', 'shop'),), 2)],
+        'values of all types',
+    )
 
 with subtest('Up-down counter'):
     metrics, reader, messages = metrics_of()
