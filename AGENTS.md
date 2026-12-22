@@ -245,7 +245,8 @@ A change of the code comes with a test of it, which leaves nothing open, as a
 `t` and `tt`, the tests ported from Mojolicious, the matrix of CI with PyPy,
 the free-threaded build and Windows, the tests of the servers, of JSON Schema
 and of Docker, pytest, and the benchmarks of a change made for speed are the
-skill `framework-tests`, in `.claude/skills/framework-tests/SKILL.md`.
+skill `framework-tests`, in `.claude/skills/framework-tests/SKILL.md`,
+and in the files next to it, which it names with the changes that need them.
 
 ## Porting from Mojolicious
 

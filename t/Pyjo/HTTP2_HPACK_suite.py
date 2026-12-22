@@ -11,7 +11,7 @@ import tarfile
 
 
 # Not in Mojolicious: the corpus of hpack-test-case, of nghttp2, Go, Python, Node.js, Haskell and Swift NIO, from the
-# archive of a commit on GitHub, as the skill framework-tests says
+# archive of a commit on GitHub, as suites.md of the skill framework-tests says
 
 if not (os.environ.get('TEST_ONLINE') or os.environ.get('TEST_ALL')):
     plan(skip_all='set TEST_ONLINE to enable this test (developer only!)')

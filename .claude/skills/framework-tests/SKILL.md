@@ -96,36 +96,9 @@ port 0 instead, which `ports()` gives.
   some need the network or libraries the project does not install; they are
   reviewed by hand, the Perl ones, the Mojolicious counterparts of the Python
   ones, against the target Mojolicious.
-- `t/servers/` runs `Pyjo.Server.ASGI`, `Pyjo.Server.WSGI` and
-  `Pyjo.Server.CGI` on real ASGI, WSGI and CGI servers, and the examples of
-  the quick start in `README.md`, each in a process of its own, as the ASGI server of the tests in `t/lib` and the validator of
-  `wsgiref` cannot show how a server differs, and mounts the applications of
-  other frameworks, as Flask and Starlette, with `Pyjoyment.Plugin.Mount`, and
-  an application of Pyjoyment on WSGI or on ASGI in one of `Pyjoyment.Lite`,
-  as the examples `mount_wsgi_inception.py` and `mount_asgi_inception.py` do,
-  on the WSGI and the ASGI servers, and PHP on php-fpm with
-  `Pyjo.App.FastCGI` and on php-cgi with `Pyjo.App.CGI`, which `setup-php`
-  installs in CI, and without which the tests are skipped, and Starlette on
-  Mangum as an event function of AWS Lambda with `Pyjo.App.Lambda`, and the
-  server of the MCP SDK of the example `mount_mcp.py`, which the client of the
-  SDK calls, on the daemon and without sessions on the workers of prefork, and
-  a minimal service of gRPC on the routes of Pyjoyment over HTTP/2, which the
-  client of grpcio and `Pyjo.UserAgent` call with messages of bytes, without
-  Protobuf, so that the core is known to give what a distribution of gRPC
-  needs, and
-  the example `aws/s3.py` with aiobotocore, the asynchronous AWS SDK, against
-  a mock of S3 on the daemon in the same event loop, and the project of Django
-  of `docs/guides/django`, the examples of Django and the code of the skill
-  `django`, in processes of their own, as the settings of Django are set once
-  in a process and the reactor is chosen before Pyjoyment is imported, on
-  WSGI with both reactors, with a check of the database without
-  `Pyjo.IOLoop.blocking`, which fails with asyncio as the skill says, and on
-  ASGI, and compares the schemas
-  of the type hints of `Pyjo.JSON.Schema` with the ones of pydantic, which the
-  MCP SDK gives its tools, and what `Pyjo.INI` loads of the files of AWS with what
-  botocore reads of them. The servers, the frameworks, aiobotocore, with
-  botocore, and pydantic are in the dependency group `servers`, not in
-  `dependencies`; without it, the tests are skipped.
+- `t/servers/` runs Pyjoyment on real ASGI, WSGI, CGI and FastCGI servers and
+  with the frameworks and the libraries of others, which are in the dependency
+  group `servers`; without it, the tests are skipped.
 - `t/lib/` holds helpers shared by the tests. Run on their own, they skip with
   `plan(skip_all=...)`, so `-r t` reports them as skipped instead of failing.
 - `tt/` holds the Python files that the tests use as data, as the templates
@@ -138,6 +111,24 @@ port 0 instead, which `ports()` gives.
   `Pyjo.Test.pytest_plugin` copy to a temporary directory and run pytest
   on. A test does not write files into `t/` or `tt/`: what it makes goes to
   a temporary directory.
+
+The files next to this one have what only some changes need:
+
+- [servers.md](servers.md): the tests of `t/servers`, how to run them on both
+  Pythons of CI, and the known differences of a server. Read it before a
+  change of `Pyjo.Server.ASGI`, `Pyjo.Server.WSGI`, `Pyjo.Server.CGI`,
+  `Pyjoyment.Plugin.Mount` or the dependency group `servers`.
+- [suites.md](suites.md): the comparisons of `Pyjo.JSON.Schema` with pydantic
+  and zod, the official suite of JSON Schema, and the corpus of HPACK. Read it
+  before a change of `Pyjo.JSON.Schema` or `Pyjo.HTTP2.HPACK`, or when a new
+  version of one of them fails.
+- [docker-smoke.md](docker-smoke.md): the workflow Docker Smoke Test, its
+  variants and the scripts of `tt/docker-smoke`. Read it before a change of
+  `generate dockerfile`, `generate kubernetes` or `generate lambda-zip`, or of
+  the configurations of Caddy and Envoy in the Cookbook.
+- [pytest.md](pytest.md): `Pyjo.Test.pytest_plugin`, its tests and the whole
+  suite run by pytest. Read it before a change of the plugin or of the job
+  `pytest`.
 
 A test script imports the test functions and groups its tests in subtests,
 like Mojo's tests do; Python keywords give some functions an `_ok` suffix
@@ -191,162 +182,6 @@ or TERM to one process, and the `python.exe` of a virtual environment is a
 launcher that starts the interpreter as a process of its own, which outlives
 for a moment a launcher that is terminated, with its files still open. It closes a file before it removes its directory, as
 Windows removes no file that is open.
-
-CI runs the tests in `t/servers` on Python 3.12 and 3.15, the oldest and the
-newest supported, of setup-python, with the dependency group `servers`
-installed by uv in `.venv`, so that the servers and their libraries are tested
-on both ends; locally, `.venv-3.12` keeps the other version apart:
-
-```sh
-mise exec -- uv run --python 3.15 \
-  --only-group servers python -m Pyjo.Prove -l --timeout 120 -r t/servers
-UV_PROJECT_ENVIRONMENT=.venv-3.12 mise exec -- uv run --python 3.12 \
-  --only-group servers python -m Pyjo.Prove -l --timeout 120 -r t/servers
-```
-
-A server is a library of its own, so the known differences of a server are
-expected results with a comment: a fix of the server fails the test, which
-tells that the documentation of `Pyjo.Server.ASGI`, `Pyjo.Server.WSGI` or
-`Pyjo.Server.CGI` can change. The server processes do not get
-`PYTHONWARNINGS` or `PYTHONDEVMODE`, as the warnings of the servers and their
-libraries are not ours. Renovate bumps the dependency groups in one pull
-request.
-
-The schemas of `Pyjo.JSON.Schema` are compared with the ones of the libraries
-that its two forms follow: `t/servers/JSON_Schema_pydantic.py` with pydantic,
-for the type hints, and `t/Pyjo/JSON_Schema_zod.py` with `z.toJSONSchema()`
-of zod, for the builder, whose code in JavaScript runs on the Node.js of
-`mise.toml`, with zod of the `devDependencies` of `package.json`, which
-`npm ci --ignore-scripts` installs, as the job of CI on the Python of
-`mise.toml` does; without it, the test is skipped. A difference of a library,
-as the bounds of the safe integers of JavaScript that zod gives an integer, is
-left out by a normalization with a comment of its own, so that a new one fails
-the test. A major release of zod needs no approval in the Dependency
-Dashboard, as the test checks it.
-
-The validation of `Pyjo.JSON.Schema` runs the official test suite of JSON
-Schema, JSON-Schema-Test-Suite, for draft 2020-12, in
-`t/Pyjo/JSON_Schema_suite.py`, from the files of the suite in `node_modules`,
-which the same `npm ci` installs, so that the repository does not keep a copy
-of them; without it, the test is skipped. The suite is not on npm, so the
-`devDependencies` take it from its repository of GitHub, at a commit, not at
-a tag: the tags of the suite, as `Test-JSON-Schema-Acceptance-1.039`, are not
-versions that the manager of npm of Renovate updates, which skips them as an
-unversioned reference, and a commit is a digest that it updates to the last
-commit of the suite, with `package-lock.json`. The test lists the files and
-the cases that it leaves out with the reason, as the keywords that the
-validation does not support, and fails when a case that it leaves out passes,
-so that a newer suite tells what the list can lose.
-
-The decoder of `Pyjo.HTTP2.HPACK` reads the corpus of hpack-test-case, the
-header lists that the encoders of other implementations wrote, and its encoder
-writes the ones of `raw-data` again, in `t/Pyjo/HTTP2_HPACK_suite.py`. npm
-installs no repository without `package.json`, which the corpus has not, and
-the repository would keep 28 MB of it, so the test downloads the archive of a
-commit of the corpus from GitHub, with `TEST_ONLINE`, and reads it in memory;
-the corpus has not changed for years, so the commit is pinned in the test.
-
-uWSGI is the package `uwsgi`, built from its source with a C compiler, as the
-wheels of `pyuwsgi` have no plugin `cgi`. `extra-build-variables` in
-`pyproject.toml` builds the plugin into it with `UWSGI_EMBED_PLUGINS=cgi`, and
-uv keeps such a build apart from one without the variable in its cache.
-`http.server --cgi` runs the CGI tests too, on a Python that still has
-`CGIHTTPRequestHandler`, which Python 3.15 removed, as the run of CI on
-Python 3.12.
-
-The workflow Docker Smoke Test builds and runs the images of
-`generate dockerfile`, for an application, a Lite script with
-`pyproject.toml` and one with the inline metadata of PEP 723, and checks that
-they serve their pages and stop gracefully on the TERM of `docker stop`: the
-Lite script with `pyproject.toml` in an image of `generate dockerfile --port`,
-which exposes its port, and the one with the inline metadata on the port of
-`PORT` of the container, as Knative sets it, and the application in an image
-of `generate dockerfile --graceful-timeout`, whose workers stop with it. Its
-variant `lambda` runs a Lite script that ends with `handler = app.start()` as
-an event function in the image of AWS Lambda for Python, whose emulator of the
-Runtime API it invokes with the events of the payload formats 2.0 and 1.0,
-its variant `lambda-stream` runs the same script with
-`PYJO_LAMBDA_INVOKE_MODE=RESPONSE_STREAM` through the wrapper of
-`examples/lambda_stream`, which the emulator runs in the place of the runtime
-client of the image, as it has no `AWS_LAMBDA_EXEC_WRAPPER`, and checks the
-format of the stream, as the emulator gives the whole stream at its end, with
-the content type `application/octet-stream`, its variant `lambda-image` runs a
-Lite script with `pyproject.toml` in an image of `generate dockerfile --target
-lambda`, whose command is the runtime of the function itself, under the
-emulator of the Runtime API, which the image has not, so the script mounts the
-binary of its release as the entry point of the container, of `RIE_VERSION` of
-the workflow, which Renovate bumps, or the latest one, and invokes it buffered
-and streaming, its variant `lambda-zip` runs the same script in the ZIP files of
-`generate lambda-zip`, extracted where Lambda extracts them, the layers in `/opt`
-and the function in `/var/task`, in the image of the custom runtime
-`provided.al2023`, whose emulator runs the `bootstrap` of the function, and
-checks that the Python of python-build-standalone reads the certificates of
-Amazon Linux, which its OpenSSL looks for in `/etc/ssl`, and finds Pyjoyment in
-its layer, and in the ZIP files of `generate lambda-zip --runtime python3.14`
-in the image of the runtime of Python, whose function has no Pyjoyment of its
-own, so that its invocations tell that the runtime finds the layer, and its
-variant
-`fastcgi` runs a Lite script that listens for FastCGI, with
-`PYJO_LISTEN`, behind Caddy in a container of its own on the same network,
-whose image `Dockerfile.caddy` pins, so that Renovate bumps it, and checks the
-pages through Caddy, its variant `h2c` runs the same script listening for
-HTTP/2 with prior knowledge, with `PYJO_LISTEN=h2c://`, and over TLS, with
-`https://` and `alpn`, which curl requests directly, with HTTP/2 and, over TLS,
-HTTP/1.1, and checks both with h2spec, which `Dockerfile.h2spec` builds from its
-source, as its image and its releases are for x86-64 only, of the version of
-its `ARG`, which Renovate bumps from the comment before it, its variant
-`h2c-caddy` runs it behind the same Caddy with `Caddyfile.h2c`, whose
-`reverse_proxy` to `h2c://` and to `https://` with `versions 2` multiplexes
-the requests of many connections of curl `--parallel` on its connections of
-HTTP/2 to the application, with responses and requests larger than the windows
-of a stream and of the connection, which routes of its own add to the script,
-with one that tells the version of HTTP that reaches the application, and the
-WebSockets, which Caddy does not pass on over HTTP/2, to a listen location of
-HTTP/1.1 of the application, as the Cookbook says, its variant `h2c-envoy`
-runs it behind Envoy with `envoy.yaml`, the configuration of the Cookbook,
-which speaks HTTP/2 to the application also for the WebSockets, with the
-extended CONNECT of RFC 8441, and passes the `Server` of the application
-through, and whose image `Dockerfile.envoy` pins; the steps of these two, the
-script of their application, `build_h2_app`, and its requests through the
-proxy, `through` and `websocket_through`, whose WebSocket `websocket.py` opens
-with `Pyjo.UserAgent`, are in `lib.sh`, and its
-variant `kubernetes` runs a Lite script with the plugin Health in the manifests
-of `generate kubernetes` on a cluster of kind of its own, with a kubeconfig of
-its own, which the node of `KIND_NODE_IMAGE` of the workflow mounts the
-temporary directory of: `dev` with the application in
-a ConfigMap and a change of it in a new one, `dev` with `--host-path` reloaded
-when the script changes, `prod` on the image of `generate dockerfile`,
-loaded with `kind load`, rolled out again without a failed request, and `dev`
-with `prefork` and `--management-port`, whose worker of management answers
-the probes of `Health` on the port of management of the Service, where the
-port of the application has no `/readyz`. The
-script of `dev` takes the wheel of the checkout from `/wheel`, which an overlay
-of the test mounts over the one of `dev`, as the ConfigMap has the
-application, not its dependencies, which uv installs in the pod. CI installs
-kind and kubectl with `helm/kind-action`, of the versions of the workflow,
-which Renovate bumps.
-The image gets the wheel of the checkout, as the version that is tested is not
-on PyPI, which is the only change of the generated `Dockerfile`. The workflow
-runs only `tt/docker-smoke/smoke.sh`, which runs the script of a variant, as
-`app.sh`, with the steps they share in `lib.sh`, so that the logic of the test
-is in files of its own, which run locally as well, with Docker:
-
-```sh
-mise exec -- tt/docker-smoke/smoke.sh app
-```
-
-`smoke.sh` runs the script under `Pyjo.Prove`, with the options that follow
-the variant, as the formatters of the reports in CI. The script prints its TAP
-with `ok` and `fail` of `lib.sh`, which number the test points, and the plan at
-its exit. `lib.sh` moves the standard output of the script to its standard
-error, which `Pyjo.Prove` passes on as it comes, so that the output of `docker
-build` and of the other commands does not mix with the TAP, which goes to the
-file descriptor 3; a test point of a command that runs in a subshell, as `$(...)`
-or a pipe, would not count. Each variant uploads its JUnit XML, as the jobs of
-the workflow Tests do, and the job Docker Smoke Test makes the summary of the
-summaries with the same action, `.github/actions/test-report`, whose comment of
-the pull request has a marker with the name of the workflow, so that the two
-comments are apart.
 
 CI sets `PYTHONWARNINGS=error::SyntaxWarning,error::DeprecationWarning`, so an
 invalid escape sequence or a deprecated API fails the build, before a new
@@ -442,52 +277,6 @@ not read it.
 # /// script
 # requires-python = ">=3.14"
 # ///
-```
-
-pytest runs the test scripts too, through `Pyjo.Test.pytest_plugin`, which
-`[project.entry-points.pytest11]` registers, so that pytest loads it wherever
-Pyjoyment is installed, with nothing of Pyjoyment importing pytest. It is
-for whoever runs `pytest` by habit, as a coding agent or the test explorer of
-an IDE, not a second runner of the project: each script is one test of
-pytest, which `Pyjo.Prove.run_script` runs in a process of its own, as
-`Pyjo.Prove` does, not a fork of the process of pytest, whose modules,
-threads and environment the script would inherit, and which Windows does not
-have. pytest collects its items before it runs them, and the subtests of a
-script are known only from its TAP output, so a script is not split into
-tests. The wrapper of `pytest_collect_file` replaces what other plugins make
-of a file of the directories of `pyjo_prove_paths`, as the module of pytest
-for a `t/test_*.py`. `testpaths = ["t"]` of `pyproject.toml` makes `pytest`
-without arguments run the whole suite, and pytest-xdist of the group
-`pytest` runs the scripts at the same time, as `-j` of `Pyjo.Prove`, where
-pytest alone runs them one after another, four times slower:
-
-```sh
-mise exec -- uv run --group pytest pytest -n 4
-```
-
-The plugin also calls `Pyjo.Test.raise_failures`, so that the functions of
-`Pyjo.Test`, and with them the chains of `Pyjo.Test.Pyjo`, raise
-`AssertionError` in a test of pytest: printing TAP there, the `atexit`
-handler of `Pyjo.Test` would see tests without a plan and replace the exit
-status of pytest with 254. A skip is `unittest.SkipTest`, which pytest and
-unittest both know, so `Pyjo.Test` imports nothing of pytest. The module
-variable `__tracebackhide__` of `Pyjo.Test` and `Pyjo.Test.Pyjo`, which pytest
-reads from the globals of a frame too, leaves their frames out of the
-traceback of a failed test. The plugin takes the environment of the scripts
-when pytest starts, as the import of `Pyjo.Test.Pyjo` sets `PYJO_LOG_LEVEL`,
-and imports `Pyjo.Test.Pyjo` only in the fixture `t`.
-
-The tests of the plugin, `t/Pyjo/Test_pytest_plugin.py`,
-`t/docs/Test_pytest_plugin.py` and the section of pytest of
-`t/docs/guides_testing.py`, run pytest in a process of their own, and skip
-without pytest, which is in the dependency group `pytest`, not in
-`dependencies`. CI runs them in the job `pytest`, with the group installed by
-uv, which installs the project too, so that pytest loads the plugin of its
-entry point, where the tests pass `-p Pyjo.Test.pytest_plugin` without it,
-and runs all the test scripts with pytest and pytest-xdist there:
-
-```sh
-mise exec -- uv run --group pytest python -m Pyjo.Prove -l t/Pyjo/Test_pytest_plugin.py t/docs/Test_pytest_plugin.py
 ```
 
 ## Benchmarks
