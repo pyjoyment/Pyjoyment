@@ -359,6 +359,12 @@ with subtest('requires'):
     is_ok(r.root.cache.max_keys, 0, 'cache disabled')
 
     r = Pyjoyment.Routes.new()
+    r.get('/metrics').requires(management=True)
+    is_ok(r.cache.max_keys, 100, 'cache not disabled by management')
+    r.get('/foo').requires(management=True, foo=1)
+    is_ok(r.cache.max_keys, 0, 'cache disabled by another condition with it')
+
+    r = Pyjoyment.Routes.new()
 
     # Route with condition and destination
     r.get('/foo').requires(host=re.compile(r'mojolicious\.org')).to('foo#bar')

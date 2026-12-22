@@ -300,9 +300,11 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         tx: Any = c.tx
         ws = 1 if tx.is_websocket else 0
         key = f'{ws}:{len(method)}:{method}:{path}'
-        # Not in Mojolicious: a request of management, where the routes of the application do not answer, has keys of its own
-        if tx.management is True:
-            key = f'management:{key}'
+        # Not in Mojolicious: the condition management takes nothing else of a request than this, so a route that requires
+        # it is cached for each of True, False and None, as a server without a listen socket of management has routes that
+        # one with it does not have on the port of the application
+        if (management := tx.management) is not None:
+            key = f'{"management" if management else "application"}:{key}'
         match = c.match
         match.root = self
         cache = self.cache
@@ -317,7 +319,10 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         match.find(c, method=method, path=path, websocket=bool(ws))
         if (route := match.endpoint) is None:
             return
-        cache.set(key, {'endpoint': route, 'route': (pattern := route.to_str() or '/'), 'stack': match.stack})
+        pattern = route.to_str() or '/'
+        # A condition management of the application may take anything of a request, as any other condition
+        if self.conditions.get('management') in (_management, None):
+            cache.set(key, {'endpoint': route, 'route': pattern, 'stack': match.stack})
         if tx.route is None:
             tx.route = pattern
 
