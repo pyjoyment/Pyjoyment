@@ -1168,6 +1168,9 @@ class Pyjoyment_Controller(_Base):
             2
             o!
             0
+
+        A client of HTTP/1.0, which has no chunked transfer encoding, gets the
+        chunks without their sizes, and the end of the connection ends them.
         """
         self.res.content.write_chunk(chunk, _drain(self, cb))
         return self.rendered()

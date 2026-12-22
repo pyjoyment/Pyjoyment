@@ -99,6 +99,7 @@ Ported from `Mojo::Transaction::HTTP <https://github.com/mojolicious/mojo/blob/v
 of Mojolicious 9.52.
 """
 
+import Pyjo.Content.Single
 import Pyjo.Exception
 import Pyjo.Message
 import Pyjo.Message.Response
@@ -160,6 +161,7 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         self._handled = False
         self._http_state: str | None = None
         self._offset = 0
+        self._unchunk: _Unchunk | None = None
         self._write = 0
         self._writing: bool | None = None
 
@@ -349,6 +351,25 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
 
         return buffer
 
+    # Unlike Mojolicious: the response to a request of HTTP/1.0, where Mojo sends the one of HTTP/1.1, whose chunks a
+    # client of HTTP/1.0 takes for the body, with their sizes, and which does not tell the client that its connection is
+    # kept alive, so that it waits for the end of the connection until the keep-alive timeout
+    def _http10(self) -> None:
+        res = self.res.fix_headers()
+        headers = res.headers
+
+        # A server must not send Transfer-Encoding to such a client (RFC 9112 6.1), so the end of the connection is the
+        # end of the body
+        if res.content.is_chunked:
+            headers.remove('Transfer-Encoding')
+            headers.remove('Content-Length')
+            headers.connection = 'close'
+            self._unchunk = _Unchunk()
+
+        # The connection persists only with this option in the response (RFC 9112 9.3)
+        elif headers.connection is None and self.keep_alive:
+            headers.connection = 'keep-alive'
+
     def _start_line(self, msg: Pyjo.Message.object) -> bytes:
         # Prepare start-line chunk
         buffer = msg.get_start_line_chunk(self._offset)
@@ -373,6 +394,9 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         # Nothing written yet
         msg = self.res if server else self.req
         if not self._http_state:
+            # Not in Mojolicious: a response to a client of HTTP/1.0
+            if server and self.req.version == '1.0':
+                self._http10()
             self._http_state, self._write = 'start_line', msg.start_line_size
 
         # Start-line
@@ -386,9 +410,34 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
 
         # Body
         if self._http_state == 'body':
-            chunk += self._body(msg, server)
+            # Not in Mojolicious: the chunks without their sizes, where a piece of the framing alone, as the end of the
+            # last chunk, gives nothing to write, after which the server would not ask for more
+            if (unchunk := self._unchunk) is None:
+                chunk += self._body(msg, server)
+            else:
+                while len(body := self._body(msg, server)):
+                    chunk += unchunk.parse(body)
+                    if len(chunk):
+                        break
 
         return chunk
+
+
+# Not in Mojolicious: chunked content without its framing, as in Pyjo.Server.WSGI
+class _Unchunk:
+    def __init__(self) -> None:
+        self._chunks: list[bytes] = []
+        self._parser = Pyjo.Content.Single.new()
+        self._parser.unsubscribe('read').on('read', self._read)
+        self._parser.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+
+    def _read(self, content: Pyjo.Content.Single.object, chunk: bytes) -> None:
+        self._chunks.append(chunk)
+
+    def parse(self, chunk: bytes) -> bytes:
+        self._parser.parse(chunk)
+        chunks, self._chunks = self._chunks, []
+        return b''.join(chunks)
 
 
 new = Pyjo_Transaction_HTTP.new
