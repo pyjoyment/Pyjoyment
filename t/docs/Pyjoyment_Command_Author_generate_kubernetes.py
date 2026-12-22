@@ -67,6 +67,7 @@ with subtest('Synopsis'):
     tmp = project()
     generate(tmp)
     like_ok(read(tmp, 'base/deployment.yaml'), r'(?m)^  name: pyjoyment$', 'name of the application')
+    like_ok(read(tmp, 'base/deployment.yaml'), r'(?m)^      enableServiceLinks: false$', 'no variables of services')
     like_ok(read(tmp, 'dev/deployment.yaml'), r'exec /uv/venv/bin/python -m Pyjoyment daemon"', 'daemon of the package')
     unlike_ok(read(tmp, 'prod/kustomization.yaml'), r'images:', 'image of the name of the application')
 

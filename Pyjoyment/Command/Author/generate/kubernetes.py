@@ -426,6 +426,8 @@ spec:
   replicas: 1
   template:
     spec:
+      # Without the variables of the services, as MYAPP_PORT of a service "myapp", which Pyjoyment.Plugin.EnvConfig reads
+      enableServiceLinks: false
       containers:
         - name: <%= name %>
           image: <%= moniker %>
