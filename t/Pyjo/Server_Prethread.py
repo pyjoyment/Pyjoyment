@@ -600,7 +600,8 @@ with subtest('Threads that are ready'):
     app.routes.get('/ready').requires(management=True).to(cb=lambda c: c.render(text=str(local.server.ready)))
 
     # The gauge of the workers that are ready, in the metrics of the worker of management
-    reader = Pyjo.Metrics.Export.MetricReader.new()
+    # The threads share the metrics, so a reader of all the workers collects them once
+    reader = Pyjo.Metrics.Export.MetricReader.new(workers=True)
     app.metrics = Pyjo.Metrics.new().add_reader(reader)
 
     def gauge(c):

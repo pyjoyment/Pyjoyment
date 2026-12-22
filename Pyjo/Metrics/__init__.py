@@ -41,9 +41,7 @@ The instruments record only while a reader is added, so that an
 instrumentation costs nothing in an application without an exporter. Their
 state is cumulative and safe for threads, as the threads of
 :mod:`Pyjo.Server.Prethread` and the free-threaded build of Python share it.
-Each process has its own state, so the workers of :mod:`Pyjo.Server.Prefork`
-have their own metrics, which an exporter that pushes gives with an instance
-of the service of its own for each of them.
+Each process has its own state, as the section Workers has it.
 
 A value of an attribute is a string, a boolean, an integer, a float or a
 sequence of one of them, as OpenTelemetry has them. Each combination of the
@@ -99,10 +97,43 @@ The method of a request is one that the semantic conventions name, or
 ``_OTHER``, as :func:`http_method` gives it, and the durations of HTTP have
 the buckets of :data:`HTTP_DURATION_BOUNDARIES`.
 
+Workers
+-------
+
+The workers of :mod:`Pyjo.Server.Prefork`, and of :mod:`Pyjo.Server.Hot`, are
+processes, whose counters start from zero, and an exporter reads them in one
+of two ways.
+
+An exporter that a scrape reads, as the one of Prometheus, gets one of the
+processes, so its reader has
+:attr:`~Pyjo.Metrics.Export.MetricReader.workers`, and collects the metrics of
+all of them, whichever one answers: the counters, the up-down counters and the
+histograms are summed, and a gauge has a series for each worker, with the
+attribute ``pyjo.server.worker``, the number of its place, which the worker
+that starts after it takes, or ``management``. A worker saves its metrics
+every
+:attr:`~Pyjo.Server.Prefork.Pyjo_Server_Prefork.heartbeat_interval` and when it
+stops, so the ones of the other workers are up to that old, and what a worker
+that is killed has recorded since is lost. The reader is added before the
+server starts its workers, to the ``metrics`` of its application, the metrics
+that are shared, which are :data:`singleton` by default, as those of
+:attr:`Pyjo.UserAgent.Pyjo_UserAgent.metrics`. The counters start again with
+the manager, also in a hot deployment, which Prometheus takes as a reset.
+
+An exporter that pushes, as the one of OTLP, runs in each of the workers, and
+its reader collects the metrics of its own process only, which it gives with
+an instance of the service of its own, ``service.instance.id``, as a backend
+would sum the metrics of all of them again.
+
+The threads of :mod:`Pyjo.Server.Prethread` and a server of one process, as
+:mod:`Pyjo.Server.Daemon` in each container of a cluster that scales the
+containers, have one state, which both readers collect.
+
 See also
 --------
 
-:mod:`Pyjo.Metrics.Export`, https://opentelemetry.io/docs/specs/otel/metrics/api/.
+:mod:`Pyjo.Metrics.Export`, :mod:`Pyjo.Metrics.Workers`,
+https://opentelemetry.io/docs/specs/otel/metrics/api/.
 
 It has no counterpart in Mojolicious.
 
@@ -129,7 +160,11 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
+
+
+if TYPE_CHECKING:
+    import Pyjo.Metrics.Workers
 
 
 type AttributeValue = str | bool | int | float | Sequence[str] | Sequence[bool] | Sequence[int] | Sequence[float]
@@ -240,6 +275,7 @@ class Pyjo_Metrics(Pyjo.Base.object):
         self._meters: dict[tuple[str, str | None, str | None], Meter] = {}
         self._readers: list[Export.MetricReader] = []
         self._start: int | None = None
+        self._workers: Pyjo.Metrics.Workers.object | None = None
 
     def add_reader(self, reader: Export.MetricReader) -> Self:
         """::
@@ -257,24 +293,43 @@ class Pyjo_Metrics(Pyjo.Base.object):
                 reader.metrics = self
         return self
 
-    def collect(self) -> Export.MetricsData:
+    def collect(self, workers: bool = False) -> Export.MetricsData:
         """::
 
             data = metrics.collect()
+            data = metrics.collect(workers=True)
 
         Collect the metrics of all the meters, as a reader does, with the values
-        of the observable instruments, whose callbacks it calls.
+        of the observable instruments, whose callbacks it calls, of the process,
+        or of all the workers of its server.
         """
+        if workers and (shared := self._workers) is not None:
+            return shared.collect()
+        return self._data()
+
+    # The metrics of the process, with the last values of the observable instruments when their callbacks are not called
+    def _data(self, observe: bool = True) -> Export.MetricsData:
         now, start = time.time_ns(), self._start or time.time_ns()
         with self._lock:
             meters = list(self._meters.values())
         scopes = Pyjo.Collection.object(
             Export.ScopeMetrics(scope=meter.scope, metrics=collected, schema_url=meter.schema_url)
             for meter in meters
-            if (collected := meter._collect(start, now))  # pyright: ignore[reportPrivateUsage]
+            if (collected := meter._collect(start, now, observe))  # pyright: ignore[reportPrivateUsage]
         )
         resource = Export.Resource(attributes=dict(self.resource))
         return Export.MetricsData(resource_metrics=Pyjo.Collection.new(Export.ResourceMetrics(resource, scopes)))
+
+    # The process is a fork, whose counters start from zero, as the ones before it are those of its parent, with locks of
+    # its own, as a thread of the parent may have held one
+    def _forked(self) -> None:
+        self._lock, self._workers = threading.Lock(), None
+        if self._start is not None:
+            self._start = time.time_ns()
+        for meter in self._meters.values():
+            meter._lock = threading.Lock()  # pyright: ignore[reportPrivateUsage]
+            for instrument in meter._instruments.values():  # pyright: ignore[reportPrivateUsage]
+                instrument._forked()  # pyright: ignore[reportPrivateUsage]
 
     def get_meter(
         self,
@@ -458,13 +513,13 @@ class Meter:
         """
         return self._create(UpDownCounter, name, unit, description)
 
-    def _collect(self, start: int, now: int) -> Pyjo.Collection.object[Export.Metric]:
+    def _collect(self, start: int, now: int, observe: bool) -> Pyjo.Collection.object[Export.Metric]:
         with self._lock:
             instruments = list(self._instruments.values())
         return Pyjo.Collection.object(
             metric
             for instrument in instruments
-            if (metric := instrument._metric(start, now)) is not None  # pyright: ignore[reportPrivateUsage]
+            if (metric := instrument._metric(start, now, observe)) is not None  # pyright: ignore[reportPrivateUsage]
         )
 
     def _create[I: _Instrument](
@@ -494,12 +549,16 @@ class _Instrument:
         self._points: dict[_Key, Any] = {}
         self._readers = meter.metrics._readers  # pyright: ignore[reportPrivateUsage]
 
-    def _metric(self, start: int, now: int) -> Export.Metric | None:
+    def _metric(self, start: int, now: int, observe: bool = True) -> Export.Metric | None:
         with self._lock:
             points = dict(self._points)
         if not points:
             return None
         return Export.Metric(self.name, self.description, self.unit, self._data(points, start, now))
+
+    def _forked(self) -> None:
+        self._lock = threading.Lock()
+        self._points = {}
 
     def _data(self, points: dict[_Key, Any], start: int, now: int) -> Export.Sum | Export.Gauge | Export.Histogram:
         return Export.Gauge(_numbers(points, start, now))
@@ -574,6 +633,10 @@ class Gauge(_Instrument):
         with self._lock:
             self._points[key] = amount
 
+    # A value that is set before the fork, as the one of the version of an application, is the one of the fork too
+    def _forked(self) -> None:
+        self._lock = threading.Lock()
+
 
 class Histogram(_Instrument):
     """
@@ -644,7 +707,7 @@ class Histogram(_Instrument):
             _CUMULATIVE,
         )
 
-    def _metric(self, start: int, now: int) -> Export.Metric | None:
+    def _metric(self, start: int, now: int, observe: bool = True) -> Export.Metric | None:
         # The buckets of a point are copied, as a record changes them in place
         with self._lock:
             points = {key: point.copy() for key, point in self._points.items()}
@@ -670,16 +733,17 @@ class _Buckets:
 
 
 class _Observable(_Instrument):
-    def _metric(self, start: int, now: int) -> Export.Metric | None:
+    def _metric(self, start: int, now: int, observe: bool = True) -> Export.Metric | None:
         # The observations of the callbacks, the last one for each attributes
-        points: dict[_Key, Any] = {}
+        points: dict[_Key, Any] = {} if observe else self._points
         options = CallbackOptions()
-        for cb in list(self._callbacks):
+        for cb in list(self._callbacks) if observe else ():
             try:
                 for observation in cb(options):
                     points[_key(observation.attributes)] = observation.value
             except Exception as e:
                 self._metrics.log.warn(f'Callback of "{self.name}" failed: {e}')
+        self._points = points
         if not points:
             return None
         return Export.Metric(self.name, self.description, self.unit, self._data(points, start, now))

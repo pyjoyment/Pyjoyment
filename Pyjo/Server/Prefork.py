@@ -62,6 +62,11 @@ server runs where :func:`os.fork` exists, not on Windows, where
 a thread, SOCKS5 and TLS support can be disabled with the ``PYJO_NO_NNR``,
 ``PYJO_NO_SOCKS`` and ``PYJO_NO_TLS`` environment variables.
 
+The workers have metrics of their own, and a
+:class:`~Pyjo.Metrics.Export.MetricReader` with
+:attr:`~Pyjo.Metrics.Export.MetricReader.workers` collects the ones of all of
+them, as :mod:`Pyjo.Metrics` describes in the section Workers.
+
 Manager signals
 ---------------
 
@@ -219,6 +224,7 @@ Classes
 import Pyjo.Exception
 import Pyjo.File
 import Pyjo.Metrics
+import Pyjo.Metrics.Workers
 import Pyjo.Server.Daemon
 
 import os
@@ -241,7 +247,9 @@ class _Worker(TypedDict, total=False):
     graceful: float | None
     delayed: bool
     healthy: bool
+    id: int
     management: bool
+    name: str
     quit: int
     ready: bool
     time: float
@@ -398,10 +406,13 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         self._delayed: float | None = None
         self._finished = False
         self._graceful = False
+        self._ids = 0
+        self._metrics: Pyjo.Metrics.Workers.object | None = None
         self._pool: dict[int, _Worker] = {}
         self._reader: int | None = None
         self._received: int | None = None
         self._running = False
+        self._saved: float = 0
         self._signals: list[int] = []
         self._wakee: socket.socket | None = None
         self._writer: int | None = None
@@ -529,6 +540,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             # Preload application before starting workers
             self.start().app.log.info(f'Manager {os.getpid()} started')
             self.ioloop.max_accepts = self.accepts
+            self._share()
             self._running = True
             while self._running:
                 self._manage()
@@ -540,6 +552,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                 self._server_stopped()
         finally:
             signal.set_wakeup_fd(wakeup)
+            self._unshare()
 
             # Not in Mojolicious: the signals are blocked while the handlers are set back, so that a signal that comes
             # in between is not left to a handler that is gone, which Python reports as a race condition; Windows
@@ -560,6 +573,42 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             waker.close()
             self._wakee.close()
             self._reader = self._writer = self._wakee = None
+
+    # Not in Mojolicious: the metrics of the workers, which a reader collects as the ones of one application, in files of a
+    # directory of the manager, which the threads of Pyjo.Server.Prethread do not need
+    def _share(self) -> None:
+        metrics = getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton
+        if not self._FORKS or not any(r.workers for r in metrics._readers):  # pyright: ignore[reportPrivateUsage]
+            return
+        try:
+            self._metrics = metrics._workers = Pyjo.Metrics.Workers.new(metrics)  # pyright: ignore[reportPrivateUsage]
+        except OSError as e:
+            self.app.log.error(f"Can't create a directory for the metrics of the workers: {e}")
+            return
+        self._save()
+
+    def _unshare(self) -> None:
+        if (metrics := self._metrics) is not None:
+            self._metrics = metrics.metrics._workers = None  # pyright: ignore[reportPrivateUsage]
+            metrics.remove()
+
+    # Not in Mojolicious: the manager saves its own metrics as often as a worker
+    def _save(self) -> None:
+        now = time.monotonic()
+        if (metrics := self._metrics) is not None and self._saved + self.heartbeat_interval <= now:
+            self._saved = now
+            metrics.save()
+
+    # Not in Mojolicious: the metrics of the worker, whose counters start from zero, as the ones before the fork are those
+    # of the manager
+    def _fork_metrics(self, worker: int, name: str) -> None:
+        manager, self._metrics = self._metrics, None
+        metrics = getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton
+        for forked in {id(m): m for m in (metrics, Pyjo.Metrics.singleton)}.values():
+            forked._forked()  # pyright: ignore[reportPrivateUsage]
+        if manager is not None:
+            shared = Pyjo.Metrics.Workers.new(metrics, dir=manager.dir, id=worker, name=name)
+            self._metrics = metrics._workers = shared  # pyright: ignore[reportPrivateUsage]
 
     # Not in Mojolicious: the pipe of the heartbeats in methods of their own, which Pyjo.Server.Prethread changes
     def _pipe(self) -> tuple[int, int]:
@@ -714,6 +763,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                     self._stopped(pid)
 
         self._tell()
+        self._save()
 
     # Not in Mojolicious: a worker is stopped in a method of its own, which Pyjo.Server.Prethread does without signals;
     # true if the worker has been told to stop
@@ -786,6 +836,11 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         # Not in Mojolicious: a socket pair, through which the manager tells the worker of management how many workers of
         # the application are ready
         channel, received = socket.socketpair() if management else (None, None)
+        # Not in Mojolicious: the ID of the worker, and its name in the metrics, the first number that no other worker has,
+        # so that the gauges of the workers have a bound
+        self._ids += 1
+        names = {w.get('name') for w in self._pool.values()}
+        name = 'management' if management else next(str(n) for n in range(len(names) + 1) if str(n) not in names)
         # Not in Mojolicious: the buffers of the standard streams are written before, so that the worker does not write
         # them again
         _flush()
@@ -803,7 +858,7 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             raise OSError(e.errno, f"Can't fork: {e.strerror}") from e
         if pid:
             signal.pthread_sigmask(signal.SIG_UNBLOCK, _WORKER)
-            w: _Worker = {'time': time.monotonic(), 'management': management}
+            w: _Worker = {'id': self._ids, 'management': management, 'name': name, 'time': time.monotonic()}
             if channel is not None and received is not None:
                 received.close()
                 channel.setblocking(False)
@@ -813,13 +868,15 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
 
         if channel is not None:
             channel.close()
-        self._worker(management, received)
+        self._worker(self._ids, name, received)
 
     def _stopped(self, pid: int) -> None:
         if (w := self._pool.pop(pid, None)) is None:
             return
         if (channel := w.get('channel')) is not None:
             channel.close()
+        if (metrics := self._metrics) is not None and (id := w.get('id')) is not None:
+            metrics.stopped(id)
 
         log = self.app.log
         log.info(f'Worker {pid} stopped')
@@ -882,9 +939,11 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                 w['quit'] = w.get('quit', 0) + 1
 
     # The worker, a fork of the manager, which runs the event loop until it stops, and exits
-    def _worker(self, management: bool = False, received: socket.socket | None = None) -> NoReturn:
-        code = 0
+    def _worker(self, worker: int, place: str, received: socket.socket | None = None) -> NoReturn:
+        code, management = 0, place == 'management'
         try:
+            self._fork_metrics(worker, place)
+
             # Heartbeat messages
             self.cleanup = False
             loop = self.ioloop
@@ -900,6 +959,8 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             def heartbeat(loop: Any) -> None:
                 if (prefork := ref()) is not None:
                     prefork._heartbeat(finished)
+                    if (metrics := prefork._metrics) is not None:
+                        metrics.save()
 
             loop.next_tick(heartbeat)
             loop.recurring(self.heartbeat_interval, heartbeat)
@@ -993,9 +1054,14 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             self.app.log.info(f'Worker {os.getpid()} {"of management " if management else ""}started')
             loop.start()
 
-            # Not in Mojolicious: the end of the server in the worker, unless it has stopped immediately
+            # Not in Mojolicious: the end of the server in the worker, unless it has stopped immediately, with its last
+            # metrics, whose callbacks are called before the application closes what they observe
+            if (metrics := self._metrics) is not None:
+                metrics.save()
             if not immediate:
                 self._server_stopped()
+                if metrics is not None:
+                    metrics.save(observe=False)
 
         # Not in Mojolicious: sys.exit() is the exit of the worker, as exit is in Perl
         except SystemExit as e:

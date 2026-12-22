@@ -316,6 +316,7 @@ This is the class hierarchy of the :mod:`Pyjoyment` distribution.
   - :mod:`Pyjo.JSON.Pointer`
   - :mod:`Pyjo.JSON.Schema`
   - :mod:`Pyjo.Metrics`
+  - :mod:`Pyjo.Metrics.Workers`
   - :mod:`Pyjo.Parameters`
   - :mod:`Pyjo.Path`
   - :mod:`Pyjo.Promise`

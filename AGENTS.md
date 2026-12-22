@@ -290,9 +290,21 @@ does any work, so that an application without a reader pays a check of a
 list: a new instrumentation does the same, and takes the moments of a
 transaction from `tx.times` rather than a clock of its own. An attribute
 takes values with a bound only, as `tx.route`, the pattern of the route,
-rather than the path. Each process has a state of its own, so the metrics of
-the workers of `Pyjo.Server.Prefork` are not summed, and those of its manager
-are not read.
+rather than the path. Each process has a state of its own, which a fork
+starts from zero, as the counters before it are those of the manager.
+`Pyjo.Metrics.Workers` sums the ones of `Pyjo.Server.Prefork` for a reader with
+`workers`, one that a scrape reads, as an exporter that pushes runs in every
+worker and would be summed again by its backend. Each worker writes the whole
+of its metrics to a file of its own in a directory of the manager, with a
+rename, every heartbeat and at its end, so that recording a measurement costs
+no more than without it, where a file mapped in memory would cost every
+measurement. The manager folds the file of a worker that has stopped into its
+own, and names the worker there before it removes the file, so that a reader,
+which takes the file of the manager last, counts it once. The process that
+collects saves its own metrics first, as a counter that a scrape of another
+worker shows lower is a reset for Prometheus. A gauge has the place of its
+worker as an attribute, not its process ID, which would make a new series with
+each restart.
 
 ## Distributions of Their Own
 
