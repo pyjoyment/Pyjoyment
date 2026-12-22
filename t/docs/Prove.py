@@ -1,3 +1,4 @@
+import Pyjo.Metrics
 import Pyjo.Prove
 
 from Pyjo.Test import *
@@ -7,6 +8,7 @@ import asyncio
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -217,6 +219,25 @@ with tempfile.TemporaryDirectory() as tmp:
             )
             is_ok(names['skipped'], True, 'skipped')
 
+        with subtest('record'):
+            results = [Pyjo.Prove.Result('t/test.py', planned=1, tests=1, points=[Pyjo.Prove.Point(1, 'works')])]
+            reader = Pyjo.Metrics.Export.MetricReader.new()
+            Pyjo.Metrics.singleton.add_reader(reader)
+            run(
+                """
+                record(results)
+                record(results, Pyjo.Metrics.new())
+                """,
+                results=results,
+            )
+            scope_metrics = reader.collect().resource_metrics[0].scope_metrics[0]
+            is_ok(scope_metrics.scope.name, 'Pyjo.Prove', 'meter')
+            names = [metric.name for metric in scope_metrics.metrics]
+            ok('pyjo.prove.test.success' in names, 'recorded')
+            documented = re.findall(r'(?m)^``(pyjo\.prove\.\S+)``$', Pyjo.Prove.__doc__)
+            is_deeply_ok(sorted(names), sorted(documented), 'the metrics that are documented')
+            reader.shutdown()
+
         with subtest('junit'):
             results = [Pyjo.Prove.Result('t/test.py', planned=1, tests=1, points=[Pyjo.Prove.Point(1, 'works')])]
             run(
@@ -295,6 +316,11 @@ with tempfile.TemporaryDirectory() as tmp:
             """)
             is_ok(names['result'].passed, True, 'result.passed in the directory')
             is_ok(names['result'].path, 't/test.py', 'result.path relative to the directory')
+
+            names, _ = run("""
+                result = run_script('t/test.py', [sys.executable], dict(os.environ), metrics=Pyjo.Metrics.new())
+            """)
+            is_ok(names['result'].passed, True, 'result.passed with metrics')
 
         with subtest('run_script_p'):
             import Pyjo.IOLoop
@@ -393,6 +419,11 @@ with tempfile.TemporaryDirectory() as tmp:
             """)
             is_ok([r.skip_all for r in names['results']], [None, 'not now'], 'results with a skipped script')
             like_ok(out, r'(?m)^t/b\.py \.+ skipped: not now$', 'line of the skipped script')
+
+            names, out = run("""
+                results = run(['t/a.py', 't/b.py'], metrics=Pyjo.Metrics.new())
+            """)
+            is_ok([r.passed for r in names['results']], [True, True], 'results with metrics')
 
         with subtest('run_p'):
             names, _ = run("""
