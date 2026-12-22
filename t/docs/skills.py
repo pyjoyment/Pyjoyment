@@ -51,6 +51,8 @@ for title, directory in (('Skills of the plugin', Skills.SKILLS), ('Skills of th
             like_ok(skill, r'^[a-z0-9]+(?:-[a-z0-9]+)*$', f'{skill}: name')
             ok(len(skill) <= 64, f'{skill}: short name')
             ok(0 < len(front.get('description') or '') <= 1024, f'{skill}: description')
+            # The specification of Agent Skills recommends fewer than 500 lines, as an agent reads the whole
+            # SKILL.md once it activates the skill: what only some changes need goes to a file next to it
             ok(len(body.splitlines()) < 500, f'{skill}: short body')
             for link in re.findall(r'\]\((?!https?:)([^)]+)\)', body):
                 ok(os.path.exists(os.path.join(directory, skill, link)), f'{skill}: {link} exists')
