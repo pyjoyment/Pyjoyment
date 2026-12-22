@@ -919,11 +919,16 @@ own that shows what the metrics hold:
     $ curl http://127.0.0.1:3000/metrics
     {"shop.orders":[{"attributes":{"status":"paid"},"value":1}],...}
 
-Each process has metrics of its own. On the port of management of
-:mod:`Pyjo.Server.Prefork`, a scrape reads those of the worker of
-management, with ``pyjo.server.workers.ready``, the workers of the
-application that are ready, and an exporter that pushes gives the metrics of
-each worker with an instance of the service of its own.
+Each process has metrics of its own, and a scrape reaches one of them, as the
+worker of management of :mod:`Pyjo.Server.Prefork`. ``workers=True`` of the
+reader collects the metrics of all the workers: the counters and the
+histograms are summed, and a gauge, as ``shop.queue.size``, has a series for
+each worker, with the attribute ``pyjo.server.worker``. The metrics of the
+other workers are as old as their last heartbeat, 5 seconds at most by default.
+An exporter that pushes has a reader without it, in each worker, and gives its
+metrics with an instance of the service of its own. A cluster that scales the
+containers, with ``daemon`` in each of them, needs neither, as each container
+is an instance.
 
 Access log
 ~~~~~~~~~~

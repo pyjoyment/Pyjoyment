@@ -577,4 +577,89 @@ with subtest('Workers that are ready'):
     is_ok(got['gauge'], '[2]', 'in the metrics of the worker of management')
     is_ok(len(ready), 3, 'each worker has told that it is ready')
 
+with subtest('Metrics of the workers'):
+    import json
+    import tempfile
+
+    from unittest import mock
+
+    app = Pyjoyment.new()
+    reader = Pyjo.Metrics.Export.MetricReader.new(workers=True)
+    own = Pyjo.Metrics.Export.MetricReader.new()
+    app.metrics = Pyjo.Metrics.new().add_reader(reader).add_reader(own)
+    meter = app.metrics.meter('test')
+    hits, info = meter.create_counter('hits'), meter.create_gauge('info')
+    hits.add(100)
+    info.set(1)
+
+    def hit(c):
+        hits.add(1)
+        c.render(text=str(os.getpid()))
+
+    def collected(reader):
+        return {
+            m.name: sorted([p.attributes.get('pyjo.server.worker', ''), p.value] for p in m.data.data_points)
+            for rm in reader.collect().resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+            if m.name in ('hits', 'info', 'stopped', 'pyjo.server.workers.ready')
+        }
+
+    # What a worker records at its end is in its last metrics
+    @app.hook('after_server_stop')
+    def after_server_stop(server, app):
+        meter.create_counter('stopped').add(1)
+
+    app.routes.get('/').to(cb=hit)
+    app.routes.get('/all').requires(management=True).to(cb=lambda c: c.render(json=collected(reader)))
+    app.routes.get('/own').requires(management=True).to(cb=lambda c: c.render(json=collected(own)))
+    listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
+    prefork = Pyjo.Server.Prefork.new(
+        app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prefork.pid'), workers=2
+    )
+    prefork.app.log.level = 'fatal'
+    reap, got = [], {}
+    prefork.on('reap', lambda prefork, pid: reap.append(pid))
+
+    @prefork.on('heartbeat')
+    def heartbeat(prefork, pid):
+        # A heartbeat that comes with the last one finds no listen sockets
+        if 'after' in got or prefork.healthy < 3 or prefork.ready < 2:
+            return
+        application, management = prefork.ports()
+        ua = Pyjo.UserAgent.new()
+
+        def get(name):
+            return json.loads(ua.get(f'http://127.0.0.1:{management}/{name}').res.text)
+
+        try:
+            if 'pid' not in got:
+                got['dir'] = prefork._metrics.dir
+                got['pid'] = [int(ua.get(f'http://127.0.0.1:{application}/').res.text) for _ in range(5)][0]
+            elif 'before' not in got:
+                if (metrics := get('all'))['hits'] == [['', 105]] and len(metrics['info']) == 3:
+                    got['before'], got['own'] = metrics, get('own')
+                    os.kill(got['pid'], signal.SIGTERM)
+            elif reap and len((metrics := get('all'))['info']) == 3:
+                got['after'] = metrics
+                os.kill(os.getpid(), signal.SIGTERM)
+        finally:
+            ua.ioloop.reset()
+
+    with tempdir() as dir, mock.patch.object(tempfile, 'tempdir', str(dir)):
+        prefork.run()
+        is_deeply_ok(os.listdir(dir), [], 'the directory of the metrics is removed')
+    is_ok(os.path.dirname(got['dir']), str(dir), 'in the temporary directory')
+    series = [['0', 1], ['1', 1], ['management', 1]]
+    is_deeply_ok(got['before']['hits'], [['', 105]], 'the manager once and the workers')
+    is_deeply_ok(got['before']['info'], series, 'a gauge for each worker')
+    is_deeply_ok(got['before']['pyjo.server.workers.ready'], [['management', 2]], 'of the worker of management')
+    ok('hits' not in got['own'], 'the worker of management alone has none')
+    is_deeply_ok(got['own']['info'], [['', 1]], 'a gauge without a worker')
+    is_deeply_ok(got['after']['hits'], [['', 105]], 'the counter of the worker that has stopped')
+    is_deeply_ok(got['after']['stopped'], [['', 1]], 'recorded at the end of the worker')
+    is_deeply_ok(got['after']['info'], series, 'a new worker in the place of the one that has stopped')
+    is_ok(app.metrics._workers, None, 'the metrics are not shared any more')
+    is_deeply_ok(collected(reader)['hits'], [['', 100]], 'the manager alone')
+
 done_testing()

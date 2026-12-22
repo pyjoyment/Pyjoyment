@@ -52,5 +52,8 @@ with subtest('MetricReader'):
     isa_ok(data, Pyjo.Metrics.Export.MetricsData)
     is_ok(reader.shutdown(), reader, 'returns the reader')
     is_ok(reader.metrics, None, 'removed')
+    is_ok(reader.workers, False, 'the metrics of the process')
+    reader.workers = True
+    is_ok(Pyjo.Metrics.Export.MetricReader.new(workers=True).workers, True, 'the metrics of all the workers')
 
 done_testing()

@@ -32,7 +32,8 @@ exporter of a distribution of its own, as the text format of Prometheus,
 which a scrape reads, or OTLP, which an exporter pushes, maps them one to one.
 
 The data is cumulative: each data point holds the value since
-``start_time_unix_nano``, the moment that the first reader was added, and a
+``start_time_unix_nano``, the moment that the first reader was added, or that
+the worker of :mod:`Pyjo.Server.Prefork` started, and a
 counter does not decrease from one collection to the next. The times are in
 nanoseconds since the epoch, as OTLP has them.
 
@@ -209,10 +210,11 @@ class MetricReader(Pyjo.Base.object):
     exporter.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, workers: bool = False) -> None:
         """::
 
             reader = Pyjo.Metrics.Export.MetricReader.new()
+            reader = Pyjo.Metrics.Export.MetricReader.new(workers=True)
 
         Construct a new reader, which :meth:`Pyjo.Metrics.Pyjo_Metrics.add_reader`
         adds.
@@ -225,17 +227,29 @@ class MetricReader(Pyjo.Base.object):
         The :mod:`Pyjo.Metrics` that the reader is added to, or ``None``.
         """
 
+        self.workers = workers
+        """::
+
+            boolean = reader.workers
+            reader.workers = True
+
+        Collect the metrics of all the workers of :mod:`Pyjo.Server.Prefork`, for
+        an exporter that a scrape reads, defaults to a false value, the metrics
+        of the process, for an exporter that pushes, which each worker has. It is
+        set before the server starts its workers.
+        """
+
     def collect(self) -> MetricsData:
         """::
 
             data = reader.collect()
 
         Collect the metrics, with the values of the observable instruments,
-        whose callbacks it calls.
+        whose callbacks it calls, of the process, or of all the :attr:`workers`.
         """
         if (metrics := self.metrics) is None:
             raise RuntimeError('The reader is not added to metrics')
-        return metrics.collect()
+        return metrics.collect(workers=self.workers)
 
     def shutdown(self) -> Self:
         """::

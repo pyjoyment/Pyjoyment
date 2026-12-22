@@ -187,9 +187,12 @@ or `with histogram.time({'step': 'pay'}):`, and
   `http.client.request.duration` of `Pyjo.UserAgent`, `pyjo.eventloop.delay`
   and `pyjo.server.workers.ready`, with the semantic conventions of
   OpenTelemetry where they have them.
-- Each process has metrics of its own: a scrape on the port of management of
-  `prefork` reads the worker of management, and an exporter that pushes gives
-  each worker with an instance of the service of its own.
+- Each process has metrics of its own, and a scrape reaches one: with
+  `prefork`, the reader of a scrape is `MetricReader.new(workers=True)`, added
+  before the server starts, which sums the counters and the histograms of the
+  workers and gives a gauge for each of them, with `pyjo.server.worker`. An
+  exporter that pushes has a reader without it, and gives each worker with an
+  instance of the service of its own.
 
 ## Security headers
 

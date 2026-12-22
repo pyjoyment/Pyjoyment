@@ -30,8 +30,9 @@ def order(c):
     c.render(json={'paid': paid}, status=201)
 
 
-# A reader, as an exporter adds one, and the metrics that it collects as JSON, on the port of management
-reader = Pyjo.Metrics.Export.MetricReader.new()
+# A reader, as an exporter adds one, and the metrics of all the workers that it collects as JSON, on the port of
+# management
+reader = Pyjo.Metrics.Export.MetricReader.new(workers=True)
 app.metrics.add_reader(reader)
 
 
