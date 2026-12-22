@@ -87,8 +87,8 @@ import asyncio
 import selectors
 
 class Pyjo_Reactor_MyLoop(Pyjo.Reactor.Asyncio.object):
-    def __init__(self, loop=None):
-        super().__init__(loop=loop or asyncio.SelectorEventLoop(selectors.SelectSelector()))
+    def new_loop(self):
+        return asyncio.SelectorEventLoop(selectors.SelectSelector())
 
 new = Pyjo_Reactor_MyLoop.new
 object = Pyjo_Reactor_MyLoop
@@ -105,6 +105,21 @@ print(type(reactor).__name__, type(reactor.loop._selector).__name__)
     env['PYTHONPATH'] = os.pathsep.join([os.getcwd(), dist.to_str()])
     result = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True)
     is_ok(result.stdout, 'timer\nPyjo_Reactor_MyLoop SelectSelector\n', 'reactor of another distribution')
+
+with subtest('coroutine_error'):
+    import Pyjo.Reactor.Poll
+
+    reactor = Pyjo.Reactor.Poll.new()
+    try:
+        raise RuntimeError('no running event loop')
+    except RuntimeError as e:
+        error = e
+    like_ok(str(reactor.coroutine_error(error)), r'Pyjo\.Promise\.timer', 'default hint')
+    like_ok(
+        str(reactor.coroutine_error(error, 'let it await trio.sleep in place of asyncio.sleep')),
+        r': let it await trio\.sleep in place of asyncio\.sleep$',
+        'hint',
+    )
 
 with subtest('awaitable and coroutine'):
     import Pyjo.Promise

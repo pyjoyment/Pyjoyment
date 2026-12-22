@@ -99,6 +99,21 @@ with subtest('io'):
     handle.close()
     peer.close()
 
+with subtest('new_loop'):
+    import selectors
+
+    loop = Pyjo.Reactor.Asyncio.new().new_loop()
+    isa_ok(loop, asyncio.AbstractEventLoop, 'event loop')
+    loop.close()
+
+    # A reactor on another selector
+    class MyReactor(Pyjo.Reactor.Asyncio.object):
+        def new_loop(self):
+            return asyncio.SelectorEventLoop(selectors.SelectSelector())
+
+    with MyReactor.new() as reactor:
+        isa_ok(reactor.loop._selector, selectors.SelectSelector, 'its selector')
+
 with subtest('next_tick and one_tick'):
     reactor = Pyjo.Reactor.Asyncio.new()
     none = reactor.next_tick(lambda reactor: None)

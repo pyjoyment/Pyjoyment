@@ -51,6 +51,14 @@ back here.
   as the reactor of poll has them: with the timers first, a recurring timer of
   no time starves the I/O. While the loop runs, started by something else,
   `start` and `one_tick` return right away, as `Pyjo.Reactor.Asyncio` does.
+- **A reactor on another event loop of asyncio**, as uvloop, is a subclass of
+  `Pyjo.Reactor.Asyncio` that overrides `new_loop` only, which makes the loop:
+  the reactor closes it, also at the exit of the interpreter after its tasks,
+  and makes a new one in the child of a fork.
+- **A coroutine that needs asyncio.** A reactor of another event loop with
+  `run_coroutine` of its own rejects a coroutine with
+  `coroutine_error(error, hint)`, so that the error of a missing event loop of
+  asyncio names the reactor and what a coroutine awaits on it.
 - **Blocking code.** `blocking` of `Pyjo.Reactor`, which `Pyjo.App.WSGI`
   calls an application with, runs it with no running loop of asyncio in the
   thread, whatever the reactor, so that Django and a blocking request of
