@@ -52,21 +52,29 @@ with subtest('pyjo-prove'):
 
 with subtest('A test as a service'):
     code = """
-import runpy
+import Pyjo.File
 import Pyjo.IOLoop
 import Pyjo.Metrics
-import Pyjo.Promise
+import Pyjo.Server.Daemon
+import Pyjo.Test.Pyjo
 
 reader = Pyjo.Metrics.Export.MetricReader.new()
 Pyjo.Metrics.singleton.add_reader(reader)
-monitor = runpy.run_path('monitor.py')
-Pyjo.Promise.new(monitor['check'](Pyjo.IOLoop.singleton)).wait()
+app = Pyjo.Test.Pyjo.new(Pyjo.File.path('monitor.py')).app
+app.log.level = 'info'
+
+# The line of the log ends the first run, which starts with the server
+app.log.on('message', lambda *args: Pyjo.IOLoop.stop())
+app.server(Pyjo.Server.Daemon.new(app=app))
+Pyjo.IOLoop.start()
 for scope_metrics in reader.collect().resource_metrics[0].scope_metrics:
     for metric in scope_metrics.metrics:
         for point in metric.data.data_points:
             print(metric.name, *point.attributes.values(), point.value)
 """
-    p = subprocess.run([sys.executable, '-c', code], cwd=tmp.to_str(), env=env, capture_output=True, text=True)
+    p = subprocess.run(
+        [sys.executable, '-c', code], cwd=tmp.to_str(), env=env, capture_output=True, text=True, timeout=60
+    )
     is_ok(p.returncode, 0, 'status') or diag(p.stderr)
     like_ok(p.stdout, r'(?m)^pyjo\.prove\.script\.success t/basic\.py 1$', 'success of the script')
     like_ok(p.stdout, r'(?m)^pyjo\.prove\.test\.duration t/basic\.py Page [\d.e-]+$', 'duration of a step')
