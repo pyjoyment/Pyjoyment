@@ -188,7 +188,7 @@ class Pyjo_Steps[T](Pyjo.Base.object):
         """
         steps = self._steps
         if isinstance(steps, Coroutine):
-            return cast(Generator[Operation, Any, T], steps.__await__())
+            return _drive(cast(Coroutine[Operation, Any, T], steps))
         return steps
 
     def __iter__(self) -> Generator[Operation, Any, T]:
@@ -267,6 +267,28 @@ class Pyjo_Steps[T](Pyjo.Base.object):
 
         step()
         return promise
+
+
+# The steps of a coroutine as a generator, which gives it what is sent and thrown in, instead of its __await__: PyPy 8.1
+# throws into the iterator of __await__ of a coroutine, but not into a generator, with three arguments, in the delegation
+# of await and yield from, which is a DeprecationWarning, raised in the place of the error when warnings are errors;
+# yield from of that iterator here would do the same
+def _drive[T](coro: Coroutine[Operation, Any, T]) -> Generator[Operation, Any, T]:
+    value: Any = None
+    error: BaseException | None = None
+    while True:
+        try:
+            op = coro.send(value) if error is None else coro.throw(error)
+        except StopIteration as e:
+            return cast(T, e.value)
+        value, error = None, None
+        try:
+            value = yield op
+        except GeneratorExit:
+            coro.close()
+            raise
+        except BaseException as e:
+            error = e
 
 
 # The error of an operation, as a Pyjo.Exception with what failed, of the reason of a rejected promise too, which is a
