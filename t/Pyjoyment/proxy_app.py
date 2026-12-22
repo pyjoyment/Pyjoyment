@@ -69,6 +69,14 @@ def res3(c):
     c.write_chunk(b'')
 
 
+# Not in Mojolicious: a stream of events, whose events the proxy passes on
+@r.get('/events')
+def events(c):
+    c.res.headers.content_type = c.param('type')
+    write = c.write_chunk if c.param('chunked') else c.write
+    write(b'data: one\n\n', lambda c: write(b'data: two\n\n', lambda c: c.finish()))
+
+
 @r.get('/res4')
 def res4(c):
     c.res.headers.header('X-Mojo-App', 'Four')
@@ -115,6 +123,11 @@ def proxy3(c):
         c.res.headers.remove('X-Mojo-App')
         c.res.headers.header('X-Mojo-Proxy1', 'just')
         c.res.headers.header('X-Mojo-Proxy2', 'works!')
+
+
+@get('/proxy4')
+def proxy4(c):
+    c.proxy.get_p(url.clone().set(path='/events', query=c.req.url.query.clone()))
 
 
 t = Pyjo.Test.Pyjo.new()
@@ -255,5 +268,13 @@ with subtest('Response modification'):
         .header_is('X-Mojo-Proxy2', 'works!')
         .content_is('Three!')
     )
+
+# Unlike Mojolicious: Mojo loses the events
+with subtest('Streams of events'):
+    for type in 'text/event-stream', 'text/event-stream; charset=utf-8':
+        for chunked in '', '1':
+            path = Pyjo.URL.new('/proxy4').set(query={'type': type, 'chunked': chunked})
+            t.get_ok(path).status_is(200).content_type_is(type).content_is('data: one\n\ndata: two\n\n')
+            t.get_sse_ok(path).sse_ok().sse_text_is('one').sse_ok().sse_text_is('two').sse_finish_ok()
 
 done_testing()

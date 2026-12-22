@@ -797,6 +797,24 @@ with subtest('Parse HTTP 1.1 SSE response with parameters of its Content-Type'):
         res.headers.content_type = type
         ok(not res.content.is_sse, f'"{type}" is not SSE')
 
+# Unlike Mojolicious: the events stay in the body without a subscriber, where Mojo takes them from every stream
+with subtest('Parse HTTP 1.1 SSE response without a subscriber'):
+    for framing, body in (
+        (b'Connection: close', b'data: one\x0a\x0a'),
+        (
+            b'Transfer-Encoding: chunked',
+            b'b\x0d\x0adata: one\x0a\x0a\x0d\x0a0\x0d\x0a\x0d\x0a',
+        ),
+    ):
+        res = Pyjo.Message.Response.new()
+        read = []
+        res.content.on('read', lambda content, chunk, read=read: read.append(chunk))
+        res.parse(b'HTTP/1.1 200 OK\x0d\x0aContent-Type: text/event-stream\x0d\x0a%s\x0d\x0a\x0d\x0a' % framing)
+        ok(res.content.is_sse, 'content is SSE')
+        res.parse(body)
+        is_ok(b''.join(read), b'data: one\x0a\x0a', 'event read')
+        is_ok(res.body, b'data: one\x0a\x0a', 'event in the content')
+
 # Unlike Mojolicious: one byte order mark at the start of a stream of events, which HTML ignores, where Mojo makes it a
 # part of the name of the first field
 with subtest('Parse HTTP 1.1 SSE response with a byte order mark'):
