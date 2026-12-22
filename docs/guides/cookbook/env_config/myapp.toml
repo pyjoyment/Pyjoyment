@@ -1,0 +1,6 @@
+name = "my Pyjoyment application"
+secrets = ["Change this secret"]
+
+[db]
+host = "localhost"
+port = 5432

@@ -313,6 +313,10 @@ with subtest('Environment'):
             with patch.dict(os.environ, {'TEST_VERBOSE': value}):
                 is_ok(Pyjo.GetOpt.new(env_prefix='TEST_').option('verbose').parse([]).verbose, False, f'false {value}')
 
+        # A nested key of Pyjo.Env
+        with patch.dict(os.environ, {'TEST_DB__PORT': '5433'}):
+            is_ok(Pyjo.GetOpt.new(env_prefix='TEST_').option('db__port=i').parse([]).db__port, 5433, 'nested key')
+
         # Targets
         listen = []
         called = []
