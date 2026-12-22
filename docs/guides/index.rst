@@ -389,6 +389,7 @@ This is the class hierarchy of the :mod:`Pyjoyment` distribution.
 
       - :mod:`Pyjoyment.Plugin.EPRenderer`
 
+    - :mod:`Pyjoyment.Plugin.EnvConfig`
     - :mod:`Pyjoyment.Plugin.Health`
     - :mod:`Pyjoyment.Plugin.HeaderCondition`
     - :mod:`Pyjoyment.Plugin.Mount`
@@ -410,6 +411,7 @@ This is the class hierarchy of the :mod:`Pyjoyment` distribution.
   - :mod:`Pyjoyment.Validator.Validation`
 
 - :mod:`Pyjo.Collection`
+- :mod:`Pyjo.Env`
 - :mod:`Pyjo.INI`
 - :mod:`Pyjo.JSON`
 - :mod:`Pyjo.Loader`

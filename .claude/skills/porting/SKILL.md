@@ -109,6 +109,8 @@ the standard library), `Pyjo.TOML` (the dumper of TOML, which the standard libra
 `Pyjoyment.Plugin.INIConfig` (inspired by `Mojolicious::Plugin::NotYAMLConfig`, for the INI
 of `~/.aws/config`, `php.ini` and others), `Pyjo.INI` (the INI of those files, whose
 tests compare it with the parser of botocore),
+`Pyjoyment.Plugin.EnvConfig` and `Pyjo.Env` (the configuration from environment
+variables, with the rules of `env_prefix` of `Pyjo.GetOpt`),
 `Pyjo.JSON.Schema` (JSON Schema 2020-12 from the type hints of Python and
 from a builder inspired by zod, and its validation, written from the
 specification, whose tests compare the schemas with the ones of pydantic and

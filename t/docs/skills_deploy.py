@@ -12,6 +12,8 @@ import re
 import subprocess
 import sys
 
+from unittest.mock import patch
+
 
 # The application of plugins/pyjoyment/skills/deploy/SKILL.md in the file that its first line names, as a coding agent
 # writes it, with its probes, and the generators and the options of the servers that the skill names
@@ -41,6 +43,12 @@ with subtest('Probes'):
     t.get_ok('/livez').status_is(200).content_is('ok')
     t.get_ok('/healthz').status_is(200)
     t.get_ok('/readyz').status_is(200).content_is('ok')
+
+with subtest('Configuration'):
+    with patch.dict(os.environ, {'APP_SECRETS': 's3cret,0ld', 'APP_DB__PORT': '5433'}):
+        t = Pyjo.Test.Pyjo.new(app)
+    is_deeply_ok(t.app.secrets, ['s3cret', '0ld'], 'secrets')
+    is_deeply_ok(t.app.config('db'), {'host': 'localhost', 'port': 5433}, 'nested key with its type')
 
 with subtest('Security headers'):
     t = Pyjo.Test.Pyjo.new(app)

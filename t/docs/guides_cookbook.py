@@ -602,7 +602,8 @@ with subtest('Context variables'):
         for id in 'one', 'two':
             t.get_ok('/timer', {'X-Request-ID': id}).status_is(200).content_is(f'[{id}] Later')
             t.get_ok('/await', {'X-Request-ID': id}).status_is(200).content_is(f'[{id}] [inner] Later')
-        t.get_ok('/timer').status_is(200).content_like(r'^\[[^-].*\] Later$')
+        # The ID of the request can start with "-", which alone is the default of the variable
+        t.get_ok('/timer').status_is(200).content_like(r'^\[[\w-]{12}\] Later$')
 
 with subtest('Timers and subprocesses'):
     with (
@@ -1136,6 +1137,18 @@ with subtest('Adding a configuration file'):
     with cookbook('config/myapp') as t:
         t.get_ok('/').status_is(200).text_is('title', 'my Pyjoyment application')
         t.text_is('body', 'Welcome to my Pyjoyment application')
+
+with subtest('Configuration from the environment'):
+    environ = {'MYAPP_DB__HOST': 'db.local', 'MYAPP_DB__PORT': '5433', 'MYAPP_SECRETS': 's3cret,0ld'}
+    os.environ.update(environ)
+    try:
+        with cookbook('env_config/myapp') as t:
+            t.get_ok('/').status_is(200)
+            t.content_is('my Pyjoyment application, with the database db.local:5433')
+            is_deeply_ok(t.app.secrets, ['s3cret', '0ld'], 'secrets')
+    finally:
+        for name in environ:
+            del os.environ[name]
 
 with subtest('Adding a plugin to your application'):
     sys.path.insert(0, EXAMPLES.child('plugin').to_str())

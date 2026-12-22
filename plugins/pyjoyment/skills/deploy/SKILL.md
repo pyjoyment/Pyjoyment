@@ -17,13 +17,14 @@ manifests of Kubernetes, and the ZIP files of AWS Lambda.
 
 ```python
 # app.py
-import os
-
 from Pyjoyment.Lite import *
 
 
-# The secret of the sessions from the environment of the deployment, not from the code
-app.secrets = [os.environ.get('APP_SECRET', 'Change this secret')]
+# The settings and the secrets of the deployment from its environment, as APP_SECRETS=s3cret and APP_DB__PORT=5433, with
+# the types of the defaults, not from the code; after a plugin of a file, as TOMLConfig, over its values
+app.config(secrets=['Change this secret'], db={'host': 'localhost', 'port': 5432})
+config = plugin('EnvConfig')
+app.secrets = config['secrets']
 
 # /livez and /healthz while the server answers, /readyz once the checks pass, for the probes of an orchestrator
 ready = {'db': True}
@@ -339,6 +340,11 @@ PYJO_LISTEN='fcgi://127.0.0.1:9000' python app.py daemon    # FastCGI behind ngi
   worker that stops; `prefork` restarts its workers.
 - `app.secrets` committed with the code signs the cookies of every
   deployment: take it from the environment or the configuration.
+- `plugin('EnvConfig')` takes the prefix of the moniker, `MY_APP_` of
+  `my_app.py`, and `__` for a nested key; a key without a default is a string,
+  unless `options=['timeout=i', 'hosts=s@']` types it. In Kubernetes, a service
+  named as the application sets `MY_APP_PORT=tcp://...` in its pods, unless
+  the pod has `enableServiceLinks: false`, as the generated manifests do.
 - `/readyz` with the checks of a database in the liveness probe restarts the
   containers when the database is down: liveness is `/livez`.
 - The `timeout` of `Health` bounds a check that returns a promise or a

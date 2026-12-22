@@ -196,6 +196,8 @@ done_testing()
   registers by its name.
 - `self.plugin('YAMLConfig')` reads `my_app.yml`, and `my_app.production.yml`
   in the mode `production`; `TOMLConfig`, `INIConfig` and `JSONConfig` read the others.
+  `self.plugin('EnvConfig')` after it takes the environment over the file,
+  as `MY_APP_TOKEN` of `token` and `MY_APP_DB__HOST` of `host` in `db`.
 - A name of a route is the string after its pattern, as `'note'`, which
   `url_for` and `link_to` take with the values of its placeholders.
 

@@ -3027,6 +3027,50 @@ Alternatively you can also use configuration files in the JSON format with
 :mod:`Pyjoyment.Plugin.TOMLConfig` or in INI with
 :mod:`Pyjoyment.Plugin.INIConfig`.
 
+Configuration from the environment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In a container, the settings of a deployment and its secrets are environment
+variables, as those of a ``Secret`` of Kubernetes, over the defaults of the
+configuration file of the image. :mod:`Pyjoyment.Plugin.EnvConfig` merges the
+variables of the prefix of the application into its configuration, with
+``__`` for a nested key.
+
+.. literalinclude:: cookbook/env_config/myapp.toml
+    :language: toml
+    :caption: myapp.toml
+
+.. literalinclude:: cookbook/env_config/myapp.py
+    :language: python
+    :caption: myapp.py
+
+.. code-block:: console
+
+    $ MYAPP_DB__HOST=db.local MYAPP_SECRETS=s3cret,0ld python myapp.py get /
+    my Pyjoyment application, with the database db.local:5432
+
+A variable has the type of the value that it replaces, so ``MYAPP_DB__PORT``
+is a number and ``MYAPP_SECRETS`` a list, and one that is not valid is left out
+with a warning. A key that is not in the file is a string, unless ``options``
+of the plugin types it, as the specification ``timeout=i`` of an option of a
+command.
+
+.. code-block:: yaml
+
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: myapp
+          image: myapp_image
+          envFrom:
+            - secretRef:
+                name: myapp
+
+``enableServiceLinks: false`` keeps Kubernetes from setting variables of its
+own for each service of the namespace, as ``MYAPP_PORT=tcp://10.0.0.1:80`` of a
+service ``myapp``, which has the prefix of the application. The manifests of
+:mod:`Pyjoyment.Command.Author.generate.kubernetes` have it.
+
 Adding a plugin to your application
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
