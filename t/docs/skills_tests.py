@@ -31,7 +31,7 @@ for code in Skills.blocks('tests'):
     files[name] = code
 is_deeply_ok(
     sorted(files),
-    ['app.py', 't/basic.py', 'tests/conftest.py', 'tests/test_app.py', 'tests/test_existing.py'],
+    ['app.py', 'monitor.py', 't/basic.py', 'tests/conftest.py', 'tests/test_app.py', 'tests/test_existing.py'],
     'files of the project',
 )
 
@@ -49,6 +49,36 @@ with subtest('pyjo-prove'):
     stdout, status = run('-m', 'Pyjo.Prove', '-l', '-r', '--skip-pattern', 'basic', 't')
     is_ok(status, 0, 'passed with a script skipped')
     like_ok(stdout, r't/basic\.py \.+ skipped: --skip-pattern basic', 'skipped script')
+
+with subtest('A test as a service'):
+    code = """
+import Pyjo.File
+import Pyjo.IOLoop
+import Pyjo.Metrics
+import Pyjo.Server.Daemon
+import Pyjo.Test.Pyjo
+
+reader = Pyjo.Metrics.Export.MetricReader.new()
+Pyjo.Metrics.singleton.add_reader(reader)
+app = Pyjo.Test.Pyjo.new(Pyjo.File.path('monitor.py')).app
+app.log.level = 'info'
+
+# The line of the log ends the first run, which starts with the server
+app.log.on('message', lambda *args: Pyjo.IOLoop.stop())
+app.server(Pyjo.Server.Daemon.new(app=app))
+Pyjo.IOLoop.start()
+for scope_metrics in reader.collect().resource_metrics[0].scope_metrics:
+    for metric in scope_metrics.metrics:
+        for point in metric.data.data_points:
+            print(metric.name, *point.attributes.values(), point.value)
+"""
+    p = subprocess.run(
+        [sys.executable, '-c', code], cwd=tmp.to_str(), env=env, capture_output=True, text=True, timeout=60
+    )
+    is_ok(p.returncode, 0, 'status') or diag(p.stderr)
+    like_ok(p.stdout, r'(?m)^pyjo\.prove\.script\.success t/basic\.py 1$', 'success of the script')
+    like_ok(p.stdout, r'(?m)^pyjo\.prove\.test\.duration t/basic\.py Page [\d.e-]+$', 'duration of a step')
+    like_ok(p.stderr, r'(?m)\[info\] t/basic\.py passed in \d+\.\d{3}s$', 'log')
 
 with subtest('The script without the harness'):
     stdout, status = run('t/basic.py')

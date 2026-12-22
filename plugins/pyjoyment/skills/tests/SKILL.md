@@ -164,6 +164,48 @@ class TestApp(unittest.TestCase):
   method of `unittest.TestCase`, not of `IsolatedAsyncioTestCase`, whose
   running event loop it cannot wait in.
 
+## A test as a service
+
+A test script that requests a live service, with a subtest for each step, is
+a check of monitoring that an application runs with a timer, in a process of
+its own, and the results of the last run are gauges of `app.metrics`, as
+`pyjo.prove.script.success` and `pyjo.prove.test.duration`, once the plugin of
+an exporter reads them.
+
+```python
+# monitor.py
+import Pyjo.Prove
+
+from Pyjoyment.Lite import *
+
+import os
+import sys
+
+
+async def check(loop):
+    result = await Pyjo.Prove.run_script_p(
+        't/basic.py', [sys.executable], dict(os.environ), ioloop=loop, metrics=app.metrics, timeout=50
+    )
+    log = app.log.info if result.passed else app.log.error
+    log(f'{result.path} {"passed" if result.passed else "failed"} in {result.time:.3f}s')
+
+
+@hook('before_server_start')
+def start(server, app):
+    server.ioloop.next_tick(check)
+    server.ioloop.recurring(60, check)
+
+
+app.start()
+```
+
+- Not `Pyjo.Prove.run_script` in an action or a timer, which blocks the event
+  loop, nor the assertions of `Pyjo.Test` in the application itself, whose
+  state is the one of the process.
+- `timeout` is shorter than the interval, so that two runs do not overlap.
+- The user agent of `Pyjo.Test.Pyjo` does not verify certificates: a scenario
+  of a live service sets `t.ua = Pyjo.UserAgent.new()`.
+
 ## Commands
 
 ```sh
@@ -210,6 +252,7 @@ PYTHONDEVMODE=1 pyjo-prove -l -r t   # and the ResourceWarning of what a test le
 ## Documentation
 
 - Testing: https://pyjoyment.readthedocs.io/en/stable/guides/testing.html
+- Cookbook, test as a service: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#test-as-a-service
 - Pyjo.Test.Pyjo: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Test_Pyjo.html
 - Pyjo.Test: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Test.html
 - The plugin of pytest: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Test_pytest_plugin.html

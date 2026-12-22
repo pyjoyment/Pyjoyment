@@ -3,6 +3,7 @@ import Pyjo.File
 import Pyjo.IOLoop
 import Pyjo.IOLoop.Server
 import Pyjo.JSON
+import Pyjo.Metrics
 import Pyjo.Promise
 import Pyjo.Reactor.Asyncio
 import Pyjo.Server
@@ -28,6 +29,8 @@ import sys
 import tempfile
 import wsgiref.util
 import wsgiref.validate
+
+from unittest import mock
 
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', '..')
@@ -295,6 +298,46 @@ with subtest('Metrics'):
         routes = {p['attributes'].get('http.route') for p in metrics['http.server.request.duration']}
         is_deeply_ok(sorted(routes), ['/orders'], 'requests of the server, by their route')
         sandbox('metrics').reader.shutdown()
+
+with subtest('Test as a service'):
+    # The shop that the scenario requests, in the event loop of the test, which the scenario of its own process does not
+    # block, and whose payments stop
+    shop = Pyjoyment.new()
+    shop.log.level = 'fatal'
+    paid = [True]
+    shop.routes.get('/readyz').to(cb=lambda c: c.render(text='ok'))
+    shop.routes.post('/orders').to(cb=lambda c: c.render(json={'paid': paid[0]}, status=201))
+    daemon = Pyjo.Server.Daemon.new(app=shop, listen=['http://127.0.0.1'], silent=True).start()
+    # The scenario runs in its directory, where the relative path of -l of the harness does not find Pyjoyment
+    env = {'PYTHONPATH': os.path.abspath(ROOT), 'SHOP_URL': f'http://127.0.0.1:{daemon.ports()[0]}'}
+    with mock.patch.dict(os.environ, env):
+        with cookbook('monitoring') as t:
+            reader = Pyjo.Metrics.Export.MetricReader.new()
+            t.app.metrics = Pyjo.Metrics.new().add_reader(reader)
+
+            def checked():
+                with t.app.log.capture('info') as lines:
+                    Pyjo.Promise.new(sandbox('monitoring').check(Pyjo.IOLoop.singleton)).wait()
+                metrics = {
+                    metric.name: {p.attributes.get('test'): p.value for p in metric.data.data_points}
+                    for scope_metrics in reader.collect().resource_metrics[0].scope_metrics
+                    for metric in scope_metrics.metrics
+                }
+                return ''.join(lines), metrics
+
+            lines, metrics = checked()
+            like_ok(lines, r'(?m)\[info\] .*scenario\.py: ready ok \d+\.\d{3}s$', 'first step')
+            like_ok(lines, r'(?m)\[info\] .*scenario\.py: order ok \d+\.\d{3}s$', 'second step')
+            is_deeply_ok(metrics['pyjo.prove.script.success'], {None: 1}, 'the scenario passed')
+            is_deeply_ok(metrics['pyjo.prove.test.success'], {'ready': 1, 'order': 1}, 'the steps')
+
+            paid[0] = False
+            lines, metrics = checked()
+            like_ok(lines, r'(?m)\[error\] .*scenario\.py: order failed \d+\.\d{3}s$', 'step that failed')
+            like_ok(lines, r"#\s+Failed test 'order'", 'diagnostics')
+            is_deeply_ok(metrics['pyjo.prove.script.success'], {None: 0}, 'the scenario failed')
+            is_deeply_ok(metrics['pyjo.prove.test.success'], {'ready': 1, 'order': 0}, 'the step that failed')
+    daemon.stop()
 
 with subtest('Access log'):
 

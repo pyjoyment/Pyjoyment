@@ -1,4 +1,5 @@
 import Pyjo.IOLoop
+import Pyjo.Metrics
 import Pyjo.Test.Pyjo
 
 from Pyjo.File import curfile
@@ -12,6 +13,9 @@ import tempfile
 
 ROOT = curfile().dirname().dirname().dirname().dirname()
 EXAMPLE = ROOT.child('examples', 'test_service')
+
+# The scenario runs in its directory, where the relative path of -l of the harness does not find Pyjoyment
+os.environ['PYTHONPATH'] = ROOT.to_abs().to_str()
 
 # A scenario waits for the file of TEST_SERVICE_GATE, which the test creates once it has requested the page before the
 # first run: the request runs the event loop of the singleton, which the end of the run stops, so a run that ended
@@ -79,6 +83,8 @@ with tempfile.TemporaryDirectory() as dir:
         Pyjo.File.path(dir, name).spew(GATE + source, 'UTF-8')
 
     with subtest('A scenario that passes'):
+        reader = Pyjo.Metrics.Export.MetricReader.new()
+        Pyjo.Metrics.singleton.add_reader(reader)
         t, lines = service(os.path.join(dir, 'passing.py'))
         like_ok(lines[0], r'^\[info\] scenario=passing\.py step="first" ok=1 duration=\d+\.\d{3}$', 'first step')
         like_ok(lines[1], r'^\[info\] scenario=passing\.py step="second" ok=1 duration=\d+\.\d{3}$', 'second step')
@@ -88,6 +94,17 @@ with tempfile.TemporaryDirectory() as dir:
         t.json_is('/steps/0/name', 'first').json_is('/steps/1/name', 'second').json_is('/steps/1/ok', True)
         t.json_is('/errors', [])
         t.get_ok('/readyz').status_is(200)
+
+        # The name of the script, not its path, which is another one in each deployment
+        points = [
+            (metric.name, point.attributes['script'], point.value)
+            for scope_metrics in reader.collect().resource_metrics[0].scope_metrics
+            if scope_metrics.scope.name == 'Pyjo.Prove'
+            for metric in scope_metrics.metrics
+            for point in metric.data.data_points
+        ]
+        in_ok(points, ('pyjo.prove.script.success', 'passing.py', 1), 'metrics')
+        reader.shutdown()
 
     with subtest('A scenario that fails'):
         t, lines = service(os.path.join(dir, 'failing.py'))
