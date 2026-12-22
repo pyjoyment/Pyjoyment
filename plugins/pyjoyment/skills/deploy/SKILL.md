@@ -195,6 +195,14 @@ or `with histogram.time({'step': 'pay'}):`, and
   exporter that pushes has a reader without it, and gives each worker with an
   instance of the service of its own.
 
+- A test script of `Pyjo.Test` with a subtest for each step is a synthetic
+  check of a live service: a timer runs it with
+  `await Pyjo.Prove.run_script_p(...)`, as the skill `tests` shows, and its
+  results are the gauges `pyjo.prove.script.success` and
+  `pyjo.prove.test.success` of `app.metrics`. Run it with `daemon` in one
+  replica, as each worker would run it, and alert also on
+  `pyjo.prove.script.last_run.timestamp` that is old.
+
 ## Security headers
 
 `plugin('SecurityHeaders')` adds to every response, of the routes, the static
@@ -377,5 +385,6 @@ PYJO_LISTEN='fcgi://127.0.0.1:9000' python app.py daemon    # FastCGI behind ngi
 - Rendering, precompressed static files: https://pyjoyment.readthedocs.io/en/stable/guides/rendering.html#precompressed-static-files
 - Cookbook, metrics: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#metrics
 - Pyjo.Metrics: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Metrics.html
+- Cookbook, test as a service: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#test-as-a-service
 - Cookbook, security headers: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#security-headers
 - Pyjoyment.Plugin.SecurityHeaders: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Plugin_SecurityHeaders.html

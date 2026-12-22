@@ -1,6 +1,7 @@
 import Pyjo.File
 import Pyjo.IOLoop
 import Pyjo.Log
+import Pyjo.Prove
 import Pyjo.Test.Pyjo
 import Pyjoyment.Plugin.SecurityHeaders
 
@@ -80,7 +81,8 @@ with subtest('Metrics'):
     section = re.search(r'^## Metrics\n(.*?)^## ', skill, re.M | re.S)[1]
     # The metrics that the section names are the ones of the instrumentation of the toolkit
     for name in re.findall(r'`((?:http|pyjo)\.[a-z_.]+)`', section):
-        like_ok(Pyjo.Metrics.__doc__, rf'``{re.escape(name)}``', f'metric {name}')
+        doc = Pyjo.Prove.__doc__ if name.startswith('pyjo.prove.') else Pyjo.Metrics.__doc__
+        like_ok(doc, rf'``{re.escape(name)}``', f'metric {name}')
     # The instruments of the section record to app.metrics, with a reader
     t = Pyjo.Test.Pyjo.new(app)
     t.app.metrics = metrics = Pyjo.Metrics.new()

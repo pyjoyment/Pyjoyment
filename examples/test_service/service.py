@@ -28,14 +28,23 @@ async def run(loop):
     running = True
     try:
         result = await Pyjo.Prove.run_script_p(
-            SCENARIO, [sys.executable], dict(os.environ), ioloop=loop, capture_stderr=True, timeout=INTERVAL
+            os.path.basename(SCENARIO),
+            [sys.executable],
+            dict(os.environ),
+            cwd=os.path.dirname(os.path.abspath(SCENARIO)),
+            ioloop=loop,
+            capture_stderr=True,
+            metrics=app.metrics,
+            timeout=INTERVAL,
         )
     finally:
         running = False
 
+    # The results are in app.metrics too, for the plugin of an exporter, as plugin('Prometheus') of Pyjo-Prometheus
+
     # A line of the log for each step, which a metric of the logs, as of Loki or CloudWatch, reads, and the failed
     # assertions of a step that failed, with the diagnostics that Pyjo.Test writes
-    name = os.path.basename(SCENARIO)
+    name = result.path
     for point in result.points:
         if not point.failed:
             app.log.info(f'scenario={name} step="{point.name}" ok=1 duration={point.time:.3f}')

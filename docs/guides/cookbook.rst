@@ -930,6 +930,54 @@ metrics with an instance of the service of its own. A cluster that scales the
 containers, with ``daemon`` in each of them, needs neither, as each container
 is an instance.
 
+Test as a service
+~~~~~~~~~~~~~~~~~
+
+A probe tells that a service answers, not that it works: an order that takes
+a login, a payment and a confirmation is a scenario of several requests with
+assertions, which is a test. Such a test script of :mod:`Pyjo.Test`, with a
+subtest for each step, checks the live service again and again, and it is the
+same script that ``pyjo-prove`` runs on a workstation and in CI.
+
+.. literalinclude:: cookbook/scenario.py
+    :language: python
+    :caption: scenario.py
+
+An application runs it with a timer and :func:`Pyjo.Prove.run_script_p`, in a
+process of its own, as :mod:`Pyjo.Test` keeps the tests of its process, without
+blocking the event loop.
+
+.. literalinclude:: cookbook/monitoring.py
+    :language: python
+    :caption: monitoring.py
+
+.. code-block:: console
+
+    $ SHOP_URL=https://shop.example.com python monitoring.py daemon -l 'http://*:8080'
+    ...
+    [info] scenario.py: ready ok 0.183s
+    [error] scenario.py: order failed 0.412s
+    ...
+
+The results are gauges of :mod:`Pyjo.Metrics` once an exporter reads them, as
+:mod:`Pyjo.Prove` lists them: ``pyjo.prove.script.success`` with the attribute
+``script``, and ``pyjo.prove.test.success`` and ``pyjo.prove.test.duration`` with
+``test``, the name of the step, too. With ``plugin('Prometheus')``, an alert
+watches the scenario, and that it is still run, as a gauge keeps its last value:
+
+.. code-block:: yaml
+
+    - alert: ShopScenarioFails
+      expr: pyjo_prove_script_success{script="scenario.py"} == 0
+      for: 3m
+    - alert: ShopScenarioDoesNotRun
+      expr: time() - pyjo_prove_script_last_run_timestamp_seconds{script="scenario.py"} > 300
+
+The timer runs in every worker of a server, so the service runs with
+``daemon``, in one replica, and its timer, rather than the scrape, sets how often
+the scenario runs. A scenario that writes, as the order above, does it in the
+live service, with an account and a product of its own that a report leaves out.
+
 Access log
 ~~~~~~~~~~
 
