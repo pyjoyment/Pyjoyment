@@ -194,7 +194,10 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
     # collector calls before the finalizers of the objects that it frees, as the loop warns when it is freed before the
     # reactor closes it, as among the objects that a free-threaded Python frees only when the garbage collector runs
     def _own_loop(self) -> asyncio.AbstractEventLoop:
-        loop = self._own = _new_event_loop()
+        loop = self._own = self.new_loop()
+        # asyncio has no variable of its own for the threshold of a slow callback
+        if duration := os.environ.get('PYJO_ASYNCIO_SLOW_CALLBACK'):
+            loop.slow_callback_duration = float(duration)
         _OWN.add(loop)
         self._finalizer = weakref.finalize(self, _close, loop)
         _register()
@@ -440,6 +443,26 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
             except RuntimeError:
                 return False
         return self.loop.is_running()
+
+    # Not in Mojolicious: a loop of its own, which a reactor on another event loop of asyncio, as uvloop, replaces
+    def new_loop(self) -> asyncio.AbstractEventLoop:
+        """::
+
+            loop = reactor.new_loop()
+
+        Make a new event loop, which the reactor takes for one of its own when
+        it is given none and none is running, and in the child of a fork, and
+        closes with :meth:`close`, or at the end of the program. Meant to be
+        overloaded in a subclass that runs another event loop of
+        :mod:`asyncio`, which has to have ``add_reader`` and ``add_writer``. ::
+
+            # A reactor on another selector
+            class MyReactor(Pyjo.Reactor.Asyncio.object):
+                def new_loop(self):
+                    return asyncio.SelectorEventLoop(selectors.SelectSelector())
+        """
+        # The default of asyncio on Windows is the ProactorEventLoop, which has no add_reader and add_writer
+        return asyncio.SelectorEventLoop() if sys.platform == 'win32' else asyncio.new_event_loop()
 
     def next_tick(self, cb: TimerCallback) -> None:
         """::
@@ -832,16 +855,6 @@ class _Steps:
     def _stepped(self) -> None:
         if (step := self._step()) is not None:
             step()
-
-
-# Not in Mojolicious: a loop of its own is a SelectorEventLoop on Windows, where the default of asyncio is the
-# ProactorEventLoop, which has no add_reader and add_writer, with the threshold of a slow callback of
-# PYJO_ASYNCIO_SLOW_CALLBACK, as asyncio has no variable of its own for it
-def _new_event_loop() -> asyncio.AbstractEventLoop:
-    loop = asyncio.SelectorEventLoop() if sys.platform == 'win32' else asyncio.new_event_loop()
-    if duration := os.environ.get('PYJO_ASYNCIO_SLOW_CALLBACK'):
-        loop.slow_callback_duration = float(duration)
-    return loop
 
 
 # Not in Mojolicious: the event loops that the reactors make for themselves, which are closed at the exit of the

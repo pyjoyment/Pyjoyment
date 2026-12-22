@@ -81,8 +81,8 @@ have them. ::
     import selectors
 
     class Pyjo_Reactor_MyLoop(Pyjo.Reactor.Asyncio.object):
-        def __init__(self, loop=None):
-            super().__init__(loop=loop or asyncio.SelectorEventLoop(selectors.SelectSelector()))
+        def new_loop(self):
+            return asyncio.SelectorEventLoop(selectors.SelectSelector())
 
     new = Pyjo_Reactor_MyLoop.new
     object = Pyjo_Reactor_MyLoop
@@ -301,6 +301,35 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
         finally:
             asyncio.events._set_running_loop(loop)
 
+    # Not in Mojolicious: Perl has no event loop of the language that its libraries could need
+    def coroutine_error(self, error: BaseException, hint: str | None = None) -> BaseException:
+        """::
+
+            error = reactor.coroutine_error(error)
+            error = reactor.coroutine_error(error, 'let it await trio.sleep in place of asyncio.sleep')
+
+        The exception to reject a coroutine with that raised ``error``: a
+        :class:`RuntimeError` that names the module of the reactor, as
+        ``PYJO_REACTOR`` takes it, with ``error`` as its cause, for the error of
+        :mod:`asyncio`, or of anyio, that no event loop of asyncio runs, and
+        any other ``error`` as it is. The hint says what to do instead, and
+        points to :mod:`Pyjo.Reactor.Asyncio` and the promises of Pyjoyment by
+        default. :meth:`run_coroutine` of the base class calls it, and so does
+        a reactor of another event loop than the one of asyncio that overrides
+        it, with a hint that names what a coroutine awaits there.
+        """
+        # The error of a coroutine that awaits another one has the hint already
+        if '_asyncio_hint' in vars(error) or not _needs_asyncio(error):
+            return error
+        # The frames of the error of asyncio, as Pyjo.Exception takes those of the exception itself
+        wrapped = RuntimeError(
+            f'{type(self).__module__} runs no event loop of asyncio, which the coroutine needs ({error}): '
+            + (_ASYNCIO_HINT if hint is None else hint)
+        ).with_traceback(error.__traceback__)
+        wrapped.__cause__ = error
+        vars(wrapped)['_asyncio_hint'] = True
+        return wrapped
+
     # Not in Mojolicious: how a coroutine runs as a promise, as Mojo's async sub
     def run_coroutine(
         self, coro: Coroutine[Any, Any, Any], resolve: Callable[[Any], Anything], reject: Callable[[Any], Anything]
@@ -361,16 +390,7 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
                 return
             except (Exception, CancelledError) as e:
                 coroutines.discard(coro)
-                if _needs_asyncio(e):
-                    # The frames of the error of asyncio, as Pyjo.Exception takes those of the exception itself
-                    hint = RuntimeError(
-                        f'{type(self).__module__} runs no event loop of asyncio, which the coroutine needs ({e}): '
-                        + _ASYNCIO_HINT
-                    ).with_traceback(e.__traceback__)
-                    hint.__cause__ = e
-                    reject(hint)
-                else:
-                    reject(e)
+                reject(self.coroutine_error(e))
                 return
             then = getattr(waiting, 'then', None)
             if not callable(then):
@@ -701,7 +721,6 @@ _ASYNCIO_HINT = (
 _ASYNCIO_PACKAGES = frozenset(('asyncio', 'anyio', 'sniffio'))
 
 
-# Not in Mojolicious: Perl has no event loop of the language that its libraries could need
 def _needs_asyncio(error: BaseException) -> bool:
     # A RuntimeError of no running loop, or the AttributeError of the primitives of asyncio.locks and asyncio.Queue
     # on the loop that is None, raised in a frame of these packages while no loop of asyncio runs, so that an error of

@@ -558,6 +558,27 @@ with subtest('Coroutine that needs the event loop of asyncio'):
 
     is_ok(str(run(application())), 'no running event loop of the application', 'error of the application')
 
+    # A reactor with run_coroutine of its own gives a hint of its own
+    async def error_of(coro):
+        try:
+            await coro
+        except Exception as e:
+            return e
+
+    error = run(error_of(sleep()))
+    wrapped = reactor.coroutine_error(error, 'await trio.sleep')
+    isa_ok(wrapped, RuntimeError, 'wrapped error')
+    is_ok(
+        str(wrapped),
+        'Pyjo.Reactor.Poll runs no event loop of asyncio, which the coroutine needs (no running event loop): '
+        'await trio.sleep',
+        'hint of its own',
+    )
+    is_ok(wrapped.__cause__, error, 'its cause')
+    is_ok(reactor.coroutine_error(wrapped), wrapped, 'an error that has the hint is left as it is')
+    error = run(error_of(application()))
+    is_ok(reactor.coroutine_error(error, 'await trio.sleep'), error, 'the error of the application is left as it is')
+
     async def queue_empty():
         return asyncio.Queue().get_nowait()
 

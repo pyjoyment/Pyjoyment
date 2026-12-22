@@ -1,7 +1,10 @@
+import Pyjo.IOLoop
+import Pyjo.Promise
 import Pyjo.Reactor.Poll
 
 from Pyjo.Test import *
 
+import asyncio
 import socket
 
 from unittest.mock import patch
@@ -52,5 +55,20 @@ with subtest('select in the place of poll'), patch.object(Pyjo.Reactor.Poll, '_p
     reactor.start()
     is_deeply_ok(got, [False], 'closed handle')
     b.close()
+
+# The error of a coroutine that needs the event loop of asyncio passes through the coroutines that await it as it is
+with subtest('Nested coroutines that need the event loop of asyncio'):
+    loop = Pyjo.IOLoop.new(reactor=Pyjo.Reactor.Poll.new())
+
+    async def inner():
+        await asyncio.sleep(0.01)
+
+    async def outer():
+        await Pyjo.Promise.new().set(ioloop=loop).resolve().then(lambda *values: inner())
+
+    got = []
+    Pyjo.Promise.new().set(ioloop=loop).resolve().then(lambda *values: outer()).catch(got.append).wait()
+    is_ok(str(got[0]).count('runs no event loop'), 1, 'one hint')
+    is_ok(str(got[0].__cause__), 'no running event loop', 'error of asyncio as cause')
 
 done_testing()

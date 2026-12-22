@@ -367,6 +367,71 @@ print('done')
         is_ok(process.stdout, 'done\n', 'the parent goes on')
         is_ok(process.stderr, '', 'neither the exit of the child nor its garbage collector closes them')
 
+# As the reactors on uvloop and Winloop, which have an event loop of asyncio of their own
+with subtest('Event loop of a subclass'):
+
+    class Loop(asyncio.SelectorEventLoop):
+        pass
+
+    class Reactor(Pyjo.Reactor.Asyncio.object):
+        made = 0
+
+        def new_loop(self):
+            self.made += 1
+            return Loop()
+
+    duration = os.environ.get('PYJO_ASYNCIO_SLOW_CALLBACK')
+    os.environ['PYJO_ASYNCIO_SLOW_CALLBACK'] = '5'
+    try:
+        with Reactor.new() as reactor:
+            is_ok(reactor.made, 0, 'no loop before it is needed')
+            loop = reactor.loop
+            isa_ok(loop, Loop, 'loop of its own')
+            is_ok(loop.slow_callback_duration, 5.0, 'PYJO_ASYNCIO_SLOW_CALLBACK')
+            got = []
+            reactor.timer(0, lambda reactor: got.append(asyncio.get_running_loop() is loop))
+            reactor.start()
+            is_deeply_ok(got, [True], 'runs')
+            is_ok(reactor.made, 1, 'one loop')
+        ok(loop.is_closed(), 'closed with the reactor')
+
+        given = asyncio.new_event_loop()
+        with Reactor.new(loop=given) as reactor:
+            is_ok(reactor.loop, given, 'the loop that it is given')
+            is_ok(reactor.made, 0, 'no loop of its own')
+        given.close()
+    finally:
+        if duration is None:
+            del os.environ['PYJO_ASYNCIO_SLOW_CALLBACK']
+        else:
+            os.environ['PYJO_ASYNCIO_SLOW_CALLBACK'] = duration
+
+    if not hasattr(os, 'fork'):
+        skip('no os.fork', 1)
+    else:
+        script = """
+import asyncio, os, sys
+import Pyjo.Reactor.Asyncio
+
+class Loop(asyncio.SelectorEventLoop):
+    pass
+
+class Reactor(Pyjo.Reactor.Asyncio.object):
+    def new_loop(self):
+        return Loop()
+
+reactor = Reactor.new()
+loop = reactor.loop
+pid = os.fork()
+if not pid:
+    os._exit(0 if type(reactor.loop) is Loop and reactor.loop is not loop else 1)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+        root = os.path.join(os.path.dirname(__file__), '..', '..')
+        env = {**os.environ, 'PYTHONPATH': root}
+        process = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=30)
+        is_ok((process.returncode, process.stderr), (0, ''), 'a new one in the child of a fork, closed at the exit')
+
 with subtest('The threshold of a slow callback of a loop of its own'):
     duration = os.environ.pop('PYJO_ASYNCIO_SLOW_CALLBACK', None)
     try:
