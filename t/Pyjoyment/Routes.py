@@ -1,9 +1,12 @@
+import Pyjo.Transaction.HTTP
+import Pyjoyment
 import Pyjoyment.Controller
 import Pyjoyment.Routes
 import Pyjoyment.Routes.Match
 
 from Pyjo.Test import *
 
+import itertools
 import re
 
 
@@ -263,6 +266,63 @@ def _():
         re.compile(r'Condition "unknown" does not exist'),
         'right error',
     )
+
+
+# Not in Mojolicious: the condition management does not disable the cache, whose keys tell its requests apart, in any
+# order of the requests through a listen socket of management (True), through another one (False) and on a server without
+# them (None)
+@subtest('Cache with the condition management')
+def _():
+    expected = {
+        '/': (False, True, True),
+        '/managed': (True, False, True),
+        '/managed/nested': (True, False, True),
+        '/only': (True, False, False),
+        '/unmanaged': (False, True, True),
+    }
+
+    def application():
+        app = Pyjoyment.new()
+        app.log.level = 'fatal'
+        r = app.routes
+        r.get('/', lambda c: None)
+        r.get('/managed').requires(management=True).to(cb=lambda c: None)
+        r.any('/managed').requires(management=True).get('/nested', lambda c: None)
+        r.get('/only').requires(management='only').to(cb=lambda c: None)
+        r.get('/unmanaged').requires(management=False).to(cb=lambda c: None)
+        return app
+
+    def matched(app, path, management):
+        tx = Pyjo.Transaction.HTTP.new(management=management)
+        tx.req.method = 'GET'
+        tx.req.url.path = path
+        c = app.build_controller(tx)
+        app.routes.match(c)
+        return c.match.endpoint is not None
+
+    values = True, False, None
+    for order in itertools.permutations(values):
+        app = application()
+        for path, answers in expected.items():
+            for _ in range(2):
+                found = {management: matched(app, path, management) for management in order}
+                is_deeply_ok(tuple(found[management] for management in values), answers, f'{path} in order {order}')
+        is_ok(len(app.routes.cache), sum(map(sum, expected.values())), 'each match cached')
+
+    # A condition of the application with this name, which may take anything of a request
+    app = application()
+    app.routes.add_condition('management', lambda route, c, captures, value: c.req.method == 'GET' and allowed)
+    allowed = True
+    ok(matched(app, '/managed', None), 'condition of the application')
+    allowed = False
+    ok(not matched(app, '/managed', None), 'not from the cache')
+    is_ok(len(app.routes.cache), 0, 'nothing cached')
+
+    # Any other condition
+    app = application()
+    app.routes.get('/other').requires(host='example.com').to(cb=lambda c: None)
+    ok(matched(app, '/managed', None), 'matched')
+    is_ok(len(app.routes.cache), 0, 'cache disabled')
 
 
 with subtest('Make sure stash stays clean'):

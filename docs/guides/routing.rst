@@ -905,6 +905,8 @@ allow even more powerful route constructs.
 
 Just be aware that conditions are too complex for the routing cache, which
 normally speeds up recurring requests, and can therefore reduce performance.
+The condition ``management`` of the routes of the operation, as the metrics,
+is the exception, which the routing cache knows.
 
 Hooks
 ~~~~~

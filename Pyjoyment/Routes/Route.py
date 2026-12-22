@@ -556,7 +556,7 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
 
         Activate conditions for this route. Note that this automatically
         disables the routing cache, since conditions are too complex for
-        caching. ::
+        caching, but the one of ``management``, which the cache knows. ::
 
             # Route with condition and destination
             r.get('/foo').requires(host=re.compile(r'mojolicious\\.org')).to('foo#bar')
@@ -567,7 +567,10 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
         if not (requires := args[0] if args else list(conditions.items())):
             return self
         self._requires = requires
-        self.root.cache.max_keys = 0
+        # Unlike Mojolicious: not for management, which is in the keys of the cache, as one route of the metrics or of a
+        # probe would disable the cache of the whole application
+        if any(name != 'management' for name, _ in requires):
+            self.root.cache.max_keys = 0
 
         return self
 

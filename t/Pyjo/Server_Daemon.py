@@ -557,6 +557,14 @@ with subtest('Management port'):
         is_ok(get(f'http://127.0.0.1:{port}/'), (200, 'application None'), 'application without a management port')
         is_ok(get(f'http://127.0.0.1:{port}/metrics'), (200, 'metrics None'), 'metrics without a management port')
         is_ok(get(f'http://127.0.0.1:{port}/only')[0], 404, 'only without a management port')
+        ok(managed.routes.cache.get('0:3:GET:/metrics'), 'route of management cached')
+
+    # The routes that the server without a management port has cached, on one with it
+    with Pyjo.Server.Daemon.new(app=managed, listen=listen[:2], silent=True) as daemon:
+        application, management = daemon.start().ports()
+        is_ok(get(f'http://127.0.0.1:{application}/metrics')[0], 404, 'no metrics on the port of the application')
+        is_ok(get(f'http://127.0.0.1:{management}/metrics'), (200, 'metrics True'), 'metrics on the management port')
+        is_ok(get(f'http://127.0.0.1:{management}/')[0], 404, 'no application on the management port')
 
     # The routing cache of an application without routes of management, which a route of the application that it keeps
     # does not answer on the management port from
@@ -566,7 +574,7 @@ with subtest('Management port'):
     with Pyjo.Server.Daemon.new(app=plain, listen=listen[:2], silent=True) as daemon:
         application, management = daemon.start().ports()
         is_ok(get(f'http://127.0.0.1:{application}/'), (200, 'application'), 'application')
-        ok(plain.routes.cache.get('0:3:GET:/'), 'route cached')
+        ok(plain.routes.cache.get('application:0:3:GET:/'), 'route cached')
         is_ok(get(f'http://127.0.0.1:{management}/')[0], 404, 'not from the cache on the management port')
 
 with subtest('No TLS support'):
