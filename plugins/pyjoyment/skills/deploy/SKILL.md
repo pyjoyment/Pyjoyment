@@ -180,9 +180,12 @@ or `with histogram.time({'step': 'pay'}):`, and
   action; an attribute takes a value with a bound, never the ID of a user or
   the path of a request, as each combination of the values is a series.
 - Nothing is recorded until an exporter adds a
-  `Pyjo.Metrics.Export.MetricReader`; the exporter is a distribution of its
-  own, and the route of a scrape goes on the port of management, with
-  `requires(management=True)`.
+  `Pyjo.Metrics.Export.MetricReader`. The exporters are distributions of their
+  own: `plugin('Prometheus')` of Pyjo-Prometheus answers a scrape on
+  `/metrics`, on the port of management when the server has one, and
+  `plugin('OpenTelemetry')` of Pyjo-OpenTelemetry pushes with OTLP, as
+  `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` configure it. The route
+  of a reader of your own goes on that port with `requires(management=True)`.
 - The toolkit records `http.server.request.duration`, with `http.route`, the
   pattern of the route rather than the path, `http.server.active_requests`,
   `http.client.request.duration` of `Pyjo.UserAgent`, `pyjo.eventloop.delay`
@@ -386,5 +389,7 @@ PYJO_LISTEN='fcgi://127.0.0.1:9000' python app.py daemon    # FastCGI behind ngi
 - Cookbook, metrics: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#metrics
 - Pyjo.Metrics: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Metrics.html
 - Cookbook, test as a service: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#test-as-a-service
+- Pyjoyment.Plugin.Prometheus: https://pyjoyment.readthedocs.io/projects/pyjo-prometheus/
+- Pyjoyment.Plugin.OpenTelemetry: https://pyjoyment.readthedocs.io/projects/pyjo-opentelemetry/
 - Cookbook, security headers: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#security-headers
 - Pyjoyment.Plugin.SecurityHeaders: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Plugin_SecurityHeaders.html

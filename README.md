@@ -438,6 +438,8 @@ module to a namespace of Pyjoyment, as `Pyjo.Reactor` for a reactor,
 - [Pyjo.AWS - Amazon Web Services for Pyjoyment](https://github.com/pyjoyment/Pyjo-AWS)
 - [Pyjo.GCP - Google Cloud for Pyjoyment](https://github.com/pyjoyment/Pyjo-GCP)
 - [Pyjo.MCP - Model Context Protocol for Pyjoyment](https://github.com/pyjoyment/Pyjo-MCP)
+- [Pyjo.OpenTelemetry - OpenTelemetry for Pyjoyment](https://github.com/pyjoyment/Pyjo-OpenTelemetry)
+- [Pyjo.Prometheus - Metrics in the text format of Prometheus](https://github.com/pyjoyment/Pyjo-Prometheus)
 - [Pyjo.Reactor.Gevent - Low-level event reactor on gevent](https://github.com/pyjoyment/Pyjo-Reactor-Gevent)
 - [Pyjo.Reactor.Trio - Low-level event reactor on Trio](https://github.com/pyjoyment/Pyjo-Reactor-Trio)
 - [Pyjo.Reactor.Twisted - Low-level event reactor with Twisted support](https://github.com/pyjoyment/Pyjo-Reactor-Twisted)
