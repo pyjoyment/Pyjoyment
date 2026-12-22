@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import time
+import warnings
 
 
 # The steps of a coroutine or a generator, blocking and non-blocking, against an application of the test
@@ -96,6 +97,60 @@ with subtest('Requests'):
     is_ok(Steps(signed()).run(ua), 'abc', 'user agent of the request, blocking')
     is_ok(wait(Steps(signed()).run_p(ua))['value'], 'abc', 'user agent of the request, non-blocking')
     other.close()
+
+with subtest('Errors of nested steps'):
+    closed = Pyjo.UserAgent.new(connect_timeout=2)
+    ended = []
+
+    async def failing():
+        try:
+            await Request(closed.build_tx('GET', 'http://127.0.0.1:1/token'), closed)
+        except Pyjo.Exception.object as e:
+            return f'caught {e}'
+        finally:
+            ended.append('failing')
+
+    async def over(steps):
+        return await steps
+
+    def generator_over(steps):
+        return (yield from steps)
+
+    # The warnings are errors in the workflow of the tests of the distributions
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', DeprecationWarning)
+        for name, steps in (
+            ('coroutine', lambda: Steps(over(Steps(failing())))),
+            ('coroutines', lambda: Steps(over(Steps(over(Steps(failing())))))),
+            ('generator', lambda: Steps(generator_over(Steps(failing())))),
+            ('generator between coroutines', lambda: Steps(over(Steps(generator_over(Steps(failing())))))),
+        ):
+            like_ok(steps().run(ua), re.compile(r'^caught GET http://127\.0\.0\.1:1/token: '), f'{name}, blocking')
+            result = wait(steps().run_p(ua))
+            like_ok(
+                result.get('value'), re.compile(r'^caught GET http://127\.0\.0\.1:1/token: '), f'{name}, non-blocking'
+            )
+
+    # An error that the inner steps do not catch goes through the outer ones
+    async def outer():
+        try:
+            return await Steps(request('/token', 'wrong'))
+        except Pyjo.Exception.object as e:
+            return f'outer {e}'
+
+    like_ok(Steps(outer()).run(ua), re.compile(r'^outer Cannot get a token: 403'), 'error of the inner steps')
+
+    # The end of the outer steps before the inner ones
+    async def unexpected():
+        try:
+            await Pyjo.Promise.new()
+        finally:
+            ended.append('unexpected')
+
+    ended.clear()
+    throws_ok(lambda: Steps(over(Steps(unexpected()))).run(ua), re.compile(r'^Steps await'), 'unexpected operation')
+    is_deeply_ok(ended, ['unexpected'], 'inner coroutine closed')
+    closed.close()
 
 with subtest('Commands'):
 
