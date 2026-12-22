@@ -762,6 +762,12 @@ class Pyjo_Promise(Pyjo.Base.object):
 
         elif promise._results is None:
             promise._results, promise._status = results, status
+
+            # Not in Mojolicious: a cancellation, as of the coroutine of a callback at the close of its reactor, is no
+            # failure that somebody should handle
+            if status == 'reject' and isinstance(first, BaseException) and not isinstance(first, Exception):
+                promise._handled = promise._handled or isinstance(first, promise.ioloop.reactor.cancellations)
+
             # Not in Mojolicious: nothing to cancel anymore, whose function may refer to the promise in a cycle
             promise._cancel = None
             promise._defer()

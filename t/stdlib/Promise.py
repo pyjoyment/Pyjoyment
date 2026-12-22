@@ -1,3 +1,4 @@
+import Pyjo.EventEmitter
 import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.Promise
@@ -375,6 +376,50 @@ with subtest('warnings'):
         Pyjo.Promise.reject('Ignored')
         gc.collect()
         pass_ok('warnings can be ignored')
+
+with subtest('No warnings of a cancellation'):
+
+    async def pending(*args):
+        await Pyjo.Promise.new()
+
+    class Interrupted(BaseException):
+        pass
+
+    # The coroutines of callbacks, whose promises nobody has, that wait when the reactor closes
+    def closed(callback):
+        with warnings.catch_warnings(record=True) as warn:
+            warnings.simplefilter('always')
+            loop = Pyjo.IOLoop.new()
+            loop.reactor = Pyjo.Reactor.Asyncio.new()
+            emitter = Pyjo.EventEmitter.new()
+            emitter.on('event', callback)
+            loop.next_tick(callback)
+            loop.next_tick(lambda loop: emitter.emit('event') and None)
+            loop.next_tick(lambda loop: Pyjo.Promise.new().set(ioloop=loop).resolve().then(callback) and None)
+            loop.timer(0.05, lambda loop: loop.stop())
+            loop.start()
+            loop.reactor.close()
+            del loop
+            gc.collect()
+        return [str(w.message) for w in warn if issubclass(w.category, UserWarning)]
+
+    is_deeply_ok(closed(pending), [], 'coroutines cancelled at the close')
+
+    with warnings.catch_warnings(record=True) as warn:
+        warnings.simplefilter('always')
+        promise = Pyjo.Promise.new(pending())
+        Pyjo.IOLoop.timer(0.01, lambda loop, promise=promise: promise.cancel() and None)
+        then = promise.then(lambda *values: None)
+        del promise
+        Pyjo.Promise.timer(0.05).wait()
+        del then
+        gc.collect()
+        is_deeply_ok([str(w.message) for w in warn], [], 'promise of then of a cancelled coroutine')
+
+        # Another BaseException, as pytest.fail raises one, is a failure
+        Pyjo.Promise.reject(Interrupted('Interrupted'))
+        gc.collect()
+        is_deeply_ok([str(w.message) for w in warn], ['Unhandled rejected promise: Interrupted'], 'not a cancellation')
 
 with subtest('Cancellation of a promise of then'):
     log = []
