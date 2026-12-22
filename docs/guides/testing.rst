@@ -463,6 +463,10 @@ scripts, which ``--capture-stderr`` captures:
 
     $ pyjo-prove -l -r --capture-stderr --formatter junit=report.xml --formatter "markdown=$GITHUB_STEP_SUMMARY" t
 
+A formatter of a project, or of another distribution, is a module with a
+function ``format``, which makes a string of the results and the seconds of the
+run, as ``MyApp/Formatter.py`` for ``--formatter MyApp.Formatter=FILE``.
+
 Perl's ``prove`` runs them as well:
 
 .. code-block:: console

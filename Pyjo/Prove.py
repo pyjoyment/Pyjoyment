@@ -164,6 +164,22 @@ Options
         The summary of the results in Markdown, as the one of a job of GitHub
         Actions, with a table of what failed and the diagnostics of each test
         script that did not pass, as :func:`markdown` makes it.
+    ``Module.Name``
+        What the function ``format`` of a module makes of the results, a
+        formatter of another distribution, or of the project, which a
+        directory of ``-I`` may have. The function takes the list of
+        :class:`Result` and the seconds of the run, and returns a string. ::
+
+            # MyApp/Formatter.py, for --formatter MyApp.Formatter
+            def format(results, elapsed):
+                return ''.join(f'{result.path} {result.time:.3f}\n' for result in results)
+
+    The file has the whole of the results at once, as it is written to a
+    temporary file next to it, which is renamed, so that whoever reads the
+    file while the tests run again and again, as a collector of metrics, does
+    not read a half of it. A file that is not a regular one, as a pipe, and one
+    whose directory takes no other file, is written directly. The one of
+    ``console`` is written while the tests run.
 
     The diagnostics of the failures come from the standard error of the test
     scripts, which ``--capture-stderr`` captures. ::
@@ -173,7 +189,7 @@ Options
             --formatter "markdown=$GITHUB_STEP_SUMMARY" -r t
 
     ``prove`` takes the class of one formatter, which writes in the place of
-    the usual output, as ``TAP::Formatter::JUnit``.
+    the usual output while the tests run, as ``TAP::Formatter::JUnit``.
 
 Environment
 -----------
@@ -202,6 +218,8 @@ import Pyjo.IOLoop.ChildProcess
 import Pyjo.Promise
 import Pyjo.Reactor.Poll
 
+from Pyjo.Loader import load_class
+
 import argparse
 import collections
 import contextlib
@@ -211,6 +229,7 @@ import os
 import re
 import shlex
 import signal
+import stat
 import sys
 import time
 import tomllib
@@ -218,7 +237,7 @@ import weakref
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TextIO, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, TextIO, TypedDict, Unpack, cast
 
 
 if TYPE_CHECKING:
@@ -1118,7 +1137,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action='append',
         default=[],
         metavar='NAME[=FILE]',
-        help='write the results as console, junit or markdown, to FILE or in the place of the output',
+        help='write the results as console, junit, markdown or the module NAME, to FILE or in the place of the output',
     )
     parser.add_argument('paths', nargs='*', default=['t'], help='test scripts and directories, t by default')
     # Not in prove: PYJO_PROVE_OPTS, where prove reads .proverc
@@ -1128,10 +1147,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f'PYJO_PROVE_OPTS: {e}')
     args = parser.parse_args([*opts, *(sys.argv[1:] if argv is None else argv)])
     formatters: list[tuple[str, str | None]] = []
+    formats: dict[str, Callable[[Sequence[Result], float], str]] = {
+        'junit': lambda results, elapsed: f'{junit(results)}\n',
+        'markdown': markdown,
+    }
     for value in args.formatter:
         name, _, file = value.partition('=')
-        if name not in _FORMATTERS:
-            parser.error(f'--formatter: unknown formatter {name!r}, one of {", ".join(_FORMATTERS)}')
+        if name != 'console' and name not in formats:
+            formats[name] = _formatter(parser, name, args.include)
         formatters.append((name, file or None))
     names, files = [name for name, _ in formatters], [file for _, file in formatters]
     if files.count(None) > 1:
@@ -1183,7 +1206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name, file in formatters:
         if name == 'console':
             continue
-        report = f'{junit(results)}\n' if name == 'junit' else markdown(results, elapsed)
+        report = formats[name](results, elapsed)
         if file is None:
             # In UTF-8, as the file of a formatter and as the JUnit XML declares, not in the encoding of the locale, as
             # cp1252 of Windows before Python 3.15, which has no marks of the summary in Markdown
@@ -1193,8 +1216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             stdout.write(report)
             stdout.flush()
         else:
-            with _open(file) as output:
-                output.write(report)
+            _write(file, report)
     return 0 if len(results) == len(scripts) and all(r.passed for r in results) else 1
 
 
@@ -1202,9 +1224,50 @@ def main(argv: Sequence[str] | None = None) -> int:
 _FORMATTERS = ('console', 'junit', 'markdown')
 
 
+# The function format of a module, loaded before the tests run, so that a mistake does not cost a run
+def _formatter(
+    parser: argparse.ArgumentParser, name: str, include: Sequence[str]
+) -> Callable[[Sequence[Result], float], str]:
+    if '.' not in name:
+        parser.error(f'--formatter: unknown formatter {name!r}, one of {", ".join(_FORMATTERS)}, or a module')
+    sys.path[:0] = [path for path in include if path not in sys.path]
+    if e := load_class(name):
+        parser.error(f'--formatter: {f"cannot load {name}: {e}" if isinstance(e, Exception) else f"no module {name}"}')
+    if not callable(cb := getattr(sys.modules[name], 'format', None)):
+        parser.error(f'--formatter: the module {name} has no function format')
+    return cast(Callable[[Sequence[Result], float], str], cb)
+
+
 # The file of a formatter, whose lines end with LF on every system, where the text mode of Windows writes CRLF
-def _open(path: str) -> TextIO:
-    return open(path, 'w', encoding='utf-8', newline='\n')
+def _open(path: str, mode: str = 'w') -> TextIO:
+    return cast(TextIO, open(path, mode, encoding='utf-8', newline='\n'))
+
+
+# The whole file at once, with a rename, for whoever reads it at any moment, as the textfile collector of node_exporter,
+# with the mode that the file has or that a new one gets, which a file of tempfile, only for its owner, would not have.
+# A pipe or a terminal is no file to replace, and neither is a file mounted into a container on its own, or one in a
+# directory that is not writable
+def _write(path: str, text: str) -> None:
+    target = os.path.realpath(path)
+    if not os.path.exists(target) or os.path.isfile(target):
+        # The name of a new file, which does not end with the extension that a collector looks for
+        temporary = f'{target}.{os.getpid()}.tmp'
+        try:
+            with _open(temporary, 'x') as output:
+                output.write(text)
+            with contextlib.suppress(FileNotFoundError):
+                os.chmod(temporary, stat.S_IMODE(os.stat(target).st_mode))
+            os.replace(temporary, target)
+            return
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+    with _open(path) as output:
+        output.write(text)
 
 
 # The version of the Python that a command runs, asked once for a command other than this Python, and kept once it is
