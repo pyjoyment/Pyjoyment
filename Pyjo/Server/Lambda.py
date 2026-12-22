@@ -254,7 +254,7 @@ class Pyjo_Server_Lambda(Pyjo.Server.object):
             resumed.append(True)
 
         tx.on('resume', resume)
-        self.emit('request', tx)
+        tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         while not resumed:
             Pyjo.IOLoop.one_tick()
 

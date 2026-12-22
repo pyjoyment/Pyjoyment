@@ -437,6 +437,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             return
 
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
+        parse = tx._in_context  # pyright: ignore[reportPrivateUsage]
 
         # The rest of a request whose transaction runs already, as one that is too large, is counted and discarded, but
         # the body of one that streams into its action
@@ -444,11 +445,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             pass
         elif stream['chunked']:
             if data:
-                tx.req.parse(f'{len(data):x}\r\n'.encode() + data + b'\r\n')
+                parse(tx.req.parse, f'{len(data):x}\r\n'.encode() + data + b'\r\n')
             if end:
-                tx.req.parse(b'0\r\n\r\n')
+                parse(tx.req.parse, b'0\r\n\r\n')
         elif data:
-            tx.req.parse(data)
+            parse(tx.req.parse, data)
 
         # The length of the content and the DATA frames have to agree
         if (length := stream['length']) is not None and (
@@ -755,7 +756,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
     def _build_tx(self, daemon: 'Pyjo.Server.Daemon.object') -> Pyjo.Transaction.HTTP.object:
         tx = daemon.build_tx()
         tx.connection = self.id
-        tx.management = daemon._management(daemon._connections.get(self.id, {}))  # pyright: ignore[reportPrivateUsage]
+        c = daemon._connections.get(self.id, {})  # pyright: ignore[reportPrivateUsage]
+        tx.management = daemon._management(c)  # pyright: ignore[reportPrivateUsage]
+        # The context of contextvars of the request is a copy of the one of the connection, as with HTTP/1.1
+        if (context := c.get('context')) is not None:
+            tx._context = context.copy()  # pyright: ignore[reportPrivateUsage]
         # Unlike Mojolicious: Pyjoyment names itself
         tx.res.headers.server = 'Pyjoyment (Python)'
         if (handle := daemon.ioloop.stream(self.id)) is not None:
@@ -873,11 +878,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
             ws.on('abort', abort)
             ws.on('inactivity_timeout', inactivity_timeout)
-            daemon.emit('request', server_handshake(ws))
+            tx._in_context(daemon.emit, 'request', server_handshake(ws))  # pyright: ignore[reportPrivateUsage]
 
         # HTTP
         else:
-            daemon.emit('request', tx)
+            tx._in_context(daemon.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         self._write(stream)
 
     def _reset(self, id: int, error: int, message: str = '') -> None:

@@ -104,6 +104,8 @@ import Pyjo.EventEmitter
 import Pyjo.IOLoop
 import Pyjo.Reactor
 
+from Pyjo.Util import _bind_context  # pyright: ignore[reportPrivateUsage]
+
 import builtins
 import os
 import select
@@ -541,7 +543,7 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
         # Left out from Mojolicious: utf8::downgrade, as the chunk is bytes already
         self._buffer += chunk
         if cb is not None:
-            self.once('drain', cb)
+            self.once('drain', _bind_context(cb))
         elif not len(self._buffer):
             return self
         if self._handle is not None:

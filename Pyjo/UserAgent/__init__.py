@@ -204,6 +204,7 @@ from Pyjo.String.Unicode import split
 from Pyjo.Util import steady_time, term_escape, warn
 
 import builtins
+import contextvars
 import os
 import socket
 import ssl
@@ -930,7 +931,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
                 return
             for id, c in list(ua._connections.items()):
                 if c.get('cb') is cb:
-                    ua._error(id, 'Request cancelled')
+                    ua._in_context(id, '_error', 'Request cancelled')
                 # Not in Mojolicious: a stream of HTTP/2, and a request that waits for a connection
                 elif (h2 := c.get('h2')) is not None:
                     h2.cancel('Request cancelled', cb=cb)
@@ -1026,7 +1027,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
     def _cleanup(self) -> Self:
         self._pid = None
         for id in list(self._connections):
-            self._finish(id, True, True)
+            self._in_context(id, '_finish', True, True)
         self._http2, self._pending, self._http1 = {}, {}, set()
         return self
 
@@ -1083,10 +1084,10 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
 
         def connected(loop: Pyjo.IOLoop.object, err: Any, stream: Pyjo.IOLoop.Stream.object) -> None:
             # Connection error
-            if (ua := ref()) is None:
+            if ref() is None:
                 return
             if err:
-                return ua._error(id, err)
+                return _call(ref, '_error', id, err)
 
             # Connection established
             def timeout(stream: Pyjo.IOLoop.Stream.object) -> None:
@@ -1105,7 +1106,7 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             stream.on('close', close)
             stream.on('error', error)
             stream.on('read', read)
-            ua._process(id)
+            _call(ref, '_process', id)
 
         id = loop.client(connected, **options)
         return id
@@ -1189,6 +1190,9 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
     # Not in Mojolicious: the end of a transaction of a stream of HTTP/2, or of one that has waited for a connection,
     # with its cookies, its redirect and its callback, as of _finish
     def _done(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback, close: bool) -> None:
+        tx._in_context(self._end, loop, tx, cb, close)  # pyright: ignore[reportPrivateUsage]
+
+    def _end(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback, close: bool) -> None:
         res = tx.res
         if close and not res.code and not res.error:
             res.error = {'message': 'Premature connection close'}
@@ -1322,6 +1326,15 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         if not self._redirect(c, old):
             c['cb'](self, old)
 
+    # Not in Mojolicious: a method for a connection in the context of contextvars of its request, as the reactor calls it in
+    # the one of the request that has opened the connection
+    def _in_context(self, id: str, method: str, *args: Any) -> None:
+        cb = getattr(self, method)
+        if (tx := self._connections.get(id, {}).get('tx')) is None:
+            cb(id, *args)
+        else:
+            tx._in_context(cb, id, *args)
+
     def _process(self, id: str) -> None:
         c = self._connections[id]
         loop = c['ioloop']
@@ -1424,6 +1437,9 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         queue.append((':'.join(str(part) for part in self.transactor.endpoint(tx)), id))
 
     def _start(self, loop: Pyjo.IOLoop.object, tx: Pyjo.Transaction.HTTP.object, cb: Callback) -> str | None:
+        # Not in Mojolicious: the context of contextvars in which the request is started, for its events and its callback
+        tx._context = contextvars.copy_context()  # pyright: ignore[reportPrivateUsage]
+
         # Not in Mojolicious: the start of the transaction, rather than the moment that it was built
         tx.times['start'] = steady_time()
         if (metrics := self.metrics).recording:
@@ -1514,9 +1530,9 @@ def _address(name: Callable[[], Any]) -> tuple[str | None, int | None]:
 
 
 # A method of the user agent, as long as it exists, as Mojo weakens the user agent in its callbacks
-def _call(ref: 'weakref.ref[Any]', method: str, *args: Any) -> None:
+def _call(ref: 'weakref.ref[Any]', method: str, id: str, *args: Any) -> None:
     if (ua := ref()) is not None:
-        getattr(ua, method)(*args)
+        ua._in_context(id, method, *args)
 
 
 # A number of the environment, where a false value is the default with "||" and only a missing one with "//"

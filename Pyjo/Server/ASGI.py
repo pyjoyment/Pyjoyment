@@ -229,7 +229,7 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
 
         resumed = _Resumed(tx)
         try:
-            self.emit('request', tx)
+            tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
             await resumed.wait()
 
             # Response headers, without the framing of chunked content, and without the Date header that fix_headers adds,
@@ -310,7 +310,7 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
         handshake = _Resumed(tx)
         try:
             try:
-                self.emit('request', server_handshake(ws))
+                ws._in_context(self.emit, 'request', server_handshake(ws))  # pyright: ignore[reportPrivateUsage]
                 await handshake.wait()
 
                 # Rejected
@@ -326,21 +326,25 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
 
             # Write messages as they are sent, and read them as they arrive
             writer = _Writer(ws, send)
+
+            def parse(op: int, payload: bytes) -> None:
+                ws._in_context(ws.parse_message, (1, 0, 0, 0, op, payload))  # pyright: ignore[reportPrivateUsage]
+
             while not writer.closed:
                 message = await receive()
                 if message['type'] == 'websocket.receive':
                     if (text := message.get('text')) is not None:
-                        ws.parse_message((1, 0, 0, 0, WS_TEXT, text.encode()))
+                        parse(WS_TEXT, text.encode())
                     else:
-                        ws.parse_message((1, 0, 0, 0, WS_BINARY, message.get('bytes') or b''))
+                        parse(WS_BINARY, message.get('bytes') or b'')
                 elif message['type'] == 'websocket.disconnect':
                     writer.stop()
                     code = message.get('code', 1005)
                     if code == 1005:
-                        ws.parse_message((1, 0, 0, 0, WS_CLOSE, b''))
+                        parse(WS_CLOSE, b'')
                     elif code != 1006:
                         reason = (message.get('reason') or '').encode()
-                        ws.parse_message((1, 0, 0, 0, WS_CLOSE, struct.pack('>H', code) + reason))
+                        parse(WS_CLOSE, struct.pack('>H', code) + reason)
                     break
             await writer.done
         finally:

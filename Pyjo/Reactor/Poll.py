@@ -76,6 +76,7 @@ from Pyjo.Reactor import Handle, IOCallback, TimerCallback
 from Pyjo.Util import _call_hint, md5_sum  # pyright: ignore[reportPrivateUsage]
 
 import collections
+import contextvars
 import random
 import select
 import sys
@@ -85,14 +86,18 @@ import time
 from typing import Any, Self, TypedDict
 
 
+# Not in Mojolicious: the context of contextvars that a callback is given in, which it runs in, as with asyncio, a copy of it
+# each time for one that runs many times, so that what one run sets is not there in the next one
 class _IO(TypedDict):
     cb: IOCallback
+    context: contextvars.Context
     mode: int
 
 
 class _Timer(TypedDict):
     cb: TimerCallback | None
     after: float
+    context: contextvars.Context
     recurring: bool
     time: float
 
@@ -113,7 +118,7 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
         super().__init__()
         self._io: dict[int, _IO] = {}
         # A deque, whose popleft takes the first callback as shift of Perl does, where pop(0) of a list moves all the others
-        self._next_tick: collections.deque[TimerCallback] = collections.deque()
+        self._next_tick: collections.deque[tuple[TimerCallback, contextvars.Context]] = collections.deque()
         self._next_timer: str | None = None
         self._running = 0
         self._timers: dict[str, _Timer] = {}
@@ -144,7 +149,7 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
             # Callback will be executed twice if handle becomes readable and writable
             reactor.io(handle, lambda reactor, writable: print('Handle is writable' if writable else 'Handle is readable'))
         """
-        self._io[_fileno(handle)] = {'cb': cb, 'mode': 0}
+        self._io[_fileno(handle)] = {'cb': cb, 'context': contextvars.copy_context(), 'mode': 0}
         return self.watch(handle, True, True)
 
     @property
@@ -166,7 +171,7 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
         callbacks that have been registered with this method, always returns
         ``None``.
         """
-        self._next_tick.append(cb)
+        self._next_tick.append((cb, contextvars.copy_context()))
         if self._next_timer is None:
             self._next_timer = self.timer(0, Pyjo_Reactor_Poll._next)
         return None
@@ -214,11 +219,11 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
                             if (io := self._io.get(fd)) is None:
                                 continue
                             i += 1
-                            self._try('I/O watcher', io['cb'], False)
+                            io['context'].copy().run(self._try, 'I/O watcher', io['cb'], False)
                         if not mode & _POLLOUT or (io := self._io.get(fd)) is None:
                             continue
                         i += 1
-                        self._try('I/O watcher', io['cb'], True)
+                        io['context'].copy().run(self._try, 'I/O watcher', io['cb'], True)
 
                 # Wait for timeout if poll can't be used
                 elif timeout:
@@ -233,8 +238,10 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
                         continue
 
                     # Recurring timer
+                    context = t['context']
                     if t['recurring']:
                         t['time'] = now + t['after']
+                        context = context.copy()
 
                     # Normal timer
                     else:
@@ -242,7 +249,7 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
 
                     if (cb := t['cb']) is not None:
                         i += 1
-                        self._try('Timer', cb)
+                        context.run(self._try, 'Timer', cb)
         finally:
             if not running:
                 self._running = running
@@ -360,11 +367,18 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
     def _next(self) -> None:
         self._next_timer = None
         while len(self._next_tick):
-            self._next_tick.popleft()(self)
+            cb, context = self._next_tick.popleft()
+            context.run(cb, self)
 
     def _timer(self, recurring: bool, after: float, cb: TimerCallback) -> str:
         id = self._id()
-        self._timers[id] = {'cb': cb, 'after': after, 'recurring': recurring, 'time': time.monotonic() + after}
+        self._timers[id] = {
+            'cb': cb,
+            'after': after,
+            'context': contextvars.copy_context(),
+            'recurring': recurring,
+            'time': time.monotonic() + after,
+        }
         return id
 
     def _try(self, what: str, cb: Any, *args: Any) -> None:

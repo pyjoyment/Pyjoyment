@@ -90,6 +90,8 @@ Classes
 import Pyjo.Exception
 import Pyjo.IOLoop.Stream
 
+from Pyjo.Util import _bind_context  # pyright: ignore[reportPrivateUsage]
+
 import os
 import stat
 import sys
@@ -273,7 +275,7 @@ class Pyjo_IOLoop_Stdio(Pyjo.IOLoop.Stream.object):
         written.
         """
         if cb is not None:
-            self.once('drain', cb)
+            self.once('drain', _bind_context(cb))
         self._output.write(chunk)
         if self.has_subscribers('drain'):
             self._output.flush()
@@ -381,7 +383,7 @@ class _Output(Pyjo.IOLoop.Stream.object):
     def write(self, chunk: bytes, cb: Pyjo.IOLoop.Stream.DrainCallback | None = None) -> Self:
         self._buffer += chunk
         if cb is not None:
-            self.once('drain', cb)
+            self.once('drain', _bind_context(cb))
         if self._buffer:
             self.flush()
         return self

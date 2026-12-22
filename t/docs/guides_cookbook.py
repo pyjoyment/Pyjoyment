@@ -595,6 +595,15 @@ with subtest('async/await'):
         t.get_ok('/').status_is(200)
         t.json_is({'pyjo': 'Pyjoyment documentation', 'mojo': 'Mojolicious - Perl real-time web framework'})
 
+with subtest('Context variables'):
+    with cookbook('context') as t:
+        # Its user agent requests the relative URLs from it, as from the only application of its process
+        t.app.ua.server.app = t.app
+        for id in 'one', 'two':
+            t.get_ok('/timer', {'X-Request-ID': id}).status_is(200).content_is(f'[{id}] Later')
+            t.get_ok('/await', {'X-Request-ID': id}).status_is(200).content_is(f'[{id}] [inner] Later')
+        t.get_ok('/timer').status_is(200).content_like(r'^\[[^-].*\] Later$')
+
 with subtest('Timers and subprocesses'):
     with (
         cookbook('delayed') as delayed,

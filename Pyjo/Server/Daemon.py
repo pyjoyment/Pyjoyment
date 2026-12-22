@@ -140,6 +140,7 @@ from Pyjo.WebSocket import server_handshake
 
 import atexit
 import contextlib
+import contextvars
 import os
 import re
 import signal
@@ -870,6 +871,11 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
         # Kept alive if we have more than one request on the connection
         c['requests'] = c.get('requests', 0) + 1
+
+        # Not in Mojolicious: the context of contextvars of the request is a copy of the one of the connection, as a request
+        # that is pipelined is read in the one of the request before it
+        if (context := c.get('context')) is not None:
+            tx._context = context.copy()  # pyright: ignore[reportPrivateUsage]
         if c['requests'] > 1:
             tx.kept_alive = True
         return tx
@@ -1054,7 +1060,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
                 if DEBUG:
                     warn(f'-- Close {id} without h2 of ALPN ({_peer(stream.handle)})\n')
                 return stream.close()
-            this._connections[id] = {'management': management, 'tls': tls}
+            this._connections[id] = {'context': contextvars.copy_context(), 'management': management, 'tls': tls}
             # Not in Mojolicious: FastCGI, whose records Pyjo.Server.FastCGI reads and writes
             if fcgi:
                 this._connections[id]['fcgi'] = Pyjo.Server.FastCGI.new(this, id)

@@ -130,6 +130,14 @@ promise into a future of the reactor. ::
     async def main():
         title = (await get_p('https://mojolicious.org')).res.dom().at('title').text
 
+Context variables
+-----------------
+
+A handler of :meth:`~Pyjo_Promise.then`, :meth:`~Pyjo_Promise.catch` and
+:meth:`~Pyjo_Promise.lastly` runs in the context of :mod:`contextvars` in which
+it is given, not in the one of what settles the promise, and a variable that it
+sets is not there for the next handler.
+
 Debugging
 ---------
 
@@ -161,6 +169,7 @@ import atexit
 import builtins
 import collections
 import concurrent.futures
+import contextvars
 import functools
 import inspect
 import os
@@ -596,8 +605,11 @@ class Pyjo_Promise(Pyjo.Base.object):
         """
         new = self.clone()
         self._handled = True
-        self._resolve.append(lambda *results: _then_cb(new, resolve, 'resolve', results))
-        self._reject.append(lambda *results: _then_cb(new, reject, 'reject', results))
+        # Not in Mojolicious: a handler runs in the context of contextvars in which it is given, not in the one of what
+        # settles the promise, as one of asyncio and of AsyncLocalStorage of Node.js
+        context = contextvars.copy_context()
+        self._resolve.append(lambda *results: context.run(_then_cb, new, resolve, 'resolve', results))
+        self._reject.append(lambda *results: context.run(_then_cb, new, reject, 'reject', results))
 
         if self._results is not None:
             self._defer()

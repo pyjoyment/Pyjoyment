@@ -103,6 +103,19 @@ selects it::
 
     PYJO_REACTOR=Pyjo.Reactor.MyLoop
 
+Context variables
+-----------------
+
+A callback of a reactor runs in the context of :mod:`contextvars` in which it
+is given to :meth:`~Pyjo_Reactor.io`, :meth:`~Pyjo_Reactor.next_tick`,
+:meth:`~Pyjo_Reactor.recurring` or :meth:`~Pyjo_Reactor.timer`, as a callback of
+:mod:`asyncio` does, and a coroutine of :meth:`~Pyjo_Reactor.run_coroutine` in
+a copy of the one that starts it, as a task. A callback that runs many times
+gets a copy of its context each time, so that a variable that it sets is not
+there the next time. A reactor of another distribution takes the context with
+:func:`contextvars.copy_context` in these methods, and calls the callback with
+its ``run``.
+
 See also
 --------
 
@@ -119,6 +132,7 @@ from Pyjo.Loader import load_class
 import builtins
 import collections
 import concurrent.futures
+import contextvars
 import os
 import sys
 import threading
@@ -316,13 +330,15 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
 
         coroutines = self._coroutines
         coroutines.add(coro)
+        # The context of contextvars of the coroutine, as of a task of asyncio
+        context = contextvars.copy_context()
         # What the coroutine waits for, whose settling resumes it unless it was cancelled meanwhile
         current: list[Any] = [None]
 
         def step(error: BaseException | None = None) -> None:
             current[0] = None
             try:
-                waiting = coro.send(None) if error is None else coro.throw(error)
+                waiting = context.run(coro.send, None) if error is None else context.run(coro.throw, error)
             except StopIteration as e:
                 coroutines.discard(coro)
                 resolve(e.value)

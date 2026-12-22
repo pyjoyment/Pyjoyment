@@ -221,6 +221,12 @@ app.start()
   for and a helper returns; nothing else waits for it, so a hook that awaits does not hold back
   the request, and a rejection that nothing handles is only a warning,
   `Unhandled rejected promise`.
+- A `contextvars.ContextVar` set in a hook of `before_dispatch`, as the ID of
+  the request or a span, has the value of its request in the callbacks of
+  timers, promises, writes and `c.ua()`, and requests of one connection do not
+  share it. One set in an `async def` or in a callback is there only for what
+  they start. A subscriber, `on`, runs in the context of the event, not of its
+  subscription.
 
 ## Reactors
 

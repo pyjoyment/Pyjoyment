@@ -97,6 +97,8 @@ import Pyjo.IOLoop
 import Pyjo.IOLoop.Client
 import Pyjo.Reactor
 
+from Pyjo.Util import _bind_context  # pyright: ignore[reportPrivateUsage]
+
 import atexit
 import builtins
 import collections
@@ -927,7 +929,7 @@ class Pyjo_IOLoop_Datagram(Pyjo.EventEmitter.object):
     def _send(
         self, data: bytes, peer: Peer | None, cb: SendCallback | None, failed: Callable[[Any], Anything] | None = None
     ) -> Self:
-        d = _Datagram(data, cb, failed)
+        d = _Datagram(data, _bind_context(cb) if cb is not None else None, failed)
         self._queue.append(d)
 
         if peer is not None:

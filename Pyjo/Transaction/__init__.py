@@ -86,7 +86,9 @@ from Pyjo.String.Unicode import split
 from Pyjo.Util import network_contains, steady_time
 
 import builtins
+import contextvars
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Self
 
 
@@ -159,6 +161,10 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         # The state of the transaction, as the keys of Mojo's hash
         self._completed = False
         self._connection: str | None = None
+
+        # Not in Mojolicious: the context of contextvars of the transaction
+        self._context: contextvars.Context | None = None
+        self._entered = False
         self._inactivity_timeout: float | None = None
 
     if not TYPE_CHECKING:
@@ -395,7 +401,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         has been sent.
         """
         self.times.setdefault('finish', steady_time())
-        return self.completed().emit('finish')
+        return self._in_context(self.completed().emit, 'finish') if self.has_subscribers('finish') else self.completed()
 
     def completed(self) -> Self:
         """::
@@ -545,6 +551,21 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
     @route.setter
     def route(self, value: str | None) -> None:
         self._route = value
+
+    # Not in Mojolicious: what the transaction calls for its application runs in a context of contextvars of its own, so
+    # that the events of a request have what the request has set, and not another one of the same connection. The context
+    # is the one of the first call, unless a server or a user agent has given it, and a call inside of another one gets a
+    # copy, as a context cannot be entered twice
+    def _in_context[**P, R](self, cb: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+        if (context := self._context) is None:
+            context = self._context = contextvars.copy_context()
+        if self._entered:
+            return context.copy().run(cb, *args, **kwargs)
+        self._entered = True
+        try:
+            return context.run(cb, *args, **kwargs)
+        finally:
+            self._entered = False
 
     def server_read(self, chunk: bytes) -> Anything:
         """::

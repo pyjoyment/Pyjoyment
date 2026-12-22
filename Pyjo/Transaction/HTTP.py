@@ -173,6 +173,9 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         Read data client-side, used to implement user agents such as
         :mod:`Pyjo.UserAgent`.
         """
+        return self._in_context(self._client_read, chunk)
+
+    def _client_read(self, chunk: bytes) -> Self | None:
         # Not in Mojolicious: the moment of the first data of the response
         self.times.setdefault('response', steady_time())
 
@@ -190,7 +193,7 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         self.emit('unexpected', res)
         if not len(leftovers := res.content.leftovers()):
             return None
-        return self.client_read(leftovers)
+        return self._client_read(leftovers)
 
     def client_write(self) -> bytes:
         """::
@@ -200,7 +203,7 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         Write data client-side, used to implement user agents such as
         :mod:`Pyjo.UserAgent`.
         """
-        return self._write_chunk(False)
+        return self._in_context(self._write_chunk, False)
 
     @property
     def is_empty(self) -> bool:
@@ -294,6 +297,9 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         Read data server-side, used to implement web servers such as
         :mod:`Pyjo.Server.Daemon`.
         """
+        self._in_context(self._server_read, chunk)
+
+    def _server_read(self, chunk: bytes) -> None:
         # Parse request
         req = self.req
         if not req.error:
@@ -313,7 +319,7 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         Write data server-side, used to implement web servers such as
         :mod:`Pyjo.Server.Daemon`.
         """
-        return self._write_chunk(True)
+        return self._in_context(self._write_chunk, True)
 
     def _body(self, msg: Pyjo.Message.object, finish: bool) -> bytes:
         # Prepare body chunk
