@@ -602,7 +602,8 @@ with subtest('Context variables'):
         for id in 'one', 'two':
             t.get_ok('/timer', {'X-Request-ID': id}).status_is(200).content_is(f'[{id}] Later')
             t.get_ok('/await', {'X-Request-ID': id}).status_is(200).content_is(f'[{id}] [inner] Later')
-        t.get_ok('/timer').status_is(200).content_like(r'^\[[^-].*\] Later$')
+        # The ID of the request can start with "-", which alone is the default of the variable
+        t.get_ok('/timer').status_is(200).content_like(r'^\[[\w-]{12}\] Later$')
 
 with subtest('Timers and subprocesses'):
     with (
