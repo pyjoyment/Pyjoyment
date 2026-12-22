@@ -27,6 +27,62 @@ with subtest('Coroutines run in the loop of the reactor'):
     is_deeply_ok(got, [True, 'slept'], 'task ran while the reactor did')
     ok(task.done(), 'task done')
 
+# A timer of asyncio, not of the reactor, stops the loop of a reactor that would not stop by itself
+with subtest('start stops at the end of the last coroutine'):
+
+    async def slept():
+        await asyncio.sleep(0.01)
+        return 'slept'
+
+    async def failed():
+        await asyncio.sleep(0.01)
+        raise ValueError('failed')
+
+    async def waiting():
+        await asyncio.sleep(60)
+
+    def start(reactor):
+        late = []
+        guard = reactor.loop.call_later(10, lambda: (late.append(True), reactor.stop()))
+        reactor.start()
+        guard.cancel()
+        return not late
+
+    with Pyjo.Reactor.Asyncio.new() as reactor:
+        got = []
+        reactor.run_coroutine(slept(), got.append, got.append)
+        ok(start(reactor), 'stopped')
+        is_deeply_ok(got, ['slept'], 'resolved')
+
+    with Pyjo.Reactor.Asyncio.new() as reactor:
+        got = []
+        reactor.run_coroutine(failed(), got.append, got.append)
+        ok(start(reactor), 'stopped after an exception')
+        isa_ok(got[0], ValueError, 'rejected')
+
+    with Pyjo.Reactor.Asyncio.new() as reactor:
+        got = []
+        cancel = reactor.run_coroutine(waiting(), got.append, got.append)
+        reactor.timer(0.01, lambda reactor: cancel())
+        ok(start(reactor), 'stopped after a cancellation')
+        isa_ok(got[0], asyncio.CancelledError, 'cancelled')
+
+    # What the coroutine gives its result to may watch something again
+    with Pyjo.Reactor.Asyncio.new() as reactor:
+        got = []
+        reactor.run_coroutine(
+            slept(), lambda value: reactor.timer(0.01, lambda reactor: got.append('timer')), got.append
+        )
+        ok(start(reactor), 'stopped after a timer of the result')
+        is_deeply_ok(got, ['timer'], 'not before the timer')
+
+    with Pyjo.Reactor.Asyncio.new() as reactor:
+        got = []
+        reactor.run_coroutine(slept(), got.append, got.append)
+        reactor.timer(0.1, lambda reactor: got.append('timer'))
+        ok(start(reactor), 'stopped after a later timer')
+        is_deeply_ok(got, ['slept', 'timer'], 'not before the timer')
+
 with subtest('Callbacks see the running loop'):
     reactor = Pyjo.Reactor.Asyncio.new()
     loops = []

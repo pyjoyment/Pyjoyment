@@ -388,6 +388,10 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
             else:
                 resolve(task.result())
 
+            # The end of the coroutine ends start once nothing is watched, as an event does
+            if self._run and not self._watching():
+                self._stop()
+
         task.add_done_callback(done)
 
         def cancel() -> None:
