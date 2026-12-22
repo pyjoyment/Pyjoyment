@@ -18,7 +18,12 @@ back here.
   `Pyjo.Reactor` or `Pyjoyment.Plugin`, which `extend_path` keeps open: its
   wheel has only the module (`only-include` of hatchling), without the
   `__init__.py` of the packages, which are those of Pyjoyment. It depends on
-  Pyjoyment of PyPI, of the release that has what it needs. One that needs a
+  Pyjoyment of PyPI, of the lowest release that has what it needs, which only
+  `dependencies` of its `pyproject.toml` names, not its documentation, which
+  nothing raises. A pull request of Renovate that raises it is merged when the
+  distribution needs the newer release, and closed otherwise: Lock file
+  maintenance moves `uv.lock`, which CI tests with, to the newest release
+  either way. One that needs a
   change of Pyjoyment that is not released yet takes Pyjoyment from its Git
   repository with `tool.uv.sources` until the release, never from a path to
   the checkout next to it: uv applies the sources of a dependency of Git, so
