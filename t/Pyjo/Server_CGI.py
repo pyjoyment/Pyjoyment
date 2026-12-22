@@ -66,6 +66,11 @@ def later_chunks(c):
     )
 
 
+@get('/later/finish')
+def later_finish(c):
+    c.write_chunk(b'one', lambda c: Pyjo.IOLoop.timer(0.01, lambda loop: c.finish(b'two')))
+
+
 @get('/later/promise')
 async def later_promise(c):
     await Pyjo.Promise.timer(0.01)
@@ -183,7 +188,12 @@ with subtest('Chunked'):
 # Not in Mojolicious: responses that come later, once the application resumes the transaction, where Mojo writes the
 # default response
 with subtest('Later'):
-    for path, body in (('/later', b'Later!'), ('/later/chunks', b'onetwo'), ('/later/promise', b'Promised!')):
+    for path, body in (
+        ('/later', b'Later!'),
+        ('/later/chunks', b'onetwo'),
+        ('/later/finish', b'onetwo'),
+        ('/later/promise', b'Promised!'),
+    ):
         with local(
             {
                 'PATH_INFO': path,
