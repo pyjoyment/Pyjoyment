@@ -76,12 +76,18 @@ with subtest('Security headers'):
 with subtest('Metrics'):
     import Pyjo.Metrics
     import Pyjo.Metrics.Export
+    import Pyjo.Metrics.Runtime
 
     skill = Skills.read('deploy')
     section = re.search(r'^## Metrics\n(.*?)^## ', skill, re.M | re.S)[1]
     # The metrics that the section names are the ones of the instrumentation of the toolkit
-    for name in re.findall(r'`((?:http|pyjo)\.[a-z_.]+)`', section):
-        doc = Pyjo.Prove.__doc__ if name.startswith('pyjo.prove.') else Pyjo.Metrics.__doc__
+    for name in re.findall(r'`((?:cpython|http|process|pyjo|python)\.[a-z_.]+)`', section):
+        if name.startswith('pyjo.prove.'):
+            doc = Pyjo.Prove.__doc__
+        elif name.startswith(('http.', 'pyjo.')) and not name.startswith('pyjo.gc.'):
+            doc = Pyjo.Metrics.__doc__
+        else:
+            doc = Pyjo.Metrics.Runtime.__doc__
         like_ok(doc, rf'``{re.escape(name)}``', f'metric {name}')
     # The instruments of the section record to app.metrics, with a reader
     t = Pyjo.Test.Pyjo.new(app)

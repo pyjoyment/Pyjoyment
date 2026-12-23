@@ -906,7 +906,10 @@ requests of the servers, ``http.server.request.duration``, with the pattern
 of the route rather than the path, the requests in progress, the durations
 of the requests of :mod:`Pyjo.UserAgent`, the delay of the event loop and the
 workers that are ready, as the instrumentation of :mod:`Pyjo.Metrics` lists
-them.
+them. ``Pyjo.Metrics.Runtime.new(app.metrics)`` adds those of the process and of
+its Python, as the CPU time, the memory, the open file descriptors, the garbage
+collector and the uptime, which tell why a service is slow or that it has been
+started again, as :mod:`Pyjo.Metrics.Runtime` lists them.
 
 Nothing is recorded until an exporter adds a
 :class:`~Pyjo.Metrics.Export.MetricReader`, so the instruments cost nothing in

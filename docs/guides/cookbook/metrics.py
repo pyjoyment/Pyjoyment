@@ -1,5 +1,6 @@
 import Pyjo.Metrics
 import Pyjo.Metrics.Export
+import Pyjo.Metrics.Runtime
 
 from Pyjoyment.Lite import *
 
@@ -14,6 +15,9 @@ queue = []
 meter.create_observable_gauge(
     'shop.queue.size', callbacks=[lambda options: [Pyjo.Metrics.Observation(len(queue))]], unit='{order}'
 )
+
+# The metrics of the process and of Python
+Pyjo.Metrics.Runtime.new(app.metrics)
 
 
 def pay(order):

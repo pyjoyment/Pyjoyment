@@ -295,6 +295,8 @@ with subtest('Metrics'):
             'payments',
         )
         is_deeply_ok(metrics['shop.queue.size'], [{'attributes': {}, 'value': 2}], 'queue')
+        is_deeply_ok([p['value'] for p in metrics['python.info']], [1], 'Python')
+        cmp_ok(metrics['process.uptime'][0]['value'], '>', 0, 'uptime')
         routes = {p['attributes'].get('http.route') for p in metrics['http.server.request.duration']}
         is_deeply_ok(sorted(routes), ['/orders'], 'requests of the server, by their route')
         sandbox('metrics').reader.shutdown()

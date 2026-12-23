@@ -578,6 +578,9 @@ with subtest('Workers that are ready'):
     is_ok(len(ready), 3, 'each worker has told that it is ready')
 
 with subtest('Metrics of the workers'):
+    import Pyjo.Metrics.Runtime
+
+    import gc
     import json
     import tempfile
 
@@ -592,6 +595,11 @@ with subtest('Metrics of the workers'):
     hits.add(100)
     info.set(1)
 
+    # The collections of the manager, which a fork inherits, are not those of its workers
+    Pyjo.Metrics.Runtime.new(app.metrics)
+    for _ in range(300):
+        gc.collect(1)
+
     def hit(c):
         hits.add(1)
         c.render(text=str(os.getpid()))
@@ -602,7 +610,8 @@ with subtest('Metrics of the workers'):
             for rm in reader.collect().resource_metrics
             for sm in rm.scope_metrics
             for m in sm.metrics
-            if m.name in ('hits', 'info', 'stopped', 'pyjo.server.workers.ready')
+            if m.name
+            in ('hits', 'info', 'stopped', 'pyjo.server.workers.ready', 'process.uptime', 'cpython.gc.collections')
         }
 
     # What a worker records at its end is in its last metrics
@@ -654,6 +663,12 @@ with subtest('Metrics of the workers'):
     is_deeply_ok(got['before']['hits'], [['', 105]], 'the manager once and the workers')
     is_deeply_ok(got['before']['info'], series, 'a gauge for each worker')
     is_deeply_ok(got['before']['pyjo.server.workers.ready'], [['management', 2]], 'of the worker of management')
+    is_deeply_ok(
+        [worker for worker, _ in got['before']['process.uptime']], ['0', '1', 'management'], 'an uptime for each'
+    )
+    if 'cpython.gc.collections' in got['before']:
+        collections = max(value for _, value in got['before']['cpython.gc.collections'])
+        cmp_ok(collections, '<', 300, 'the garbage collector of the workers without the one of the manager')
     ok('hits' not in got['own'], 'the worker of management alone has none')
     is_deeply_ok(got['own']['info'], [['', 1]], 'a gauge without a worker')
     is_deeply_ok(got['after']['hits'], [['', 105]], 'the counter of the worker that has stopped')

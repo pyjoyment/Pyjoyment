@@ -315,7 +315,11 @@ which takes the file of the manager last, counts it once. The process that
 collects saves its own metrics first, as a counter that a scrape of another
 worker shows lower is a reset for Prometheus. A gauge has the place of its
 worker as an attribute, not its process ID, which would make a new series with
-each restart.
+each restart. The callback of an observable counter observes what its process
+has done since the fork: `Pyjo.Metrics.Runtime` takes off the statistics of the
+garbage collector that a fork inherits, which each worker would add to the sum
+again, and leaves out a metric that the platform does not give rather than
+approximate it.
 
 ## Distributions of Their Own
 
