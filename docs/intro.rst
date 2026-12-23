@@ -188,6 +188,7 @@ The commands of an application write what deploys it: ::
     ./myapp.py generate dockerfile             # the image of a container
     ./myapp.py generate kubernetes             # the manifests of Kubernetes, with Kustomize
     ./myapp.py generate lambda-zip             # the ZIP files of an event function of AWS Lambda
+    ./myapp.py generate cloud-run-source       # the archive of a service of Google Cloud Run, without an image
 
 The server listens on the port of ``PORT``, as Knative, Cloud Run, Render,
 Koyeb and Heroku set it, and stops gracefully on the ``TERM`` of its container.

@@ -106,6 +106,17 @@ generate app
 Use :mod:`Pyjoyment.Command.Author.generate.app` to generate application
 directory structure for a fully functional :mod:`Pyjoyment` application.
 
+generate cloud-run-source
+~~~~~~~~~~~~~~~~~~~~~~~~~
+::
+
+    $ ./myapp.py generate cloud-run-source
+    $ python -m MyApp generate cloud-run-source
+
+Use :mod:`Pyjoyment.Command.Author.generate.cloud_run_source` to generate the
+archive of application that Google Cloud Run runs on its own base image of
+Python, without a build.
+
 generate dockerfile
 ~~~~~~~~~~~~~~~~~~~
 ::

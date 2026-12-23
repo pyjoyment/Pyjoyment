@@ -344,6 +344,7 @@ This is the class hierarchy of the :mod:`Pyjoyment` distribution.
   - :mod:`Pyjoyment.Command`
 
     - :mod:`Pyjoyment.Command.Author.generate.app`
+    - :mod:`Pyjoyment.Command.Author.generate.cloud_run_source`
     - :mod:`Pyjoyment.Command.Author.generate.dockerfile`
     - :mod:`Pyjoyment.Command.Author.generate.kubernetes`
     - :mod:`Pyjoyment.Command.Author.generate.lambda_zip`
