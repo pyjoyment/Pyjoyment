@@ -71,6 +71,13 @@ python app.py prefork -l 'h2c://127.0.0.1:8080'             # HTTP/2 with prior 
 - `-m production` or `PYJO_MODE=production` hides the details of the
   exception pages, and a plugin of configuration reads `myapp.production.yml`; `PORT` of a platform, as
   Cloud Run or Knative, is the port when `-l` and `PYJO_LISTEN` are not given.
+- Cloud Run keeps some paths that end with `z` for itself, so give the plugin
+  others: `plugin('Health', livez='/health/live', readyz='/health/ready',
+  healthz=None)`. It gives 10 seconds to stop (`generate dockerfile
+  --graceful-timeout 8`), no CPU between the requests without
+  `--no-cpu-throttling`, and needs `PYJO_REVERSE_PROXY=1`. `generate
+  cloud-run-source` writes `dist/source.tar.gz`, which Cloud Run runs on its
+  base image of Python without a build, a preview.
 - INT and TERM stop gracefully, waiting for the requests in progress up to
   `--graceful-timeout` (25 seconds), and `--shutdown-delay` (`PYJO_SHUTDOWN_DELAY`)
   keeps serving with a failing `/readyz` before, so that a load balancer moves
