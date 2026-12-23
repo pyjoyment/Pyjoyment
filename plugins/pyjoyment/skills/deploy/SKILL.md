@@ -188,9 +188,11 @@ or `with histogram.time({'step': 'pay'}):`, and
   of a reader of your own goes on that port with `requires(management=True)`.
 - The toolkit records `http.server.request.duration`, with `http.route`, the
   pattern of the route rather than the path, `http.server.active_requests`,
-  `http.client.request.duration` of `Pyjo.UserAgent`, `pyjo.eventloop.delay`
-  and `pyjo.server.workers.ready`, with the semantic conventions of
-  OpenTelemetry where they have them.
+  `http.client.request.duration` of `Pyjo.UserAgent`, `pyjo.eventloop.delay`,
+  `pyjo.server.workers.ready`, and `pyjo.server.connection.count` and
+  `pyjo.server.connection.max`, whose ratio tells how close the server is to
+  `max_clients`, after which new connections wait, with the semantic conventions
+  of OpenTelemetry where they have them.
 - `Pyjo.Metrics.Runtime.new(app.metrics)`, once at the start of the
   application, after `import Pyjo.Metrics.Runtime`, adds the metrics of the
   process and of Python: `process.cpu.time`, `process.memory.usage`,

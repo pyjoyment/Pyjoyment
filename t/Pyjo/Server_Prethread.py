@@ -604,21 +604,28 @@ with subtest('Threads that are ready'):
     reader = Pyjo.Metrics.Export.MetricReader.new(workers=True)
     app.metrics = Pyjo.Metrics.new().add_reader(reader)
 
-    def gauge(c):
-        points = [
+    def values(name):
+        return [
             p.value
             for rm in reader.collect().resource_metrics
             for sm in rm.scope_metrics
             for m in sm.metrics
-            if m.name == 'pyjo.server.workers.ready'
+            if m.name == name
             for p in m.data.data_points
         ]
-        c.render(text=str(points))
+
+    def gauge(c):
+        c.render(text=str(values('pyjo.server.workers.ready')))
 
     app.routes.get('/gauge').requires(management=True).to(cb=gauge)
     listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
     prethread = Pyjo.Server.Prethread.new(
-        app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prethread.pid'), workers=2
+        app=app,
+        heartbeat_interval=0.5,
+        listen=listen,
+        max_clients=7,
+        pid_file=tempdir().child('prethread.pid'),
+        workers=2,
     )
     prethread.app.log.level = 'fatal'
     ready, got = [], {}
@@ -628,7 +635,7 @@ with subtest('Threads that are ready'):
     def heartbeat(prethread, id):
         if prethread.healthy < 3 or 'after' in got:
             return
-        management = prethread.ports()[1]
+        application, management = prethread.ports()
         with Pyjo.UserAgent.new() as ua:
             told = ua.get(f'http://127.0.0.1:{management}/ready').res.text
             if 'before' not in got:
@@ -637,12 +644,25 @@ with subtest('Threads that are ready'):
             elif told == '2':
                 got['after'] = (told, prethread.ready)
                 got['gauge'] = ua.get(f'http://127.0.0.1:{management}/gauge').res.text
+                # The connections of the threads of the application, which share the metrics, without the one of management
+                connections = [socket.create_connection(('127.0.0.1', application)) for _ in range(3)]
+                for _ in range(200):
+                    got['connections'] = values('pyjo.server.connection.count')
+                    if got['connections'] == [3]:
+                        break
+                    time.sleep(0.01)
+                got['max'] = values('pyjo.server.connection.max')
+                for connection in connections:
+                    connection.close()
                 signal.raise_signal(signal.SIGTERM)
 
     prethread.run()
     is_deeply_ok(got['before'], ('0', 0), 'no thread is ready')
     is_deeply_ok(got['after'], ('2', 2), 'the threads of the application are ready')
     is_ok(got['gauge'], '[2]', 'in the metrics of the worker of management')
+    is_deeply_ok(got['connections'], [3], 'the connections of the threads of the application')
+    is_deeply_ok(got['max'], [14], 'their limits')
+    is_deeply_ok(values('pyjo.server.connection.max'), [], 'none once the threads have stopped')
     is_ok(len(ready), 3, 'each thread has told that it is ready')
 
 done_testing()

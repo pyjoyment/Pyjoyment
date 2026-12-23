@@ -169,6 +169,11 @@ VERSIONS = {
     'TLSv1_3': ssl.TLSVersion.TLSv1_3,
 }
 
+# The event loops of the servers that run in the process, by the metrics that count their connections, as the threads of
+# Pyjo.Server.Prethread share them
+_SERVING: 'weakref.WeakKeyDictionary[Pyjo.Metrics.object, dict[int, Pyjo.IOLoop.object]]' = weakref.WeakKeyDictionary()
+_SERVING_LOCK = threading.Lock()
+
 
 class Pyjo_Server_Daemon(Pyjo.Server.object):
     """
@@ -603,6 +608,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # Make sure the event loop can be stopped in regular intervals, which also measure its delay
         loop = self.ioloop
         interval = self._delay(loop)
+        served = self._serving(loop)
         graceful = immediate = False
 
         # Unlike Mojolicious: INT and TERM stop the event loop gracefully, as Docker and Kubernetes stop the server with
@@ -674,6 +680,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             for name, handler in handlers.items():
                 signal.signal(name, handler)
             loop.remove(interval)
+            served()
             loop.unsubscribe('finish', finished)
             self.max_requests = max_requests
 
@@ -702,6 +709,22 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             histogram[0].record(max(0.0, now - then - 1))
 
         return loop.recurring(1, tick)
+
+    # Not in Mojolicious: the connections of the event loop and their limit, until the function that it returns is called.
+    # The event loops of the same metrics are summed in one callback, as the last observation of the same attributes
+    # replaces the ones before it
+    def _serving(self, loop: Pyjo.IOLoop.object) -> Callable[[], None]:
+        metrics = getattr(self.app, 'metrics', None) or Pyjo.Metrics.singleton
+        with _SERVING_LOCK:
+            if (loops := _SERVING.get(metrics)) is None:
+                loops = _SERVING[metrics] = {}
+                _observe_connections(metrics, loops)
+            loops[id(loop)] = loop
+
+        def served() -> None:
+            loops.pop(id(loop), None)
+
+        return served
 
     # Not in Mojolicious: the start of the server, which the application learns as it learns its end, and after which the
     # server is ready, once the promise of the application is fulfilled
@@ -1187,6 +1210,30 @@ def _flag(query: Any, name: str) -> bool:
 # Not in Mojolicious: a listen location of management
 def _managed(location: Location) -> bool:
     return _flag(Pyjo.URL.new(str(location)).query, 'management')
+
+
+def _observe_connections(metrics: Pyjo.Metrics.object, loops: dict[int, Pyjo.IOLoop.object]) -> None:
+    def observe(value: Callable[[Pyjo.IOLoop.object], int]) -> Pyjo.Metrics.Callback:
+        def callback(options: Pyjo.Metrics.CallbackOptions) -> list[Pyjo.Metrics.Observation]:
+            # A copy, as another thread may start or stop meanwhile
+            values = [value(loop) for loop in loops.copy().values()]
+            return [Pyjo.Metrics.Observation(sum(values))] if values else []
+
+        return callback
+
+    meter = metrics.meter('Pyjo.Server.Daemon')
+    meter.create_observable_up_down_counter(
+        'pyjo.server.connection.count',
+        callbacks=[observe(lambda loop: len(loop._in))],  # pyright: ignore[reportPrivateUsage]
+        unit='{connection}',
+        description='Number of the connections that the server has accepted and that are open.',
+    )
+    meter.create_observable_up_down_counter(
+        'pyjo.server.connection.max',
+        callbacks=[observe(lambda loop: loop.max_connections)],
+        unit='{connection}',
+        description='Number of the connections after which the server stops accepting new ones.',
+    )
 
 
 def _number(value: str | None, default: float) -> float:
