@@ -34,6 +34,12 @@ is left out.
     A counter of the time that the garbage collector has taken, in seconds,
     with ``cpython.gc.generation``, on CPython 3.15 and newer.
 
+``pyjo.info``
+    A gauge that is always ``1``, with the ``version`` of Pyjoyment and the
+    ``reactor`` in its attributes, as ``Pyjo.Reactor.Asyncio``, the one that
+    :meth:`Pyjo.Reactor.Pyjo_Reactor.detect` gives, which is not the one of
+    ``PYJO_REACTOR`` when that does not load.
+
 ``process.context_switches``
     A counter of the context switches, with ``process.context_switch.type``,
     ``voluntary`` for those that wait, as for I/O, and ``involuntary`` for those
@@ -75,8 +81,7 @@ own, without what the manager had before it started them. For an exporter that
 collects all of them, as the section Workers of :mod:`Pyjo.Metrics` has it, the
 counters and the up-down counters are the sum of the workers, without the
 manager, so ``process.memory.usage`` counts the memory that the workers share
-once for each of them, and ``process.uptime`` and ``python.info`` have a series
-for each worker.
+once for each of them, and the gauges have a series for each worker.
 
 See also
 --------
@@ -93,10 +98,12 @@ Classes
 
 import Pyjo.Base
 import Pyjo.Metrics
+import Pyjo.Reactor
 
 from Pyjo.Metrics import CallbackOptions, Observation
 
 import gc
+import importlib.metadata
 import os
 import platform
 import sys
@@ -108,6 +115,12 @@ from typing import Any, cast
 if sys.platform != 'win32':
     import resource
 
+
+_version: str | None = None
+try:
+    _version = importlib.metadata.version('Pyjoyment')
+except importlib.metadata.PackageNotFoundError:
+    pass
 
 # When the process started, as far as its metrics know, and the statistics of the garbage collector that it had then, as
 # a fork has those of its parent, where the kernel starts its CPU time from zero
@@ -162,7 +175,8 @@ class Pyjo_Metrics_Runtime(Pyjo.Base.object):
             'process.unix.file_descriptor.count', [_file_descriptors], '{file_descriptor}', 'Open file descriptors.'
         )
         gauge('process.uptime', [_uptime], 's', 'Time since the process was started.')
-        gauge('python.info', [_info], '', 'The version of Python.')
+        gauge('pyjo.info', [_pyjo_info], '', 'The version of Pyjoyment and its reactor.')
+        gauge('python.info', [_python_info], '', 'The version of Python.')
 
 
 # The callbacks of the instruments, which observe nothing where the platform does not give the metric
@@ -239,7 +253,15 @@ def _uptime(options: CallbackOptions) -> list[Observation]:
     return [Observation(time.monotonic() - _started)]
 
 
-def _info(options: CallbackOptions) -> list[Observation]:
+# The version is left out, as in the resource, when Pyjoyment is not installed
+def _pyjo_info(options: CallbackOptions) -> list[Observation]:
+    attributes = {'reactor': Pyjo.Reactor.detect()}
+    if _version is not None:
+        attributes['version'] = _version
+    return [Observation(1, attributes)]
+
+
+def _python_info(options: CallbackOptions) -> list[Observation]:
     major, minor, patchlevel = platform.python_version_tuple()
     return [
         Observation(

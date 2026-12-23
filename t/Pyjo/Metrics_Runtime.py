@@ -2,6 +2,7 @@ import Pyjo.Log
 import Pyjo.Metrics
 import Pyjo.Metrics.Export
 import Pyjo.Metrics.Runtime
+import Pyjo.Reactor
 
 from Pyjo.Test import *
 
@@ -54,7 +55,7 @@ runtime = Pyjo.Metrics.Runtime.new(metrics)
 
 with subtest('Metrics of the platform'):
     is_ok(runtime.metrics, metrics, 'right metrics')
-    expected = {'process.cpu.time', 'process.uptime', 'python.info'}
+    expected = {'process.cpu.time', 'process.uptime', 'pyjo.info', 'python.info'}
     if CPYTHON:
         expected |= {'cpython.gc.collections', 'cpython.gc.collected_objects', 'cpython.gc.uncollectable_objects'}
         if sys.version_info >= (3, 15):
@@ -68,7 +69,7 @@ with subtest('Metrics of the platform'):
     collected = collect(metrics)
     is_deeply_ok(sorted(collected), sorted(expected), 'right metrics')
     gauges = sorted(name for name, m in collected.items() if isinstance(m.data, Pyjo.Metrics.Export.Gauge))
-    is_deeply_ok(gauges, ['process.uptime', 'python.info'], 'right gauges')
+    is_deeply_ok(gauges, ['process.uptime', 'pyjo.info', 'python.info'], 'right gauges')
     up_down = {
         name for name, m in collected.items() if isinstance(m.data, Pyjo.Metrics.Export.Sum) and not m.data.is_monotonic
     }
@@ -177,6 +178,25 @@ with subtest('Python'):
     numbers = [point.attributes[name] for name in ('major', 'minor', 'patchlevel')]
     is_deeply_ok(numbers, list(platform.python_version_tuple()), 'right numbers')
 
+with subtest('Pyjoyment'):
+    (point,) = collect(metrics)['pyjo.info'].data.data_points
+    is_ok(point.value, 1, 'always 1')
+    is_ok(point.attributes['reactor'], Pyjo.Reactor.detect(), 'right reactor')
+    is_ok(point.attributes.get('version'), metrics.resource.get('telemetry.sdk.version'), 'right version')
+
+    # A reactor that does not load is replaced by the default one, which the metric tells
+    for reactor, expected in (
+        ('Pyjo.Reactor.Poll', 'Pyjo.Reactor.Poll'),
+        ('Pyjo.Reactor.DoesNotExist', 'Pyjo.Reactor.Asyncio'),
+    ):
+        with mock.patch.dict(os.environ, PYJO_REACTOR=reactor):
+            (point,) = collect(metrics)['pyjo.info'].data.data_points
+        is_ok(point.attributes['reactor'], expected, f'PYJO_REACTOR={reactor}')
+
+    with mock.patch.object(Pyjo.Metrics.Runtime, '_version', None):
+        (point,) = collect(metrics)['pyjo.info'].data.data_points
+    is_deeply_ok(sorted(point.attributes), ['reactor'], 'no version when it is not installed')
+
 with subtest('Resource'):
     is_ok(metrics.resource['process.runtime.name'], sys.implementation.name, 'right name')
     version = '.'.join(str(n) for n in sys.implementation.version[:3])
@@ -209,7 +229,7 @@ with subtest('Platform without the metrics'):
         mock.patch.object(sys, 'platform', 'win32'),
     ):
         names = sorted(collect(other))
-    is_deeply_ok(names, ['process.cpu.time', 'process.uptime', 'python.info'], 'left out')
+    is_deeply_ok(names, ['process.cpu.time', 'process.uptime', 'pyjo.info', 'python.info'], 'left out')
     is_deeply_ok(messages, [], 'no callback failed')
 
 with subtest('Singleton'):

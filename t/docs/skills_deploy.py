@@ -84,7 +84,7 @@ with subtest('Metrics'):
     for name in re.findall(r'`((?:cpython|http|process|pyjo|python)\.[a-z_.]+)`', section):
         if name.startswith('pyjo.prove.'):
             doc = Pyjo.Prove.__doc__
-        elif name.startswith(('http.', 'pyjo.')) and not name.startswith('pyjo.gc.'):
+        elif name.startswith(('http.', 'pyjo.')) and not name.startswith(('pyjo.gc.', 'pyjo.info')):
             doc = Pyjo.Metrics.__doc__
         else:
             doc = Pyjo.Metrics.Runtime.__doc__

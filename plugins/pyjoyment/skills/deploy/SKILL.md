@@ -195,7 +195,7 @@ or `with histogram.time({'step': 'pay'}):`, and
   application, after `import Pyjo.Metrics.Runtime`, adds the metrics of the
   process and of Python: `process.cpu.time`, `process.memory.usage`,
   `process.unix.file_descriptor.count`, `process.uptime`, `cpython.gc.collections`,
-  `pyjo.gc.time`, `python.info` and others. One that the platform does not give is
+  `pyjo.gc.time`, `python.info`, `pyjo.info` with the reactor, and others. One that the platform does not give is
   left out, as the memory anywhere but on Linux.
 - Each process has metrics of its own, and a scrape reaches one: with
   `prefork`, the reader of a scrape is `MetricReader.new(workers=True)`, added
