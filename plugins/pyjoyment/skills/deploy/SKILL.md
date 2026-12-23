@@ -77,7 +77,9 @@ python app.py prefork -l 'h2c://127.0.0.1:8080'             # HTTP/2 with prior 
   --graceful-timeout 8`), no CPU between the requests without
   `--no-cpu-throttling`, and needs `PYJO_REVERSE_PROXY=1`. `generate
   cloud-run-source` writes `dist/source.tar.gz`, which Cloud Run runs on its
-  base image of Python without a build, a preview.
+  base image of Python without a build, a preview. A function of Cloud Run
+  returns the WSGI application, `application = app.start()` with `PYJO_WSGI=1`,
+  from `def hello(request)` of `main.py`, without WebSockets.
 - INT and TERM stop gracefully, waiting for the requests in progress up to
   `--graceful-timeout` (25 seconds), and `--shutdown-delay` (`PYJO_SHUTDOWN_DELAY`)
   keeps serving with a failing `/readyz` before, so that a load balancer moves
