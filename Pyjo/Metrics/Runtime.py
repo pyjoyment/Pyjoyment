@@ -211,9 +211,15 @@ def _context_switches(options: CallbackOptions) -> list[Observation]:
     ]
 
 
+# os.times() counts in ticks of the clock, of 10 ms, which hide the CPU time of a process with little to do
 def _cpu_time(options: CallbackOptions) -> list[Observation]:
-    times = os.times()
-    return [Observation(times.user, {'cpu.mode': 'user'}), Observation(times.system, {'cpu.mode': 'system'})]
+    if sys.platform == 'win32':
+        times = os.times()
+        user, system = times.user, times.system
+    else:
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        user, system = usage.ru_utime, usage.ru_stime
+    return [Observation(user, {'cpu.mode': 'user'}), Observation(system, {'cpu.mode': 'system'})]
 
 
 def _paging_faults(options: CallbackOptions) -> list[Observation]:
