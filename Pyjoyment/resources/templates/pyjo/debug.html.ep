@@ -81,7 +81,7 @@
               <div class="dropdown-menu" aria-labelledby="communityDropdown">
                 <a class="dropdown-item" href="https://github.com/pyjoyment/Pyjoyment/issues">Issues</a>
                 <a class="dropdown-item" href="https://pypi.org/project/Pyjoyment/">PyPI</a>
-                <a class="dropdown-item" href="https://mojolicious.org">Mojolicious</a>
+                <a class="dropdown-item" href="https://pyjoyment.dev/">Pyjoyment</a>
               </div>
             </li>
             <li class="nav-item">
