@@ -6,6 +6,7 @@ os.environ['PYJO_MODE'] = 'development'
 import Pyjo.IOLoop
 import Pyjo.Metrics
 import Pyjo.Metrics.Export
+import Pyjo.Promise
 import Pyjo.Reactor.Asyncio
 import Pyjo.Server.ASGI
 import Pyjo.Server.Daemon
@@ -194,5 +195,70 @@ def unix():
         'the path is the address, without a port',
     )
 
+
+with subtest('Connections of a server'):
+    # A connection that is kept alive and a WebSocket, which are open without a request in progress
+    measure()
+
+    def connections():
+        collected = collect()
+        names = ('pyjo.server.connection.count', 'pyjo.server.connection.max', 'http.server.active_requests')
+        return [sum(p.value for p in collected[name]) if name in collected else None for name in names]
+
+    got = {}
+    daemon = Pyjo.Server.Daemon.new(app=app, listen=['http://127.0.0.1'], max_clients=5, silent=True)
+    other = Pyjo.Server.Daemon.new(app=app, ioloop=Pyjo.IOLoop.new(), max_clients=7, silent=True)
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+
+    async def closed(count):
+        # The server learns the end of a connection in a later cycle of the event loop
+        for _ in range(200):
+            if connections()[0] == count:
+                break
+            await Pyjo.Promise.timer(0.01)
+        return connections()
+
+    async def scenario():
+        try:
+            port = daemon.ports()[0]
+            got['start'] = connections()
+            await ua.get_p(f'http://127.0.0.1:{port}/active/1')
+            got['keep-alive'] = await closed(1)
+            ws = await ua.websocket_p(f'ws://127.0.0.1:{port}/ws/1')
+            got['websocket'] = await closed(1)
+            await ua.get_p(f'http://127.0.0.1:{port}/active/1')
+            got['both'] = await closed(2)
+            served = other._serving(other.ioloop)
+            got['two servers'] = connections()
+            served()
+            got['one server'] = connections()
+            finished = Pyjo.Promise.new()
+            ws.on('finish', lambda *args: finished.resolve())
+            ws.finish()
+            await finished
+            got['closed'] = await closed(1)
+        except Exception as e:
+            got['error'] = repr(e)
+        finally:
+            Pyjo.IOLoop.stop()
+
+    max_connections = Pyjo.IOLoop.singleton.max_connections
+    Pyjo.IOLoop.next_tick(lambda loop: scenario())
+    timeout = Pyjo.IOLoop.timer(10, lambda loop: loop.stop())
+    other.ioloop.max_connections = 7
+    daemon.run()
+    Pyjo.IOLoop.remove(timeout)
+    Pyjo.IOLoop.singleton.max_connections = max_connections
+    ua.close()
+    is_ok(got.get('error'), None, 'no error')
+    is_deeply_ok(got.get('start'), [0, 5, None], 'no connection')
+    is_deeply_ok(got.get('keep-alive'), [1, 5, 0], 'kept alive without a request')
+    is_deeply_ok(got.get('websocket'), [1, 5, 0], 'WebSocket on the same connection')
+    is_deeply_ok(got.get('both'), [2, 5, 0], 'WebSocket and one kept alive')
+    is_deeply_ok(got.get('two servers'), [2, 12, 0], 'two servers of the same metrics')
+    is_deeply_ok(got.get('one server'), [2, 5, 0], 'one of them has stopped')
+    is_deeply_ok(got.get('closed'), [1, 5, 0], 'WebSocket closed')
+    is_deeply_ok(connections()[:2], [None, None], 'none once the server has stopped')
+    daemon.close()
 
 done_testing()

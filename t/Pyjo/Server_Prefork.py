@@ -604,14 +604,16 @@ with subtest('Metrics of the workers'):
         hits.add(1)
         c.render(text=str(os.getpid()))
 
+    names = ('hits', 'info', 'stopped', 'process.uptime', 'cpython.gc.collections', 'pyjo.server.workers.ready')
+    names += ('pyjo.server.connection.count', 'pyjo.server.connection.max')
+
     def collected(reader):
         return {
             m.name: sorted([p.attributes.get('pyjo.server.worker', ''), p.value] for p in m.data.data_points)
             for rm in reader.collect().resource_metrics
             for sm in rm.scope_metrics
             for m in sm.metrics
-            if m.name
-            in ('hits', 'info', 'stopped', 'pyjo.server.workers.ready', 'process.uptime', 'cpython.gc.collections')
+            if m.name in names
         }
 
     # What a worker records at its end is in its last metrics
@@ -624,7 +626,12 @@ with subtest('Metrics of the workers'):
     app.routes.get('/own').requires(management=True).to(cb=lambda c: c.render(json=collected(own)))
     listen = ['http://127.0.0.1', 'http://127.0.0.1?management=1']
     prefork = Pyjo.Server.Prefork.new(
-        app=app, heartbeat_interval=0.5, listen=listen, pid_file=tempdir().child('prefork.pid'), workers=2
+        app=app,
+        heartbeat_interval=0.5,
+        listen=listen,
+        max_clients=7,
+        pid_file=tempdir().child('prefork.pid'),
+        workers=2,
     )
     prefork.app.log.level = 'fatal'
     reap, got = [], {}
@@ -645,8 +652,13 @@ with subtest('Metrics of the workers'):
             if 'pid' not in got:
                 got['dir'] = prefork._metrics.dir
                 got['pid'] = [int(ua.get(f'http://127.0.0.1:{application}/').res.text) for _ in range(5)][0]
+                got['open'] = [socket.create_connection(('127.0.0.1', application)) for _ in range(3)]
             elif 'before' not in got:
-                if (metrics := get('all'))['hits'] == [['', 105]] and len(metrics['info']) == 3:
+                metrics = get('all')
+                opened = metrics.get('pyjo.server.connection.count') == [['', 3]]
+                if metrics['hits'] == [['', 105]] and len(metrics['info']) == 3 and opened:
+                    for connection in got['open']:
+                        connection.close()
                     got['before'], got['own'] = metrics, get('own')
                     os.kill(got['pid'], signal.SIGTERM)
             elif reap and len((metrics := get('all'))['info']) == 3:
@@ -662,6 +674,10 @@ with subtest('Metrics of the workers'):
     series = [['0', 1], ['1', 1], ['management', 1]]
     is_deeply_ok(got['before']['hits'], [['', 105]], 'the manager once and the workers')
     is_deeply_ok(got['before']['info'], series, 'a gauge for each worker')
+    is_deeply_ok(got['before']['pyjo.server.connection.count'], [['', 3]], 'the connections of the workers')
+    is_deeply_ok(got['before']['pyjo.server.connection.max'], [['', 14]], 'the limits of the workers')
+    ok('pyjo.server.connection.max' not in got['own'], 'not those of the worker of management')
+    is_deeply_ok(got['after']['pyjo.server.connection.max'], [['', 14]], 'without the worker that has stopped')
     is_deeply_ok(got['before']['pyjo.server.workers.ready'], [['management', 2]], 'of the worker of management')
     is_deeply_ok(
         [worker for worker, _ in got['before']['process.uptime']], ['0', '1', 'management'], 'an uptime for each'

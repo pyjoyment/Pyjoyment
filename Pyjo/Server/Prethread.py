@@ -311,6 +311,7 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
         loop = worker.ioloop = Pyjo.IOLoop.singleton
         worker.acceptors, worker._connections, worker._servers, worker._managing = [], {}, {}, set()
         worker.cleanup, worker.silent = False, True
+        served = None
         try:
             # The listen sockets of the manager, duplicated, as the worker closes them. On Windows, the workers share the
             # sockets of the manager and leave them open, as accept of a duplicate, of WSADuplicateSocket or of
@@ -347,6 +348,10 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
 
             # The delay of the event loop of the thread
             worker._delay(loop)
+
+            # The connections of a worker of the application, not those of the worker of management
+            if not management:
+                served = worker._serving(loop)
 
             # The manager stops the worker with a byte, gracefully, after the delay of the graceful shutdown, or
             # immediately, also when it is gone
@@ -388,6 +393,8 @@ class Pyjo_Server_Prethread(Pyjo.Server.Prefork.object):
         except BaseException:
             traceback.print_exc()
         finally:
+            if served is not None:
+                served()
             loop.reactor.remove(control)
             control.close()
             if received is not None:

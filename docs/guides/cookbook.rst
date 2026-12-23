@@ -904,7 +904,8 @@ The toolkit records its own metrics too, with the semantic conventions of
 OpenTelemetry, which the dashboards of them show: the durations of the
 requests of the servers, ``http.server.request.duration``, with the pattern
 of the route rather than the path, the requests in progress, the durations
-of the requests of :mod:`Pyjo.UserAgent`, the delay of the event loop and the
+of the requests of :mod:`Pyjo.UserAgent`, the delay of the event loop, the
+connections of the server and their limit, and the
 workers that are ready, as the instrumentation of :mod:`Pyjo.Metrics` lists
 them. ``Pyjo.Metrics.Runtime.new(app.metrics)`` adds those of the process and of
 its Python, as the CPU time, the memory, the open file descriptors, the garbage

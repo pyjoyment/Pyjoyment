@@ -87,6 +87,20 @@ Prometheus has it, as ``http_server_request_duration_seconds``.
     server and of each of its workers, in seconds, as a callback that blocks
     the event loop delays every other one.
 
+``pyjo.server.connection.count`` and ``pyjo.server.connection.max``
+    Observable up-down counters of the connections that a server has accepted
+    and that are open, also those that are kept alive between two requests
+    and the WebSockets, which ``http.server.active_requests`` does not count,
+    and of how many it can have, ``max_clients`` of
+    :attr:`Pyjo.Server.Daemon.Pyjo_Server_Daemon.max_clients`, after which it
+    stops accepting new ones, which wait. They are those of all the event
+    loops of the server, the workers of the application of
+    :mod:`Pyjo.Server.Prethread`, without the one of management, and those of
+    :mod:`Pyjo.Server.Prefork` once they are summed, so that the ratio of the
+    two tells how close the server is to its limit. A server of one process
+    counts the connections of its listen locations of management too, which take
+    a place of the limit.
+
 ``pyjo.server.workers.ready``
     An observable gauge of the workers of the application of
     :mod:`Pyjo.Server.Prefork` and :mod:`Pyjo.Server.Prethread` that are

@@ -968,6 +968,10 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             # Not in Mojolicious: the delay of the event loop of the worker
             self._delay(loop)
 
+            # Not in Mojolicious: the connections of a worker of the application, not those of the worker of management
+            if not management:
+                self._serving(loop)
+
             # Clean worker environment
             for name in (signal.SIGCHLD, signal.SIGTTIN, signal.SIGTTOU):
                 signal.signal(name, signal.SIG_DFL)
