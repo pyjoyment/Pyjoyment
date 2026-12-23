@@ -42,6 +42,9 @@ examples/*/function/dist/
 /examples/cloud_run/app/Dockerfile
 /examples/cloud_run/app/.dockerignore
 
+# The source of the function of Cloud Run that OpenTofu packs
+/examples/cloud_run_functions/dist/
+
 # Logs, as the one of TF_LOG_PATH of OpenTofu
 *.log
 

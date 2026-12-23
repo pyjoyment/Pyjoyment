@@ -1795,6 +1795,25 @@ otherwise, as the directory `examples/cloud_run_source
 <https://github.com/pyjoyment/Pyjoyment/tree/main/examples/cloud_run_source>`_
 of the repository deploys it with OpenTofu.
 
+A project whose deployments are functions of Cloud Run, formerly Cloud
+Functions, runs an application as one too. A function is a service whose
+server is `Functions Framework
+<https://github.com/GoogleCloudPlatform/functions-framework-python>`_, which
+calls a function of ``main.py`` with each request of Flask, and Flask takes a
+WSGI application as a response:
+
+.. literalinclude:: ../../examples/cloud_run_functions/function/main.py
+    :language: python
+    :start-at: # The WSGI application with PYJO_WSGI=1
+
+The function needs ``PYJO_WSGI=1`` in its environment, and
+``functions-framework`` next to ``Pyjoyment`` in ``requirements.txt``. A
+request has a thread there, also while an action waits, and WebSockets do not
+work, so a service with the server of Pyjoyment is the better choice where
+both are possible. The directory `examples/cloud_run_functions
+<https://github.com/pyjoyment/Pyjoyment/tree/main/examples/cloud_run_functions>`_
+of the repository deploys the function with OpenTofu.
+
 Standard input and output
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
