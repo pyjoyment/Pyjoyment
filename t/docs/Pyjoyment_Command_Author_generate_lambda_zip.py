@@ -21,7 +21,7 @@ exe = os.environ.pop('PYJO_EXE', None)
 python = f'{sys.version_info.major}.{sys.version_info.minor}'
 log = Pyjo.File.tempfile()
 os.environ['FAKE_UV_LOG'] = log.to_str()
-Pyjoyment.Command.Author.generate.lambda_zip._uv = FakeUV.command
+Pyjoyment.Command.Author.generate._bundle.uv = FakeUV.command
 
 
 def generate(dir, *args):

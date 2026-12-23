@@ -376,6 +376,7 @@ strict = [
   "Pyjoyment/__main__.py",
   "Pyjoyment/Command/__init__.py",
   "Pyjoyment/Command/Author/__init__.py",
+  "Pyjoyment/Command/Author/generate/_bundle.py",
   "Pyjoyment/Command/Author/generate/__init__.py",
   "Pyjoyment/Command/Author/generate/app.py",
   "Pyjoyment/Command/Author/generate/dockerfile.py",

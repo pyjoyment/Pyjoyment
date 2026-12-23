@@ -659,8 +659,8 @@ with subtest('generate lambda-zip'):
     ok(lambda_zip.description, 'has a description')
     like_ok(lambda_zip.usage, r'lambda-zip', 'has usage information')
     uv = Pyjo.File.tempdir()
-    _uv = Pyjoyment.Command.Author.generate.lambda_zip._uv
-    Pyjoyment.Command.Author.generate.lambda_zip._uv = FakeUV.command
+    _uv = Pyjoyment.Command.Author.generate._bundle.uv
+    Pyjoyment.Command.Author.generate._bundle.uv = FakeUV.command
     version = f'{sys.version_info.major}.{sys.version_info.minor}'
 
     def generate(*args, **env):
@@ -770,7 +770,7 @@ with subtest('generate lambda-zip'):
         for module in Pyjo.File.path(sysconfig.get_paths()['stdlib']).list().grep(re.compile(r'\.py$')):
             module.copy_to(modules)
         with local(PYTHONHASHSEED='0', PYTHON_CPU_COUNT=cpus):
-            code = Pyjoyment.Command.Author.generate.lambda_zip._COMPILE
+            code = Pyjoyment.Command.Author.generate._bundle.COMPILE
             subprocess.run([sys.executable, '-c', code, modules.to_str(), '/opt/python'], check=True)
         compiled.append({path.basename(): path.slurp() for path in modules.child('__pycache__').list()})
     ok(len(compiled[0]) > 64, 'modules of more than one chunk')
@@ -800,7 +800,7 @@ with subtest('generate lambda-zip'):
         modules = Pyjo.File.tempdir()
         Pyjo.File.path(sysconfig.get_paths()['stdlib']).child('os.py').copy_to(modules)
         with local(PYTHONHASHSEED='0', PYTHONPATH=site.to_str(), GC_LOG=site.child('log').to_str()):
-            code = Pyjoyment.Command.Author.generate.lambda_zip._COMPILE
+            code = Pyjoyment.Command.Author.generate._bundle.COMPILE
             subprocess.run([sys.executable, '-c', code, modules.to_str(), '/opt/python'], check=True)
         ok(modules.child('__pycache__').list().size, 'module compiled')
         ok(not os.path.exists(site.child('log')), 'no collection')
@@ -1100,7 +1100,7 @@ with subtest('generate lambda-zip'):
             re.compile(r'^Command "uv python install" failed with exit status 2'),
             'failed command',
         )
-    Pyjoyment.Command.Author.generate.lambda_zip._uv = _uv
+    Pyjoyment.Command.Author.generate._bundle.uv = _uv
     with local(PATH=''):
         throws_ok(lambda: lambda_zip.run(), re.compile(r'^Command "uv" not found'), 'no uv')
     buffer = io.StringIO()
