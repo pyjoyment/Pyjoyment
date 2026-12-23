@@ -35,6 +35,13 @@ benchmarks/venv/
 # The ZIP files of the functions that "generate lambda-zip" writes for OpenTofu
 examples/*/function/dist/
 
+# The archive that "generate cloud-run-source" writes for OpenTofu
+/examples/cloud_run_source/app/dist/
+
+# The files of "generate dockerfile" for the image that OpenTofu builds
+/examples/cloud_run/app/Dockerfile
+/examples/cloud_run/app/.dockerignore
+
 # Logs, as the one of TF_LOG_PATH of OpenTofu
 *.log
 

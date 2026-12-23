@@ -6,17 +6,19 @@ script, which shows the same thing in Perl.
 
 ## Layout
 
-| Directory        | What it holds                                                                                          |
-| ---------------- | ------------------------------------------------------------------------------------------------------ |
-| `pyjo/`          | the toolkit: objects, events, URLs, the event loop, and TCP clients and servers on it                  |
-| `pyjoyment/`     | applications of the framework, `Pyjoyment.Lite`                                                        |
-| `mount/`         | applications of other frameworks, WSGI, ASGI, FastCGI, CGI and AWS Lambda, mounted in `Pyjoyment.Lite` |
-| `servers/`       | applications on the servers of Pyjoyment, on ASGI, WSGI and CGI, and on AWS Lambda                     |
-| `lambda/`        | an application of `Pyjoyment.Lite` as an event function of AWS Lambda, deployed with OpenTofu          |
-| `lambda_stream/` | the same, with the responses that AWS Lambda streams through a Function URL                            |
-| `lambda_zip/`    | the same, on a custom runtime with the ZIP files of `generate lambda-zip`                              |
-| `ua/`            | the user agent: requests, web scraping, and a server and a user agent in one event loop                |
-| `test_service/`  | a test of `Pyjo.Test` that runs again and again as a service, with its results in the log              |
+| Directory           | What it holds                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `pyjo/`             | the toolkit: objects, events, URLs, the event loop, and TCP clients and servers on it                  |
+| `pyjoyment/`        | applications of the framework, `Pyjoyment.Lite`                                                        |
+| `mount/`            | applications of other frameworks, WSGI, ASGI, FastCGI, CGI and AWS Lambda, mounted in `Pyjoyment.Lite` |
+| `servers/`          | applications on the servers of Pyjoyment, on ASGI, WSGI and CGI, and on AWS Lambda                     |
+| `lambda/`           | an application of `Pyjoyment.Lite` as an event function of AWS Lambda, deployed with OpenTofu          |
+| `lambda_stream/`    | the same, with the responses that AWS Lambda streams through a Function URL                            |
+| `lambda_zip/`       | the same, on a custom runtime with the ZIP files of `generate lambda-zip`                              |
+| `cloud_run/`        | an application of `Pyjoyment.Lite` in a container of Google Cloud Run, deployed with OpenTofu          |
+| `cloud_run_source/` | the same, from its source on the base image of Cloud Run, without an image of its own                  |
+| `ua/`               | the user agent: requests, web scraping, and a server and a user agent in one event loop                |
+| `test_service/`     | a test of `Pyjo.Test` that runs again and again as a service, with its results in the log              |
 
 ## Running
 
@@ -79,6 +81,13 @@ as a function of its own whose responses Lambda streams, as
 Pyjoyment in a layer of its own, of `generate lambda-zip`, which the functions
 of the same Python share, or which a layer of Pyjoyment that is published
 already replaces.
+
+The application of `cloud_run/` runs in a container of Google Cloud Run, on the
+image of `generate dockerfile`, which its OpenTofu builds and deploys, as
+[`cloud_run/README.md`](cloud_run/README.md) says, and the one of
+`cloud_run_source/` from the archive of `generate cloud-run-source`, on the base
+image of Cloud Run, as
+[`cloud_run_source/README.md`](cloud_run_source/README.md) says.
 
 The application of `test_service/` runs the scenario of `github.py`, a test
 script that `pyjo-prove` runs too, every minute, and logs a line for each step

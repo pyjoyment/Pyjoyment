@@ -161,26 +161,18 @@ Classes
 import Pyjo.Exception
 import Pyjo.File
 import Pyjoyment.Command
-import Pyjoyment.Command.Author.generate.dockerfile
 
 from Pyjo.Util import extract_usage, getopt
+from Pyjoyment.Command.Author.generate import _bundle
 
-import fnmatch
-import gzip
-import importlib
 import importlib.metadata
-import importlib.util
 import os
 import re
 import shlex
 import shutil
 import stat
-import subprocess
 import sys
 import zipfile
-
-from collections.abc import Callable
-from typing import Any
 
 
 # The architectures of Lambda and the machines of Linux
@@ -188,35 +180,6 @@ _MACHINES = {'arm64': 'aarch64', 'x86_64': 'x86_64'}
 
 # The parts of the standard library that a function does not use
 _UNUSED = ('ensurepip', 'idlelib', 'site-packages', 'tkinter', 'turtledemo')
-
-# The requirements that uv exports, for uv pip install
-_FORMAT = ('--format', 'requirements.txt', '-o')
-
-# The bytecode of the modules of a directory, with their paths on Lambda, which compileall would join with the
-# separator of the machine, a backslash on Windows. Python, as 3.13, 3.15 and the free-threaded build, marshals a
-# module otherwise after some modules that its process has compiled before, so the modules are compiled in chunks of
-# the same files in the same order, each by a new interpreter, and not by a pool of processes, which gives a process
-# the chunks in the order that it is free, so that the same files give the same bytecode on every machine. The
-# free-threaded build marshals a module otherwise at random after a collection of the garbage too, which an
-# interpreter of the chunks does not make
-_COMPILE = r"""
-import concurrent.futures, os, subprocess, sys
-root, prefix = sys.argv[1:]
-files = [os.path.join(d, f) for d, _, names in sorted(os.walk(root)) for f in sorted(names) if f.endswith('.py')]
-lines = [f + '\t' + f'{prefix}/' + os.path.relpath(f, root).replace(os.sep, '/') for f in files]
-chunks = [lines[i : i + 64] for i in range(0, len(lines), 64)]
-code = '''
-import gc, py_compile, sys
-gc.disable()
-mode = py_compile.PycInvalidationMode.UNCHECKED_HASH
-pairs = [line.split('\\t') for line in sys.stdin.read().splitlines()]
-sys.exit(not all([py_compile.compile(f, None, d, False, -1, mode, 1) for f, d in pairs]))
-'''
-def compile(chunk):
-    return subprocess.run([sys.executable, '-c', code], input='\n'.join(chunk), text=True).returncode == 0
-with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-    sys.exit(not all(pool.map(compile, chunks)))
-"""
 
 
 class Pyjoyment_Command_Author_generate_lambda_zip(Pyjoyment.Command.object):
@@ -256,14 +219,12 @@ class Pyjoyment_Command_Author_generate_lambda_zip(Pyjoyment.Command.object):
             arguments,
             {
                 'a|arch=s': None,
-                'c|compress=s@': None,
-                'C|compress-pattern=s@': None,
-                'e|compress-encoding=s@': None,
                 'function-only': None,
                 'l|layer-package=s@': None,
                 'no-layer': None,
                 'p|python=s': None,
                 'r|runtime=s': None,
+                **_bundle.COMPRESS_OPTIONS,
             },
         )
         if not opts:
@@ -288,37 +249,8 @@ class Pyjoyment_Command_Author_generate_lambda_zip(Pyjoyment.Command.object):
             raise Pyjo.Exception.new(f'Unknown version of Python: {version}')
         layer = not opts.no_layer
         only = bool(opts.function_only)
-        compress: list[str] = opts.compress or []
-        patterns: list[str] = opts.compress_pattern or list(
-            Pyjoyment.Command.Author.generate.dockerfile.object.compress_patterns
-        )
-        if opts.compress_pattern and not compress:
-            raise Pyjo.Exception.new('Option --compress-pattern needs --compress')
-        encodings: list[str] = opts.compress_encoding or []
-        if encodings and not compress:
-            raise Pyjo.Exception.new('Option --compress-encoding needs --compress')
-        if unknown := [e for e in encodings if e not in _TOOLS]:
-            raise Pyjo.Exception.new(f'Unknown encoding: {unknown[0]}')
-        # The compressors of the encodings of the option, which fail before the build without them, or all that the
-        # machine has
-        compressors = _compressors() if compress else []
-        if missing := [e for e in encodings if e not in [c[0] for c in compressors]]:
-            raise Pyjo.Exception.new(f'No compressor of the encoding {missing[0]}: {_TOOLS[missing[0]]} not found')
-        if encodings:
-            compressors = [c for c in compressors if c[0] in encodings]
-
-        # The script of Pyjoyment.Lite or the package of the application, and the dependencies of pyproject.toml, or of
-        # the inline metadata of PEP 723 of a script without it, as generate dockerfile has them
-        exe = os.environ.get('PYJO_EXE')
-        script = Pyjo.File.path(exe).to_rel(self.app.home).to_str() if exe else None
-        cmd = [script] if script else ['-m', type(self.app).__module__]
-        project = self.rel_file('pyproject.toml').is_file
-        if not project and not (exe and _metadata(Pyjo.File.path(exe))):
-            raise Pyjo.Exception.new(_no_dependencies(script))
-
-        # The Python of the machine that compiles the bytecode and gives the tags of the wheels, of the same version,
-        # with the GIL unless the version is the free-threaded one, which uv does not take otherwise
-        local = version if version.endswith('t') else f'{version}+gil'
+        compress = _bundle.compression(self, opts)
+        cmd = _bundle.application(self)[0]
 
         with Pyjo.File.tempdir() as tmp:
             # Python, the interpreter and its standard library, in the directory of its full version, which the variables
@@ -332,32 +264,16 @@ class Pyjoyment_Command_Author_generate_lambda_zip(Pyjoyment.Command.object):
                 interpreter = re.sub(r'^(3\.\d+)(?:\.\d+)?', r'python\1', version)
             else:
                 install = tmp.child('install')
-                self._uv(
+                _bundle.run_uv(
                     'python', 'install', '--no-bin', '--install-dir', install, f'cpython-{version}-linux-{machine}-gnu'
                 )
                 home = next(p for p in sorted(os.listdir(install)) if re.match(r'cpython-\d+\.\d+\.\d+', p))
                 # The layer, which Lambda extracts in /opt, with Python in its directory python
                 interpreter = _python(install.child(home), python, prefix)
 
-            # The dependencies, without the scripts of their packages, which run the Python of the machine, and the lock
-            # of uv
+            # The dependencies, with the wheels of Amazon Linux 2023
             function = tmp.child('function').make_path()
-            requirements = 'pyproject.toml'
-            if project and self.rel_file('uv.lock').is_file:
-                requirements = tmp.child('requirements.txt').to_str()
-                self._uv('export', '--frozen', '--no-dev', '--no-emit-project', '--no-hashes', *_FORMAT, requirements)
-            elif not project:
-                frozen = ['--frozen'] if self.rel_file(f'{script}.lock').is_file else []
-                requirements = tmp.child('requirements.txt').to_str()
-                self._uv('export', '--script', script or '', *frozen, '--no-hashes', *_FORMAT, requirements)
-            platform = f'{machine}-manylinux_2_34'
-            deps = tmp.child('deps')
-            # The Python of the machine, which uv pip install does not download, as uv run does, and which uv prefers
-            # to one of the system, so the bytecode is the same on every machine
-            self._uv('python', 'install', '--no-bin', version)
-            self._uv(
-                'pip', 'install', '--target', deps, '--python', local, '--python-platform', platform, '-r', requirements
-            )
+            deps = _bundle.install_dependencies(self, tmp, version, f'{machine}-manylinux_2_34')
             # Pyjoyment, in the site-packages of the layer, which the runtimes of Python and the Python of the layer
             # put in their path
             pyjoyment = tmp.child('pyjoyment')
@@ -374,28 +290,13 @@ class Pyjoyment_Command_Author_generate_lambda_zip(Pyjoyment.Command.object):
                     if only:
                         self._loud(f'  [layer] {distribution.name} {distribution.version} for Python {interpreter[6:]}')
                     _move(deps, site, distribution)
-            if deps.is_dir:
-                top = os.fspath(deps)
-                shutil.copytree(
-                    deps, function, dirs_exist_ok=True, ignore=lambda dir, _: ['.lock', 'bin'] if dir == top else []
-                )
+            _bundle.copy_dependencies(deps, function)
 
             # The application, with its scripts executable, and the bootstrap that runs it
-            executables = {'bootstrap', f'python/bin/{interpreter}'}
-            for file in Pyjo.File.path().list_tree().each():
-                name = file.to_rel(Pyjo.File.path()).to_str().replace(os.sep, '/')
-                if name.split('/')[0] != 'dist' and '__pycache__' not in name.split('/'):
-                    destination = function.child(*name.split('/'))
-                    destination.dirname().make_path()
-                    shutil.copyfile(file.to_str(), destination.to_str())
-                    with open(file, 'rb') as source:
-                        if source.read(2) == b'#!':
-                            executables.add(name)
+            executables = {'bootstrap', f'python/bin/{interpreter}', *_bundle.copy_application(function)}
             # The variants of the static files, which Pyjoyment.Static serves
-            if compress:
-                sizes = (self.app.renderer.min_compress_size, self.app.static.max_etag_size)
-                encodings = _compress(function, compress, patterns, sizes, compressors)
-                self._loud(f'  [compress] {", ".join(compress)} ({", ".join(encodings)})')
+            if message := compress(function):
+                self._loud(message)
             if not managed:
                 executable = f'{prefix}/bin/{interpreter}' if layer else f'"$LAMBDA_TASK_ROOT/python/bin/{interpreter}"'
                 function.child('bootstrap').spew(
@@ -404,10 +305,10 @@ class Pyjoyment_Command_Author_generate_lambda_zip(Pyjoyment.Command.object):
 
             # The bytecode, as /var/task and /opt are read-only
             if not managed and not only:
-                self._compile(local, python, prefix)
+                _bundle.compile_bytecode(version, python, prefix)
             if layer and not only:
-                self._compile(local, site, f'/opt/python/lib/{interpreter}/site-packages')
-            self._compile(local, function, '/var/task')
+                _bundle.compile_bytecode(version, site, f'/opt/python/lib/{interpreter}/site-packages')
+            _bundle.compile_bytecode(version, function, '/var/task')
 
             # The ZIP files, without the layers of an earlier build that this one does not write
             dist = self.rel_file('dist')
@@ -424,16 +325,6 @@ class Pyjoyment_Command_Author_generate_lambda_zip(Pyjoyment.Command.object):
                 self._loud(f'  [write] {dist.child("pyjoyment.zip")}')
             _zip(function, dist.child('function.zip'), executables)
             self._loud(f'  [write] {dist.child("function.zip")}')
-
-    # The bytecode of a set of strings, as in "x in {'a', 'b'}", has the order of their hashes, which a fixed seed keeps
-    def _compile(self, local: str, dir: Pyjo.File.object, prefix: str) -> None:
-        env = {**os.environ, 'PYTHONHASHSEED': '0'}
-        self._uv('run', '--no-project', '--python', local, '--', 'python', '-c', _COMPILE, dir, prefix, env=env)
-
-    def _uv(self, *args: str | Pyjo.File.object, env: dict[str, str] | None = None) -> None:
-        command = [*_uv(), '--quiet', *map(str, args)]
-        if (code := subprocess.run(command, env=env).returncode) != 0:
-            raise Pyjo.Exception.new(f'Command "uv {" ".join(map(str, args[:2]))}" failed with exit status {code}')
 
 
 # The interpreter and its standard library, without what a function does not use, with the prefix of Python on Lambda in
@@ -458,75 +349,6 @@ def _python(home: Pyjo.File.object, python: Pyjo.File.object, prefix: str) -> st
         if name.startswith('_tkinter'):
             os.remove(library.child('lib-dynload', name))
     return interpreter
-
-
-# The encoding, the extension of its variants and the function that writes the variant of a file
-type _Compressor = tuple[str, str, Callable[[str], Any]]
-
-# The compressors of the encodings, for the message of one that the machine does not have
-_TOOLS = {
-    'br': 'command "brotli"',
-    'zstd': 'module compression.zstd of Python 3.14 or command "zstd"',
-    'gzip': 'module gzip',
-}
-
-
-# The variants of the static files of the directories of the application, of the formats of the patterns and between
-# the sizes, with the compressors, without a variant that is not smaller than its file
-def _compress(
-    function: Pyjo.File.object,
-    paths: list[str],
-    patterns: list[str],
-    sizes: tuple[int, int],
-    compressors: list[_Compressor],
-) -> list[str]:
-    for path in paths:
-        parts = [p for p in re.split(r'[\\/]', path) if p not in ('', '.')]
-        if os.path.isabs(path) or '..' in parts or not function.child(*parts).is_dir:
-            raise Pyjo.Exception.new(f'Directory not found in the application: {path}')
-        for file in function.child(*parts).list_tree().each():
-            name = file.to_str()
-            if not sizes[0] <= os.path.getsize(name) <= sizes[1] or not any(
-                fnmatch.fnmatchcase(file.basename(), p) for p in patterns
-            ):
-                continue
-            for _, ext, compressor in compressors:
-                compressor(name)
-                if os.path.getsize(name + ext) >= os.path.getsize(name):
-                    os.remove(name + ext)
-    return [encoding for encoding, _, _ in compressors]
-
-
-# The compressors of the encodings of Pyjoyment.Static, in its order: brotli of its command, zstd of the standard
-# library of Python 3.14 or of its command, and gzip of the standard library, without the time of the file, as gzip -n,
-# so that the same files give the same ZIP
-def _compressors() -> list[_Compressor]:
-    compressors: list[_Compressor] = []
-    if brotli := shutil.which('brotli'):
-        compressors.append(('br', '.br', lambda f: subprocess.run([brotli, '-k', '-f', '-q', '11', f], check=True)))
-    # The module of Python 3.14, which pyright of Python 3.12 does not know, and which a build without libzstd lacks
-    zstd: Any = None
-    if importlib.util.find_spec('compression'):
-        try:
-            zstd = importlib.import_module('compression.zstd')
-        except ImportError:
-            pass
-    if zstd is not None:
-        compressors.append(
-            (
-                'zstd',
-                '.zst',
-                lambda f: Pyjo.File.path(f + '.zst').spew(zstd.compress(Pyjo.File.path(f).slurp(), level=19)),
-            )
-        )
-    elif command := shutil.which('zstd'):
-        compressors.append(
-            ('zstd', '.zst', lambda f: subprocess.run([command, '-q', '-k', '-f', '-19', f], check=True))
-        )
-    compressors.append(
-        ('gzip', '.gz', lambda f: Pyjo.File.path(f + '.gz').spew(gzip.compress(Pyjo.File.path(f).slurp(), 9, mtime=0)))
-    )
-    return compressors
 
 
 # The distributions of a directory by their normalized names
@@ -554,33 +376,6 @@ def _move(
 # The name of a distribution as PEP 503 normalizes it
 def _normalize(name: str) -> str:
     return re.sub(r'[-_.]+', '-', name).lower()
-
-
-# The error of an application without pyproject.toml, or of a script without it and without the inline
-# metadata of PEP 723, with the commands that add them, instead of a build that fails without its dependencies
-def _no_dependencies(script: str | None) -> str:
-    if script is None:
-        return 'No dependencies of the application: add a pyproject.toml with "generate pyproject"'
-    add = f'uv add --script {shlex.quote(script)} Pyjoyment'
-    return (
-        f'No dependencies of the script {script}: add its inline metadata with "{add}", '
-        'or a pyproject.toml with "generate pyproject"'
-    )
-
-
-# Whether the script has the inline metadata of PEP 723
-def _metadata(path: Pyjo.File.object) -> bool:
-    try:
-        return re.search(r'(?m)^# /// script\r?$', str(path.slurp('UTF-8') or '')) is not None
-    except OSError:
-        return False
-
-
-# The command of uv
-def _uv() -> list[str]:
-    if (uv := shutil.which('uv')) is None:
-        raise Pyjo.Exception.new('Command "uv" not found')
-    return [uv]
 
 
 # A ZIP file of the directory, the same for the same files, with the modes of Lambda, which the files of Windows do not

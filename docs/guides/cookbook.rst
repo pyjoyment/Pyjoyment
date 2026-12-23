@@ -722,7 +722,9 @@ connections alive sees it with its last response.
 
 Cloud Run stops sending requests to an instance before it stops it, and needs
 no such delay; its startup probe can wait for readiness, as it sends no
-requests to an instance before it passes.
+requests to an instance before it passes. It keeps some of the paths that end
+with ``z`` for itself, so the plugin has other paths there, as
+:ref:`cookbook-cloud-run` shows.
 
 .. code-block:: yaml
 
@@ -733,10 +735,10 @@ requests to an instance before it passes.
             - image: myapp_image
               startupProbe:
                 httpGet:
-                  path: /readyz
+                  path: /health/ready
               livenessProbe:
                 httpGet:
-                  path: /livez
+                  path: /health/live
 
 The ``Dockerfile`` of :mod:`Pyjoyment.Command.Author.generate.dockerfile` has a
 ``HEALTHCHECK`` that requests the liveness of an application with the plugin,
@@ -1258,6 +1260,8 @@ such as seen in `Istio
 examples, visit the `Envoy documentation
 <https://www.envoyproxy.io/docs/envoy/latest/start/start>`_.
 
+.. _cookbook-http2:
+
 HTTP/2
 ~~~~~~
 
@@ -1700,6 +1704,96 @@ site-packages for the wrapper, as
 `examples/lambda_stream
 <https://github.com/pyjoyment/Pyjoyment/tree/main/examples/lambda_stream>`_ of the
 repository deploys such a function with OpenTofu.
+
+.. _cookbook-cloud-run:
+
+Google Cloud Run
+~~~~~~~~~~~~~~~~
+
+`Cloud Run <https://cloud.google.com/run>`_ runs the image of an application,
+with its own server, in as many instances as its requests need, also none, so
+an application needs nothing of its own for it. Only the paths of
+:mod:`Pyjoyment.Plugin.Health` differ from their defaults: Cloud Run keeps the
+paths that start with ``/_ah/`` and some of the ones that end with ``z``, as
+``/healthz``, for itself.
+
+.. literalinclude:: ../../examples/cloud_run/app/app.py
+    :language: python
+    :caption: myapp.py
+
+:mod:`Pyjoyment.Command.Author.generate.dockerfile` writes the ``Dockerfile``,
+which ``gcloud run deploy --source`` builds in the cloud. The server listens on
+the port of ``PORT``, which Cloud Run sets, and an instance gets 10 seconds to
+stop after ``TERM``, so ``--graceful-timeout 8`` lets the workers finish their
+requests in that time.
+
+.. code-block:: console
+
+    $ ./myapp.py generate dockerfile --port 8080 --graceful-timeout 8 --user app
+    $ gcloud run deploy myapp --source . --no-invoker-iam-check \
+        --set-env-vars PYJO_MODE=production,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
+
+``--no-invoker-iam-check`` opens the service to anyone; without it, only the
+callers with the role ``roles/run.invoker`` reach the application. The
+variables are those of any deployment behind a proxy:
+
+* ``PYJO_REVERSE_PROXY=1``, as Cloud Run ends TLS and speaks HTTP/1.1 to the
+  application, gives :meth:`~Pyjoyment.Controller.Pyjoyment_Controller.url_for`
+  the ``https`` of the client, and the log its address.
+* ``PYJO_LOG_FORMAT=json`` writes the lines of JSON whose ``severity`` and
+  fields Cloud Logging reads.
+* ``PYJO_WORKERS`` is the number of the workers of an instance, as many as its
+  CPUs need. Cloud Run sends an instance up to its ``--concurrency`` of
+  requests at the same time, 80 by default, so an application that blocks,
+  with ``PYJO_CLIENTS=1``, has a concurrency of the number of its workers.
+
+By default, an instance has its CPU only while it serves a request. What runs
+between the requests, as a recurring timer, the cleanup of a cache or
+``Pyjoyment.Plugin.OpenTelemetry``, which pushes the metrics, waits until the
+next one, and needs ``--no-cpu-throttling``, which bills the instance for all
+its life. An instance without requests stops after a while, with what it keeps
+in memory and in its files, unless ``--min-instances`` keeps some.
+
+A startup probe of the readiness keeps the requests from an instance until the
+checks of the application pass, where Cloud Run waits only for the port
+otherwise, and a liveness probe replaces an instance that does not answer.
+
+.. code-block:: console
+
+    $ gcloud run services update myapp \
+        --startup-probe=httpGet.path=/health/ready,periodSeconds=1,failureThreshold=30 \
+        --liveness-probe=httpGet.path=/health/live,periodSeconds=30
+
+WebSockets and Server-Sent Events need no configuration, but the timeout of
+the request ends them too, as :ref:`cookbook-long-requests` says, so a client
+connects again, maybe to another instance. HTTP/2 from end to end is an option
+of the service, as :ref:`cookbook-http2` says.
+
+`Pyjo-GCP <https://github.com/pyjoyment/Pyjo-GCP>`_ calls the APIs of Google
+Cloud without a key, with the credentials of the service account of the
+service. The directory `examples/cloud_run
+<https://github.com/pyjoyment/Pyjoyment/tree/main/examples/cloud_run>`_ of the
+repository deploys the application above with OpenTofu, with its image, its
+registry, its service account and its probes.
+
+Cloud Run also runs an application from its source, on its own base image of
+Python, without a ``Dockerfile`` and without a build, which is a preview.
+Nothing is installed there, so the archive brings the dependencies, which
+:mod:`Pyjoyment.Command.Author.generate.cloud_run_source` writes with uv to
+``dist/source.tar.gz``, on any machine, and tells the command and the base
+image of the service.
+
+.. code-block:: console
+
+    $ ./myapp.py generate cloud-run-source
+      [write] /home/sri/myapp/dist/source.tar.gz
+      [run] python myapp.py prefork on python315
+
+The archive goes to a bucket of Cloud Storage, in the region of the service,
+and ``PYJO_GRACEFUL_TIMEOUT=8`` to the environment, which the image has
+otherwise, as the directory `examples/cloud_run_source
+<https://github.com/pyjoyment/Pyjoyment/tree/main/examples/cloud_run_source>`_
+of the repository deploys it with OpenTofu.
 
 Standard input and output
 ~~~~~~~~~~~~~~~~~~~~~~~~~
