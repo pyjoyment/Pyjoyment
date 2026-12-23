@@ -320,6 +320,7 @@ strict = [
   "Pyjo/Message/Response.py",
   "Pyjo/Metrics/__init__.py",
   "Pyjo/Metrics/Export.py",
+  "Pyjo/Metrics/Runtime.py",
   "Pyjo/Metrics/Workers.py",
   "Pyjo/Parameters.py",
   "Pyjo/Path.py",

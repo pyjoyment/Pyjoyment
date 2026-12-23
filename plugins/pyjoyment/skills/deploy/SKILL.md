@@ -191,6 +191,12 @@ or `with histogram.time({'step': 'pay'}):`, and
   `http.client.request.duration` of `Pyjo.UserAgent`, `pyjo.eventloop.delay`
   and `pyjo.server.workers.ready`, with the semantic conventions of
   OpenTelemetry where they have them.
+- `Pyjo.Metrics.Runtime.new(app.metrics)`, once at the start of the
+  application, after `import Pyjo.Metrics.Runtime`, adds the metrics of the
+  process and of Python: `process.cpu.time`, `process.memory.usage`,
+  `process.unix.file_descriptor.count`, `process.uptime`, `cpython.gc.collections`,
+  `pyjo.gc.time`, `python.info`, `pyjo.info` with the reactor, and others. One that the platform does not give is
+  left out, as the memory anywhere but on Linux.
 - Each process has metrics of its own, and a scrape reaches one: with
   `prefork`, the reader of a scrape is `MetricReader.new(workers=True)`, added
   before the server starts, which sums the counters and the histograms of the

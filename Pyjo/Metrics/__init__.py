@@ -97,6 +97,10 @@ Prometheus has it, as ``http_server_request_duration_seconds``.
     The results of the test scripts that an application runs, as a check of a
     live service, which :mod:`Pyjo.Prove` lists.
 
+The metrics of the process and of its Python, as the CPU time, the memory and
+the garbage collector, are those of :mod:`Pyjo.Metrics.Runtime`, which an
+application adds with ``Pyjo.Metrics.Runtime.new(app.metrics)``.
+
 The method of a request is one that the semantic conventions name, or
 ``_OTHER``, as :func:`http_method` gives it, and the durations of HTTP have
 the buckets of :data:`HTTP_DURATION_BOUNDARIES`.
@@ -136,7 +140,8 @@ containers, have one state, which both readers collect.
 See also
 --------
 
-:mod:`Pyjo.Metrics.Export`, :mod:`Pyjo.Metrics.Workers`,
+:mod:`Pyjo.Metrics.Export`, :mod:`Pyjo.Metrics.Runtime`,
+:mod:`Pyjo.Metrics.Workers`,
 https://opentelemetry.io/docs/specs/otel/metrics/api/.
 
 It has no counterpart in Mojolicious.
