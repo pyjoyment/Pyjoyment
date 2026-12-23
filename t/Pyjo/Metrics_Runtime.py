@@ -102,6 +102,16 @@ with subtest('CPU'):
     is_deeply_ok(sorted(after), ['system', 'user'], 'right modes')
     cmp_ok(sum(after.values()), '>', sum(before.values()), 'CPU time increases')
 
+    if not WINDOWS:
+        import resource
+
+        # Not rounded to a tick of the clock, as the ones of os.times()
+        before = resource.getrusage(resource.RUSAGE_SELF)
+        observed = values(collect(metrics)['process.cpu.time'])
+        after = resource.getrusage(resource.RUSAGE_SELF)
+        ok(before.ru_utime <= observed['user'] <= after.ru_utime, 'right user time')
+        ok(before.ru_stime <= observed['system'] <= after.ru_stime, 'right system time')
+
 with subtest('Context switches and page faults'):
     if WINDOWS:
         skip('Not on Windows')
