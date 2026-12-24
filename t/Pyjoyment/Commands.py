@@ -774,7 +774,12 @@ with subtest('generate lambda-zip'):
             subprocess.run([sys.executable, '-c', code, modules.to_str(), '/opt/python'], check=True)
         compiled.append({path.basename(): path.slurp() for path in modules.child('__pycache__').list()})
     ok(len(compiled[0]) > 64, 'modules of more than one chunk')
-    is_deeply_ok([name for name, data in compiled[0].items() if compiled[1].get(name) != data], [], 'same bytecode')
+    # PyPy marks a string of the same code as interned or not at random, also in a new process that compiles one module;
+    # the generators compile with CPython only
+    if sys.implementation.name == 'pypy':
+        skip('PyPy marshals the same code otherwise now and then', 1)
+    else:
+        is_deeply_ok([name for name, data in compiled[0].items() if compiled[1].get(name) != data], [], 'same bytecode')
 
     # No collection of the garbage while a module is compiled, whose moment in a free-threaded Python changes the
     # bytecode of the modules after it, at random, so the sitecustomize of the interpreters of the chunks collects at
