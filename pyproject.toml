@@ -93,7 +93,7 @@ servers = [
   "gunicorn>=27.0.1; sys_platform != 'win32'",
   "hypercorn>=0.18.0",
   "mangum>=0.22.0",
-  "mcp>=2.3.0",
+  "mcp>=2.4.1",
   "pydantic>=2.14.4",
   "uwsgi>=2.0.31; sys_platform != 'win32'",
   "uvicorn>=0.58.0",
@@ -101,7 +101,7 @@ servers = [
   "waitress>=3.0.2",
   "websockets>=17.4",
   "werkzeug>=3.1.9",
-  "starlette>=1.11.0",
+  "starlette>=1.11.2",
   # The client of the test of a service of gRPC, where it has wheels, as a build of its sources takes long
   "grpcio>=1.86.1; python_version < '3.15' and implementation_name == 'cpython'",
   # The client of the test of WebSockets over HTTP/2
