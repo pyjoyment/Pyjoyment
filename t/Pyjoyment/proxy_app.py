@@ -1,11 +1,16 @@
 import Pyjo.IOLoop
 import Pyjo.Server.Daemon
+import Pyjo.Server.Lambda
 import Pyjo.Test.Pyjo
 import Pyjo.URL
+import Pyjo.UserAgent
 import Pyjoyment
 
 from Pyjo.Test import *
+from Pyjoyment.Lite import app as proxy
 from Pyjoyment.Lite import get, patch
+
+import re
 
 
 # Left out from Mojolicious: MOJO_REACTOR, as the tests run on the reactor of Pyjo.Reactor.detect()
@@ -93,6 +98,16 @@ def res6(c):
     c.res.headers.content_length = 4
     c.write()
     Pyjo.IOLoop.timer(0.1, lambda loop: c.write(b'Six!'))
+
+
+# Not in Mojolicious: responses whose connection is closed in the middle, or after their headers
+@r.get('/broken/:type')
+def broken(c):
+    if c.stash('type') == 'length':
+        c.res.headers.content_length = 6
+    write = c.write_chunk if c.stash('type') == 'chunked' else c.write
+    write(None if c.stash('type') == 'headers' else b'one')
+    Pyjo.IOLoop.timer(0.1, lambda loop: c.tx.abort())
 
 
 @get('/proxy1/*target')
@@ -276,5 +291,41 @@ with subtest('Streams of events'):
             path = Pyjo.URL.new('/proxy4').set(query={'type': type, 'chunked': chunked})
             t.get_ok(path).status_is(200).content_type_is(type).content_is('data: one\n\ndata: two\n\n')
             t.get_sse_ok(path).sse_ok().sse_text_is('one').sse_ok().sse_text_is('two').sse_finish_ok()
+
+# Unlike Mojolicious: Mojo ends the response as a whole one, or leaves it without its end
+with subtest('Source that breaks in the middle of its response'):
+    front = Pyjo.Server.Daemon.new(app=proxy, listen=['http://127.0.0.1', 'h2c://127.0.0.1'], silent=True).start()
+    ports = dict(zip(('http', 'h2c'), front.ports(), strict=True))
+    errors = {'http': 'Premature connection close', 'h2c': 'HTTP/2 stream reset with CANCEL'}
+
+    def fetch(scheme, path):
+        ua = Pyjo.UserAgent.new(request_timeout=5)
+        tx = ua.build_tx('GET', f'{scheme}://127.0.0.1:{ports[scheme]}{path}')
+        ua.start_p(tx).catch(lambda e: None).wait()
+        return tx
+
+    for scheme, error in errors.items():
+        for type in 'chunked', 'length':
+            tx = fetch(scheme, f'/proxy1/broken/{type}')
+            is_ok((tx.res.code, tx.res.body), (200, b'one'), f'{scheme}, {type}: part of the response')
+            is_deeply_ok(tx.error, {'message': error}, f'{scheme}, {type}: response not whole')
+    front.stop()
+
+# Unlike Mojolicious: Mojo never ends the response on a server without connections
+with subtest('Server without connections'):
+
+    def invoke(path):
+        event = {'version': '2.0', 'rawPath': path, 'requestContext': {'http': {'method': 'GET'}}, 'headers': {}}
+        return Pyjo.Server.Lambda.new(app=proxy).run(event)
+
+    for path, content in ('/res1', 'One!'), ('/res3', 'VGhyZWUh'), ('/res6', 'U2l4IQ=='):
+        response = invoke(f'/proxy1{path}')
+        is_ok((response['statusCode'], response['body']), (200, content), f'{path}: whole response')
+    response = invoke('/proxy1/res4')
+    is_ok((response['statusCode'], response['body']), (204, ''), 'response without a body')
+    throws_ok(lambda: invoke('/proxy1/broken/chunked'), re.compile(r'Transaction aborted'), 'source that breaks')
+    # Larger than the high water mark
+    app.renderer.compress = False
+    is_ok(len(invoke('/proxy1/size/200/5000000')['body']), 5000000, 'large response')
 
 done_testing()

@@ -331,6 +331,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
             self._done(stream, 'HTTP/2 DATA frame over the window of the stream')
             return b''
         if frame.data:
+            stream['received'] = stream.get('received', 0) + len(frame.data)
             self._read(stream, f'{len(frame.data):x}\x0d\x0a'.encode() + frame.data + b'\x0d\x0a')
         if frame.end_stream:
             stream['ended_remote'] = True
@@ -395,6 +396,12 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
             ua._remove(self.id)  # pyright: ignore[reportPrivateUsage]
 
     def _end(self, stream: dict[str, Any], trailers: list[tuple[str, str]]) -> None:
+        # A body of another length than its Content-Length is malformed (RFC 9113 8.1.1), as one that a proxy has cut
+        # short, which has no end of a connection to tell
+        received = stream.get('received', 0)
+        if (length := stream.get('length')) is not None and received != length:
+            return self._done(stream, f'HTTP/2 response of {received} octets with the Content-Length {length}')
+
         # The end of the body, with the trailers of the response as trailing headers of chunked content
         lines = b''.join(f'{name}: {value}\x0d\x0a'.encode('latin-1', 'replace') for name, value in trailers)
         self._read(stream, b'0\x0d\x0a' + lines + b'\x0d\x0a')
@@ -512,8 +519,14 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         if end:
             stream['ended_remote'] = True
         headers = [(name, value) for name, value in fields if not name.startswith(':') and name != 'transfer-encoding']
+
+        # The length of the body, which the response to HEAD and the ones without a body can have for another response
+        if stream['tx'].req.method.upper() != 'HEAD' and status not in ('204', '304'):
+            length = next((value for name, value in headers if name == 'content-length'), '')
+            stream['length'] = int(length) if length.isascii() and length.isdigit() else None
+        malformed = end and stream.get('length')
         if end:
-            if stream['tx'].req.method.upper() != 'HEAD':
+            if stream['tx'].req.method.upper() != 'HEAD' and not malformed:
                 headers = [(name, value) for name, value in headers if name != 'content-length']
                 headers.append(('content-length', '0'))
         else:
@@ -533,7 +546,9 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
                 this._backpressure(current, full)
 
         tx.res.content.on('backpressure', backpressure)
-        if end:
+        if malformed:
+            self._end(stream, [])
+        elif end:
             self._done(stream)
 
     def _backpressure(self, stream: dict[str, Any], full: bool) -> None:
