@@ -299,6 +299,8 @@ def cancellation(name: str, cancelled_error: type[BaseException]) -> None:
 
         async def inner():
             try:
+                # Cancelled once it waits, not after a time, which may pass before it starts
+                Pyjo.IOLoop.timer(0.01, lambda loop: promise.cancel())
                 await Pyjo.Promise.timer(5)
             finally:
                 events.append('inner finally')
@@ -316,7 +318,6 @@ def cancellation(name: str, cancelled_error: type[BaseException]) -> None:
         events.clear()
         waiting.resolve()
         promise = Pyjo.Promise.new(outer())
-        Pyjo.IOLoop.timer(0.01, lambda loop: promise.cancel())
         promise.catch(lambda e: None).wait()
         is_deeply_ok(events, ['inner finally'], 'cancelled too')
 

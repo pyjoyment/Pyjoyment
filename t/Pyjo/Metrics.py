@@ -10,6 +10,7 @@ import asyncio
 import os
 import re
 import threading
+import time
 
 
 # Not in Mojolicious: Pyjo.Metrics, the metrics with the API of OpenTelemetry
@@ -168,7 +169,10 @@ with subtest('time'):
 
     @histogram.time({'step': 'coroutine'})
     async def coroutine(value):
-        await asyncio.sleep(0.01)
+        # The loop of asyncio may wake a sleep up early by the resolution of its clock, 15.6 ms on Windows before Python 3.13
+        start = time.perf_counter()
+        while time.perf_counter() - start < 0.01:
+            await asyncio.sleep(0.001)
         return value * 3
 
     is_ok(call(2), 4, 'right result')

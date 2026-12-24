@@ -117,10 +117,19 @@ with subtest('pathlib and tempfile'):
         path.write_text('gęślą\r\n', encoding='utf-8', newline='')
         is_ok(slurp(path), 'gęślą\r\n', 'write_text of pathlib')
 
-with subtest('time.monotonic'):
-    before = time.monotonic()
+with subtest('time.perf_counter'):
+    before = time.perf_counter()
     now = steady_time()
-    ok(before <= now <= time.monotonic(), 'same clock as monotonic')
+    ok(before <= now <= time.perf_counter(), 'same clock as perf_counter')
+
+    # The shortest of several steps, as a busy machine may stop the test in the middle of one
+    steps = []
+    for _ in range(10):
+        start = steady_time()
+        while (now := steady_time()) == start:
+            pass
+        steps.append(now - start)
+    ok(min(steps) < 0.001, 'steps of less than a millisecond, also on Windows')
 
 with subtest('ast.literal_eval'):
     data = {'b': [1, (2, 3)], 'a': {'c': None, 'd': 'e'}}

@@ -101,13 +101,13 @@ import Pyjo.Metrics
 import Pyjo.Reactor
 
 from Pyjo.Metrics import CallbackOptions, Observation
+from Pyjo.Util import steady_time
 
 import gc
 import importlib.metadata
 import os
 import platform
 import sys
-import time
 
 from typing import Any, cast
 
@@ -124,7 +124,7 @@ except importlib.metadata.PackageNotFoundError:
 
 # When the process started, as far as its metrics know, and the statistics of the garbage collector that it had then, as
 # a fork has those of its parent, where the kernel starts its CPU time from zero
-_started = time.monotonic()
+_started = steady_time()
 _inherited: list[dict[str, Any]] = []
 
 
@@ -256,7 +256,7 @@ def _file_descriptors(options: CallbackOptions) -> list[Observation]:
 
 
 def _uptime(options: CallbackOptions) -> list[Observation]:
-    return [Observation(time.monotonic() - _started)]
+    return [Observation(steady_time() - _started)]
 
 
 # The version is left out, as in the resource, when Pyjoyment is not installed
@@ -304,7 +304,7 @@ def _runtime() -> dict[str, str]:
 
 def _after_fork_in_child() -> None:
     global _inherited, _started
-    _inherited, _started = _gc_stats(), time.monotonic()
+    _inherited, _started = _gc_stats(), steady_time()
 
 
 if hasattr(os, 'register_at_fork'):
