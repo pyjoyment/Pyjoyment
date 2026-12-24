@@ -122,6 +122,7 @@ counterpart of
 """
 
 import Pyjo.Content.Single
+import Pyjo.Exception
 import Pyjo.Promise
 import Pyjo.Server
 import Pyjo.Transaction
@@ -228,9 +229,11 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
                     break
 
         resumed = _Resumed(tx)
+        tx.on('abort', resumed.resume)
         try:
             tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
             await resumed.wait()
+            _check(tx)
 
             # Response headers, without the framing of chunked content, and without the Date header that fix_headers adds,
             # as the ASGI server adds its own
@@ -253,6 +256,8 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
                 unchunk = _Unchunk() if chunked else None
                 offset = 0
                 while True:
+                    _check(tx)
+
                     # No content yet, try again later
                     if (chunk := res.get_body_chunk(offset)) is None:
                         await resumed.wait()
@@ -349,6 +354,13 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
             await writer.done
         finally:
             ws.closed()
+
+
+# A transaction that has been aborted, whose response is not whole, is an error of the application, for which the ASGI
+# server closes the connection
+def _check(tx: Pyjo.Transaction.object) -> None:
+    if tx.is_aborted:
+        raise Pyjo.Exception.new('Transaction aborted')
 
 
 # The next resume event of a transaction, which may come before it is waited for

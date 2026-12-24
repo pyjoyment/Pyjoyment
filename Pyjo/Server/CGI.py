@@ -87,9 +87,11 @@ Classes
 -------
 """
 
+import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.Message.Response
 import Pyjo.Server
+import Pyjo.Transaction
 
 import os
 import re
@@ -160,9 +162,11 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
         # event loop runs while the script waits, where Mojo writes the default response of a later one
         resumed: list[Any] = []
         tx.on('resume', resumed.append)
+        tx.on('abort', resumed.append)
         tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         while not resumed:
             Pyjo.IOLoop.one_tick()
+        _check(tx)
 
         # Response start-line
         res = tx.res.fix_headers()
@@ -186,7 +190,7 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
             return None
 
         # Response body
-        if not tx.is_empty and not _write(res, 'get_body_chunk', decode):
+        if not tx.is_empty and not _write(res, 'get_body_chunk', decode, tx):
             return None
 
         # Finish transaction
@@ -195,12 +199,28 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
         return res.code
 
 
-def _write(res: Pyjo.Message.Response.object, method: str, decode: '_Chunks | None' = None) -> bool:
+# Not in Mojolicious: a transaction that has been aborted, whose response is not whole, is an error of the script, as it
+# has no connection to close
+def _check(tx: Pyjo.Transaction.object) -> None:
+    if tx.is_aborted:
+        tx.closed()
+        raise Pyjo.Exception.new('Transaction aborted')
+
+
+def _write(
+    res: Pyjo.Message.Response.object,
+    method: str,
+    decode: '_Chunks | None' = None,
+    tx: Pyjo.Transaction.object | None = None,
+) -> bool:
     # Text written to sys.stdout before goes first
     sys.stdout.flush()
     stdout = cast(BinaryIO, sys.stdout.buffer)
     offset = 0
     while True:
+        if tx is not None:
+            _check(tx)
+
         # Not in Mojolicious: no chunk yet, so the event loop runs once before it tries again, where Mojo sleeps for a
         # second
         chunk: bytes | None = getattr(res, method)(offset)

@@ -57,6 +57,13 @@ def request(cgi, tx):
         Pyjo.IOLoop.timer(0.1, more)
         return tx.resume()
 
+    # Response that ends before its content
+    if path == 'abort':
+        tx.res.code = 200
+        tx.res.content.write_chunk(b'Hello ')
+        Pyjo.IOLoop.timer(0.1, lambda loop: tx.abort())
+        return tx.resume()
+
     # Dynamic content
     if path == 'dynamic':
         tx.res.code = 200
@@ -124,6 +131,10 @@ with tempfile.TemporaryDirectory() as dir:
 
                 status, headers, body = server.request('GET', '/cgi-bin/app.py/dynamic')
                 is_ok(body, b'Hello World!', 'dynamic content')
+
+                # The end of the script is the end of the body, whatever its exit status is
+                status, headers, body = server.request('GET', '/cgi-bin/app.py/abort')
+                is_ok(body, b'Hello ', 'aborted response')
 
                 status, headers, body = server.request('HEAD', '/cgi-bin/app.py/foo')
                 is_ok(status, 200, 'HEAD request')

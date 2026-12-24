@@ -8,6 +8,8 @@ import sys
 import tempfile
 import textwrap
 
+from http.client import IncompleteRead
+
 
 # The servers of the dependency group "servers": uv run --only-group servers python -m Pyjo.Prove t/servers
 if missing := [m for m in ('waitress',) if not importlib.util.find_spec(m)]:
@@ -56,6 +58,13 @@ def request(wsgi, tx):
 
         Pyjo.IOLoop.timer(0.1, later)
         return
+
+    # Response that ends before its content
+    if path == '/abort':
+        tx.res.code = 200
+        tx.res.content.write_chunk(b'Hello ')
+        Pyjo.IOLoop.timer(0.1, lambda loop: tx.abort())
+        return tx.resume()
 
     # Dynamic content
     if path == '/dynamic':
@@ -141,6 +150,12 @@ with tempfile.TemporaryDirectory() as dir:
 
                 status, headers, body = server.request('GET', '/dynamic')
                 is_ok(body, b'Hello World!', 'dynamic content')
+
+                # uWSGI with --http-socket and Werkzeug send no chunks, so the end of the connection is the end of the body
+                if name in ('uWSGI', 'Werkzeug'):
+                    is_ok(server.request('GET', '/abort')[2], b'Hello ', 'aborted response')
+                else:
+                    throws_ok(lambda server=server: server.request('GET', '/abort'), IncompleteRead, 'aborted response')
 
                 status, headers, body = server.request('HEAD', '/foo')
                 is_ok(status, 200, 'HEAD request')

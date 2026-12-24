@@ -504,6 +504,19 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         """
         return self._dynamic
 
+    # Not in Mojolicious: whether something is still to be written
+    @property
+    def is_ended(self) -> bool:
+        """::
+
+            boolean = content.is_ended
+
+        Check if the end of dynamic content has been written, with an empty
+        chunk of data. Note that this attribute is **EXPERIMENTAL** and may
+        change without warning!
+        """
+        return self._eof
+
     @property
     def is_finished(self) -> bool:
         """::
