@@ -68,7 +68,10 @@ _RE_EXPIRES = re.compile(r'=\s*(\w+\W+\d+\W+\w+\W+\d+\W+\d+:\d+:\d+\W*\w+)')
 _RE_HEADER_NAME = re.compile(r'[,;\s]*([^=;, ]+)\s*')
 _RE_HEADER_SEPARATOR = re.compile(r'[;\s]*,\s*')
 _RE_PARAM_NAME = re.compile(r'[;\s]*([^=;, ]+)\s*')
-_RE_QUOTED_VALUE = re.compile(r'=\s*("(?:\\\\|\\"|[^"])*")')
+# Unlike Mojolicious: the escapes are read once, and a value whose closing quote is escaped ends at its last quote, where
+# Mojo has one pattern for both, whose backslashes match in two ways, and which Perl, unlike Python, keeps from trying
+# them all, which takes a time exponential in their number
+_RE_QUOTED_VALUE = re.compile(r'=\s*("(?:\\\\|\\"|[^"])*+"|"(?:\\"|[^"])*")')
 _RE_UNQUOTED_VALUE = re.compile(r'=\s*([^;, ]*)')
 
 # HTML entities
