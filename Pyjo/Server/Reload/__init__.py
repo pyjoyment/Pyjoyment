@@ -377,7 +377,13 @@ class Pyjo_Server_Reload(Pyjo.Base.object):
 
         # Worker (process group includes subprocesses)
         try:
-            os.setpgid(0, 0)
+            # Not in Mojolicious: macOS can refuse the process group that the manager sets at the same time, which the
+            # child has then
+            try:
+                os.setpgid(0, 0)
+            except OSError:
+                if os.getpgrp() != os.getpid():
+                    raise
             for name in _SIGNALS:
                 signal.signal(name, signal.SIG_DFL)
             # Not in Mojolicious: the server ignores QUIT until it has a handler of its own, as QUIT, which stops it
