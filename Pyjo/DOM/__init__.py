@@ -116,8 +116,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::DOM <https://github.com/mojolicious/mojo/blob/v9.51/lib/Mojo/DOM.pm>`_
-of Mojolicious 9.51.
+Ported from `Mojo::DOM <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/DOM.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -294,7 +294,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # List tag names of ancestor elements
             print(dom.ancestors().map('tag').join("\\n"))
         """
-        return _select(self._collect(_ancestors(self.tree)), css)
+        return self._collect(_ancestors(self.tree), css)
 
     def append(self, new: Anything) -> Self:
         """::
@@ -445,7 +445,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # Show tag name of random child element
             print(dom.children().shuffle().first().tag)
         """
-        return _select(self._collect(_nodes(self.tree, True)), css)
+        return self._collect(_nodes(self.tree, True), css)
 
     @property
     def content(self) -> str:
@@ -560,7 +560,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # List tags of sibling elements after this node
             print(dom.following().map('tag').join("\\n"))
         """
-        return _select(self._collect(_siblings(self.tree, True, True)), css)
+        return self._collect(_siblings(self.tree, True, True), css)
 
     @property
     def following_nodes(self) -> 'Pyjo.Collection.object[Pyjo_DOM]':
@@ -727,7 +727,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # "<h2>123</h2>"
             dom.parse('<div><h1>Test</h1><h2>123</h2></div>').at('h1').next
         """
-        return self._maybe(_sibling(self.tree, True, True, 0))
+        return self._maybe(_sibling(self.tree, True, 1))
 
     @property
     def next_node(self) -> 'Pyjo_DOM | None':
@@ -744,7 +744,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # " Test "
             dom.parse('<p><b>123</b><!-- Test -->456</p>').at('b').next_node.content
         """
-        return self._maybe(_sibling(self.tree, False, True, 0))
+        return self._maybe(_sibling(self.tree, False, 1))
 
     @property
     def parent(self) -> 'Pyjo_DOM | None':
@@ -789,7 +789,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # List tags of sibling elements before this node
             print(dom.preceding().map('tag').join("\\n"))
         """
-        return _select(self._collect(_siblings(self.tree, True, False)), css)
+        return self._collect(_siblings(self.tree, True, False), css)
 
     @property
     def preceding_nodes(self) -> 'Pyjo.Collection.object[Pyjo_DOM]':
@@ -854,7 +854,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # "<h1>Test</h1>"
             dom.parse('<div><h1>Test</h1><h2>123</h2></div>').at('h2').previous
         """
-        return self._maybe(_sibling(self.tree, True, False, -1))
+        return self._maybe(_sibling(self.tree, True, -1))
 
     @property
     def previous_node(self) -> 'Pyjo_DOM | None':
@@ -871,7 +871,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # " Test "
             dom.parse('<p>123<!-- Test --><b>456</b></p>').at('b').previous_node.content
         """
-        return self._maybe(_sibling(self.tree, False, False, -1))
+        return self._maybe(_sibling(self.tree, False, -1))
 
     def remove(self) -> 'Pyjo_DOM | None':
         """::
@@ -1105,11 +1105,7 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
             return self.text if tag == 'textarea' else self['value']
 
         # "select"
-        v = (
-            self.find('option:checked:not([disabled])')
-            .grep(lambda e: not e.ancestors('optgroup[disabled]').size)
-            .map('val')
-        )
+        v = self.find('option:checked:not([disabled], optgroup[disabled] option)').map('val')
         if 'multiple' in self:
             return v.to_list() if v.size else None
         return v.last()
@@ -1187,7 +1183,9 @@ class Pyjo_DOM(Pyjo.Base.object, Pyjo.String.Mixin.object):
     def _build(self, tree: Tree, xml: bool | None) -> 'Pyjo_DOM':
         return self.new().set(tree=tree, xml=xml)
 
-    def _collect(self, nodes: list[Tree]) -> 'Pyjo.Collection.object[Pyjo_DOM]':
+    def _collect(self, nodes: list[Tree], css: Anything = None) -> 'Pyjo.Collection.object[Pyjo_DOM]':
+        if css:
+            nodes = self._css()._filter(nodes, css)  # pyright: ignore[reportPrivateUsage]
         xml = self.xml
         return Pyjo.Collection.object(self._build(n, xml) for n in nodes)
 
@@ -1303,38 +1301,61 @@ def _nodes(tree: Tree | None, tags: bool = False) -> list[Tree]:
     return [n for n in nodes if n[0] == 'tag'] if tags else nodes
 
 
+# Position of the last child that has been used, for every parent, by its identity, as a list of Python has no weak
+# references, and only for the last parents: a wrong one, as of a parent that is gone, takes longer, but finds the child
+_LAST: dict[int, int] = {}
+
+
 def _offset(parent: Tree, child: Tree) -> int:
-    i = _start(parent)
-    while i < len(parent) and parent[i] is not child:
-        i += 1
-    return i
+
+    # Siblings are often used in order, so search in both directions from the last one
+    start, end = _start(parent), len(parent) - 1
+    last = max(start, min(_LAST.get(id(parent), start), end))
+    for distance in range(end - start + 1):
+        if (right := last + distance) <= end and parent[right] is child:
+            return _remember(parent, right)
+        if (left := last - distance - 1) >= start and parent[left] is child:
+            return _remember(parent, left)
+
+    return end + 1
+
+
+def _remember(parent: Tree, offset: int) -> int:
+    if len(_LAST) >= 1024:
+        _LAST.clear()
+    _LAST[id(parent)] = offset
+    return offset
 
 
 def _parent(tree: Tree) -> Tree | None:
     return tree[3 if tree[0] == 'tag' else 2]
 
 
-def _select(collection: 'Pyjo.Collection.object[Pyjo_DOM]', css: Anything) -> 'Pyjo.Collection.object[Pyjo_DOM]':
-    return collection.grep('matches', css) if css else collection
-
-
-# Mojo's _siblings with $i defined
-def _sibling(tree: Tree, tags: bool, tail: bool, i: int) -> Tree | None:
-    if tree[0] == 'root':
+def _sibling(tree: Tree, tags: bool, step: int) -> Tree | None:
+    if tree[0] == 'root' or (parent := _parent(tree)) is None:
         return None
-    nodes = _siblings(tree, tags, tail)
-    return nodes[i] if -len(nodes) <= i < len(nodes) else None
+
+    # Not in Mojolicious: a node that is not in the tree any more has no siblings
+    if (i := _offset(parent, tree)) == len(parent):
+        return None
+    start = _start(parent)
+    i += step
+    while start <= i < len(parent):
+        if not tags or parent[i][0] == 'tag':
+            return parent[i]
+        i += step
+
+    return None
 
 
 def _siblings(tree: Tree, tags: bool, tail: bool) -> list[Tree]:
-    if tree[0] == 'root':
+    if tree[0] == 'root' or (parent := _parent(tree)) is None:
         return []
 
-    nodes = _nodes(_parent(tree))
-    if (match := next((i for i, n in enumerate(nodes) if n is tree), None)) is None:
+    # Not in Mojolicious: a node that is not in the tree any more has no siblings
+    if (i := _offset(parent, tree)) == len(parent):
         return []
-    nodes = nodes[match + 1 :] if tail else nodes[:match]
-
+    nodes = parent[i + 1 :] if tail else parent[_start(parent) : i]
     return [n for n in nodes if n[0] == 'tag'] if tags else nodes
 
 

@@ -6,6 +6,7 @@ from Pyjo.DOM.HTML import tag_to_html
 from Pyjo.Test import *
 
 import re
+import time
 
 
 with subtest('Empty'):
@@ -3327,6 +3328,235 @@ with subtest('Depth limit'):
     html = '<b>' * 5000 + '</i>' * 5000
     is_ok(Pyjo.DOM.new(html).find('b').size, 5000, 'right number of elements')
 
+with subtest('Markup that ends at the first ">" in HTML'):
+    with subtest('HTML'):
+        dom = Pyjo.DOM.new('<!DOCTYPE><p>a<?php echo 1>b<![CDATA[ c >d<!DOCTYPE a [ b>e</p>')
+        is_deeply_ok(
+            dom.descendant_nodes.map('type').to_list(),
+            ['doctype', 'tag', 'text', 'pi', 'text', 'cdata', 'text', 'doctype', 'text'],
+            'right types',
+        )
+        is_ok(str(dom), '<!DOCTYPE><p>a<?php echo 1?>b<![CDATA[ c ]]>d<!DOCTYPE a [ b>e</p>', 'right result')
+
+    with subtest('Foreign content'):
+        dom = Pyjo.DOM.new('<svg><![CDATA[a>b]]></svg><![CDATA[a>b]]>')
+        is_ok(dom.at('svg').text, 'a>b', 'right text')
+        is_ok(str(dom), '<svg><![CDATA[a>b]]></svg><![CDATA[a]]>b]]&gt;', 'right result')
+
+with subtest('DOCTYPE with internal subset in XML'):
+    dom = Pyjo.DOM.new('<?xml version="1.0"?><!DOCTYPE a [ <!ENTITY b "[c]"> ]><a>d</a>')
+    is_ok(dom.at('a').text, 'd', 'right text')
+    is_ok(dom.child_nodes[1].content, ' a [ <!ENTITY b "[c]"> ]', 'right content')
+
+    dom = Pyjo.DOM.new('<?xml version="1.0"?><!DOCTYPE a []><a>d<b>]></b></a>')
+    is_ok(dom.at('a > b').text, ']>', 'right text')
+    is_ok(dom.child_nodes[1].content, ' a []', 'right content')
+
+with subtest('Tags in the attributes of incomplete tags'):
+    dom = Pyjo.DOM.new('<a b=<a b=<a b=x 1<p c=<i d="e">f</p>')
+    is_ok(str(dom), '&lt;a b=&lt;a b=&lt;a b=x 1<p c="&lt;i" d="e">f</p>', 'right result')
+
+    dom = Pyjo.DOM.new('<a b="<p>c</p>" 1 <a b="<i>d</i>" 1')
+    is_ok(str(dom), '&lt;a b=&quot;<p>c</p>&quot; 1 &lt;a b=&quot;<i>d</i>&quot; 1', 'right result')
+
+with subtest('Optional end tags do not cross SVG elements'):
+    dom = Pyjo.DOM.new('<table><tr><td>a<svg><tr><b>c<tr>d<svg><b><tr>e')
+    is_ok(
+        str(dom),
+        '<table><tr><td>a<svg><tr><b>c</b></tr><tr>d<svg><b><tr>e</tr></b></svg></tr></svg></td></tr></table>',
+        'right result',
+    )
+
+with subtest('Combinators in pseudo-classes'):
+    dom = Pyjo.DOM.new("""
+<main>
+  <div id="a"><p id="b"><i id="c">C</i></p><p id="d">D</p><b id="e">E</b><p id="f">F</p></div>
+  <div id="g"><div id="h"><p id="i"><b id="j">J</b><i id="k">K</i></p></div><i id="l">L</i></div>
+</main>
+""")
+
+    def ids(elements):
+        return str(elements.map('attr', 'id').join(' '))
+
+    with subtest(':not() and :is()'):
+        is_ok(ids(dom.find('p:not(div div p)')), 'b d f', 'right elements')
+        is_ok(ids(dom.find('p:is(div > p)')), 'b d f i', 'right elements')
+        is_ok(ids(dom.find('p:not(p ~ p)')), 'b i', 'right elements')
+        is_ok(ids(dom.find('p:is(b ~ p)')), 'f', 'right elements')
+        is_ok(ids(dom.find('p:is(b + p)')), 'f', 'right elements')
+        is_ok(ids(dom.find('p:not(p + b ~ p)')), 'b d i', 'right elements')
+        is_ok(ids(dom.find('i:is(div p > i)')), 'c k', 'right elements')
+
+    with subtest(':not() and :is() can match ancestors outside of the element'):
+        is_ok(ids(dom.at('#a').find('p:not(main p)')), '', 'no elements')
+        is_ok(ids(dom.at('#a').find('p:is(main > * p)')), 'b d f', 'right elements')
+
+    with subtest(':has()'):
+        is_ok(ids(dom.find('div:has(i)')), 'a g h', 'right elements')
+        is_ok(ids(dom.find('div:has(> i)')), 'g', 'right elements')
+        is_ok(ids(dom.find('div:has(p b, > b)')), 'a g h', 'right elements')
+        is_ok(ids(dom.find('div:has(p > b + i)')), 'g h', 'right elements')
+        is_ok(ids(dom.find('p:has(~ b)')), 'b d', 'right elements')
+        is_ok(ids(dom.find('p:has(+ b)')), 'd', 'right elements')
+        is_ok(ids(dom.find('p:has(~ p ~ b)')), 'b', 'right elements')
+        is_ok(ids(dom.find('div:has(p:not(#a p))')), 'g h', 'right elements')
+        is_ok(ids(dom.find('div:has(u)')), '', 'no elements')
+
+    with subtest(':has() does not match the element itself'):
+        is_ok(ids(dom.find('p:has(* i)')), '', 'no elements')
+        is_ok(ids(dom.find('div:has(div p)')), 'g', 'right elements')
+
+    with subtest('Deeply nested elements'):
+        # Left out from Mojolicious: the warnings, as Python has none for a deep recursion
+        nested = Pyjo.DOM.new('<b>' * 300)
+        is_ok(nested.find('b:has(b b)').size, 298, 'right number of elements')
+        is_ok(nested.find('b:has(b u)').size, 0, 'no elements')
+        is_ok(nested.find('b:not(b b)').size, 1, 'right number of elements')
+        is_ok(nested.find('b b b').size, 298, 'right number of elements')
+
+        # Not in Mojolicious: deeper than the recursion of Python and the limit of the parser, as a tree that is built
+        nested = Pyjo.DOM.new('<p></p>')
+        parent = nested.tree[1]
+        for _ in range(3000):
+            parent.append(child := ['tag', 'b', {}, parent])
+            parent = child
+        is_ok(nested.find('b:has(b b)').size, 2998, 'right number of elements')
+        is_ok(nested.find('b:has(b u)').size, 0, 'no elements')
+        is_ok(nested.find('b:not(b b)').size, 1, 'right number of elements')
+        is_ok(nested.find('b:is(p b)').size, 3000, 'right number of elements')
+
+    with subtest('Relatives'):
+        is_ok(ids(dom.at('#a').children('b ~ p')), 'f', 'right elements')
+        is_ok(ids(dom.at('#f').preceding('p + p')), 'd', 'right elements')
+        is_ok(ids(dom.at('#b').following('p ~ p')), 'd f', 'right elements')
+        is_ok(ids(dom.at('#j').ancestors('div div')), 'h', 'right elements')
+
+with subtest('Relative selectors only match descendants and siblings'):
+    dom = Pyjo.DOM.new(
+        '<div id="a"><p id="b"><i id="c"></i></p><p id="d"></p></div><div id="e"><p id="f"><i id="g"></i></p></div>'
+    )
+
+    def find(scope, css):
+        return [e['id'] for e in dom.at(scope).find(css)]
+
+    with subtest('Nested ":has"'):
+        is_deeply_ok(find('#a', 'p:has(> i)'), ['b'], 'right result')
+        is_deeply_ok(find('#a', '> p:has(> i)'), ['b'], 'right result')
+        is_deeply_ok(find('#a', 'p:not(:has(> i))'), ['d'], 'right result')
+        is_deeply_ok(find('#e', 'p:has(:scope > i)'), ['f'], 'right result')
+        is_deeply_ok(find(':root', '+ div:has(p:has(> i))'), ['e'], 'right result')
+        is_ok(dom.find('div:has(p:has(> i))').size, 2, 'right number of elements')
+        is_ok(dom.find('div:has(p:has(+ p))').size, 1, 'right number of elements')
+
+    with subtest('Siblings'):
+        is_deeply_ok(find('#a', '~ div i'), ['g'], 'right result')
+        is_deeply_ok(find('#b', '+ p, > i'), ['c', 'd'], 'right result')
+        is_deeply_ok(find('#d', '+ p'), [], 'no result')
+        is_deeply_ok(find('#a', '> p:not(+ p)'), ['b', 'd'], 'right result')
+        is_deeply_ok([e['id'] for e in dom.find('> div, + div')], ['a', 'e'], 'right result')
+
+    with subtest('Results for parents'):
+        is_deeply_ok([e['id'] for e in dom.find('p:not(div:has(> #d) p)')], ['f'], 'right result')
+        is_deeply_ok([e['id'] for e in dom.find('p:is(div:has(> #d) > p)')], ['b', 'd'], 'right result')
+        is_deeply_ok([e['id'] for e in dom.at('#a').children('#a > p, #e > p')], ['b', 'd'], 'right result')
+
+with subtest('Adjacent text'):
+    dom = Pyjo.DOM.new('1 < 2 &lt; 3<<b>4<</b>5<!-- < -->6<')
+    is_deeply_ok(dom.child_nodes.map('type').to_list(), ['text', 'tag', 'text', 'comment', 'text'], 'right types')
+    is_ok(dom.child_nodes.first().content, '1 < 2 < 3<', 'right content')
+    is_ok(dom.at('b').child_nodes.size, 1, 'one node')
+    is_ok(dom.all_text, '1 < 2 < 3<4<56<', 'right text')
+    is_ok(str(dom), '1 &lt; 2 &lt; 3&lt;<b>4&lt;</b>5<!-- < -->6&lt;', 'right result')
+
+with subtest('Insert nodes from other documents'):
+    source = Pyjo.DOM.new('<div><p>One</p>Two<p>Three</p></div>')
+    dom = Pyjo.DOM.new('<b></b>')
+    for node in source.at('div').child_nodes.each():
+        dom.at('b').append_content(node)
+    is_ok(str(dom), '<b><p>One</p>Two<p>Three</p></b>', 'right result')
+    is_ok(str(source), '<div><p>One</p>Two<p>Three</p></div>', 'source is unchanged')
+    is_ok(source.at('p').parent.tag, 'div', 'right parent')
+    is_ok(source.at('p').next_node.next.text, 'Three', 'right text')
+    is_ok(dom.at('p').parent.tag, 'b', 'right parent')
+
+with subtest('Siblings used in different order'):
+    html = ''.join(f'<b>{i}</b>-' for i in range(1, 6))
+
+    with subtest('Forward'):
+        dom = Pyjo.DOM.new(html)
+        is_ok(
+            dom.find('b').map(lambda e: e.next or 'x').join(''),
+            '<b>2</b><b>3</b><b>4</b><b>5</b>x',
+            'right elements',
+        )
+        dom.find('b').map('strip')
+        is_ok(str(dom), '1-2-3-4-5-', 'right result')
+
+    with subtest('Backward'):
+        dom = Pyjo.DOM.new(html)
+        is_ok(
+            dom.find('b').reverse().map(lambda e: e.previous or 'x').join(''),
+            '<b>4</b><b>3</b><b>2</b><b>1</b>x',
+            'right elements',
+        )
+        dom.find('b').reverse().map('remove')
+        is_ok(str(dom), '-----', 'right result')
+
+    with subtest('Mixed'):
+        first, second = (Pyjo.DOM.new(html) for _ in range(2))
+        for b in [dom.find('b') for dom in (first, second)]:
+            b[3].append('d')
+            b[0].prepend('a')
+            b[2].replace('c')
+            b[4].remove()
+        is_ok(str(first), 'a<b>1</b>-<b>2</b>-c-<b>4</b>d--', 'right result')
+        is_ok(str(second), str(first), 'same result')
+
+    # Not in Mojolicious: an element that is not in the tree any more
+    with subtest('Removed'):
+        dom = Pyjo.DOM.new(html)
+        b = dom.find('b')
+        b[2].remove()
+        is_ok((b[2].previous, b[2].next, b[2].following().size), (None, None, 0), 'no siblings')
+
+# Not in Mojolicious: documents whose time has to grow with their size, not with its square, as several times the size
+# takes, which would need minutes otherwise
+with subtest('Large documents'):
+
+    def seconds(cb):
+        start = time.process_time()
+        cb()
+        return time.process_time() - start
+
+    n = 20000
+    for name, html in {
+        'incomplete tags': '<a b=' * n,
+        'incomplete tags with quotes': '<a b="<p>c</p>" 1 ' * n,
+        'processing instructions': '<?' * n,
+        'CDATA sections': '<![CDATA[' * n,
+        'CDATA sections in SVG': '<svg><![CDATA[a>' * n,
+        'DOCTYPE': '<!DOCTYPE a [' * n,
+        'DOCTYPE in XML': '<?xml version="1.0"?>' + '<!DOCTYPE a [' * n,
+        'comments': '<!--' * n,
+        'table rows in SVG': '<table><svg>' + '<tr>' * n,
+        'entity': '&' + 'a' * n * 10,
+        'less-than signs': '<' * n * 5,
+        'text after useless end tags': 'a</b>' * n,
+    }.items():
+        ok(seconds(lambda html=html: Pyjo.DOM.new(html)) < 10, name)
+
+    n = 3000
+    siblings, nested = Pyjo.DOM.new('<p>a</p>' * n), Pyjo.DOM.new('<b>' * 500 + '<p><i></i></p>' * n)
+    for css in '> p', 'p:has(+ p)', 'p:has(~ b)', 'p:not(p ~ p)', 'p:is(b ~ p)', 'p:first-of-type', 'p ~ p':
+        ok(seconds(lambda css=css: siblings.find(css)) < 5, css)
+    for css in 'b p i', 'i:not(b u i)', 'p:has(> u)', 'b:has(u i)', 'b:has(b u)', 'p:has(> i)', '> b p':
+        ok(seconds(lambda css=css: nested.find(css)) < 5, css)
+        ok(seconds(lambda css=css: list(nested.iterate(css))) < 10, f'{css}, one by one')
+    spaces = Pyjo.DOM.new(f'<p class="{" " * n * 10}a"></p>')
+    ok(seconds(lambda: spaces.find('.b')) < 5, 'whitespace of a class')
+    ok(seconds(lambda: siblings.find('p').reverse().map('previous')) < 5, 'siblings in the reverse order')
+    ok(seconds(lambda: siblings.find('p').map('remove')) < 5, 'elements removed')
+
 # Not in Mojolicious: the matches one by one, which are the ones of find, from a scope too
 with subtest('Lazy selection'):
     dom = Pyjo.DOM.new(
@@ -3357,6 +3587,14 @@ with subtest('Lazy selection'):
         ':root',
         'div, section p',
         'b ~ *',
+        'c:not(b c)',
+        'c:is(div > b > c)',
+        'p:is(section p)',
+        ':scope + *',
+        '> *, + *',
+        'b:has(> c + a)',
+        'c:is(a + c)',
+        'a ~ b c ~ c',
     ]
     for scope in (dom, dom.at('#x'), dom.at('#b'), dom.at('section')):
         for css in selectors:
@@ -3369,6 +3607,13 @@ with subtest('Lazy selection'):
     dom.find('p')[2].attr(**{'class': 'x'})
     is_deeply_ok([e.text for e in elements], ['3'], 'the rest matched as they are taken')
     is_deeply_ok([e.text for e in dom.iterate('p.x')], ['1', '3'], 'matched anew for each iteration')
+
+    dom = Pyjo.DOM.new('<div><b>1</b></div><div><b>2</b></div><div><b>3</b></div>')
+    elements = iter(dom.iterate('div:not(.x) b:not(.x b), i'))
+    is_ok(next(elements).text, '1', 'first element')
+    dom.find('div')[1]['class'] = 'x'
+    dom.find('div')[2].append('<i>4</i>')
+    is_deeply_ok([e.text for e in elements], ['3'], 'the rest matched after the change of the parent')
 
 with subtest('Bytes'):
     # Not in Mojolicious: bytes of a whole document, whose encoding is sniffed as the HTML Living Standard does it

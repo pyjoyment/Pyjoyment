@@ -75,8 +75,8 @@ _RE_QUOTED_COOKIE = re.compile(r'=\s*("(?:\\\\|\\"|[^";])*+"|"(?:\\"|[^";])*")')
 _RE_QUOTED_VALUE = re.compile(r'=\s*("(?:\\\\|\\"|[^"])*+"|"(?:\\"|[^"])*")')
 _RE_UNQUOTED_VALUE = re.compile(r'=\s*([^;, ]*)')
 
-# HTML entities
-_RE_ENTITY = re.compile(r'&(?:\#((?:[0-9]{1,7}|x[0-9a-fA-F]{1,6}));|(\w+[;=]?))')
+# HTML entities (no longer than the longest name)
+_RE_ENTITY = re.compile(r'&(?:\#((?:[0-9]{1,7}|x[0-9a-fA-F]{1,6}));|(\w{1,31}[;=]?))')
 
 
 def b64_decode(b64: str | bytes) -> bytes:
