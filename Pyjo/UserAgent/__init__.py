@@ -1391,7 +1391,12 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             if proto == 'h2' and alpn != 'h2':
                 return self._error(id, 'HTTP/2 not negotiated with ALPN')
             return self._process_http2(id, key)
-        if proto == 'https' and 'h2' in (self.alpn or ()) and not tx.req.is_handshake:
+        if (
+            proto == 'https'
+            and 'h2' in (self.alpn or ())
+            and not tx.req.is_handshake
+            and tx.req.method.upper() != 'CONNECT'
+        ):
             self._http1.add(key)
         for waiting, cb in c.pop('waiting', ()):
             self._start_again(loop, waiting, cb)

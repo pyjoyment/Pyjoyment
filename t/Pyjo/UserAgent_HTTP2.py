@@ -3,6 +3,7 @@ import os
 
 os.environ['PYJO_NO_NNR'] = os.environ['PYJO_NO_SOCKS'] = '1'
 
+import Pyjo.HTTP2.Frame
 import Pyjo.IOLoop
 import Pyjo.Promise
 import Pyjo.Server.Daemon
@@ -10,6 +11,7 @@ import Pyjo.Server.HTTP2
 import Pyjo.Test.Pyjo
 import Pyjo.UserAgent
 
+from Pyjo.HTTP2.Frame import GOAWAY, HEADERS, REFUSED_STREAM, RST_STREAM, SETTINGS
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, get, post, websocket
 
@@ -290,6 +292,159 @@ with subtest('GOAWAY of the server after its last stream'):
         ok(all(tx.res.code == 200 for tx in results), 'all successful, the ones after the last stream again')
         ok(len({tx.connection for tx in results}) >= 3, 'on new connections')
         ua.close()
+
+with subtest('A server that does not take the request'):
+    opened, seen, answer = [], [], [None]
+
+    @Pyjo.IOLoop.server(address='127.0.0.1')
+    def refusing(loop, stream, id):
+        opened.append(id)
+        buffer = bytearray()
+        stream.write(Pyjo.HTTP2.Frame.new(type=SETTINGS).to_bytes())
+
+        @stream.on('read')
+        def read(stream, chunk):
+            nonlocal buffer
+            buffer += chunk
+            if buffer.startswith(b'PRI'):
+                del buffer[:24]
+            while (frame := Pyjo.HTTP2.Frame.parse(buffer, 16384)) is not None:
+                if frame.type == HEADERS:
+                    seen.append(frame.stream)
+                    answer[0](stream, frame.stream)
+
+    def goaway(stream, id):
+        stream.write(Pyjo.HTTP2.Frame.new(type=GOAWAY, last_stream=0, error=0).to_bytes())
+
+    def refuse(stream, id):
+        stream.write(Pyjo.HTTP2.Frame.new(type=RST_STREAM, stream=id, error=REFUSED_STREAM).to_bytes())
+
+    port = Pyjo.IOLoop.acceptor(refusing).port
+    url_ = f'h2c://127.0.0.1:{port}/'
+
+    with subtest('GOAWAY'):
+        answer[0] = goaway
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        tx = ua.get(url_)
+        is_ok(tx.error['message'], 'HTTP/2 connection closed with NO_ERROR', 'right error')
+        is_ok(len(opened), 6, 'five more connections')
+        ua.close()
+
+    with subtest('REFUSED_STREAM'):
+        seen.clear()
+        answer[0] = refuse
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        tx = ua.get(url_)
+        is_ok(tx.error['message'], 'HTTP/2 stream reset with REFUSED_STREAM', 'right error')
+        is_ok(len(seen), 6, 'five more streams')
+        ua.close()
+
+    with subtest('One request timeout'):
+        seen.clear()
+        answer[0] = lambda stream, id: Pyjo.IOLoop.timer(0.2, lambda loop: refuse(stream, id))
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, request_timeout=0.5)
+        start = time.monotonic()
+        tx = ua.get(url_)
+        is_ok(tx.error['message'], 'Request timeout', 'right error')
+        ok(time.monotonic() - start < 1, 'the timeout does not start again')
+        ok(1 < len(seen) < 6, 'the request has gone again')
+        ua.close()
+
+    with subtest('A body that cannot be written again'):
+        seen.clear()
+        answer[0] = refuse
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        tx = ua.build_tx('POST', url_)
+        tx.req.content.write_chunk(b'one')
+        results = []
+        ua.start(tx, lambda ua, tx: results.append(tx.error))
+        ok(wait(lambda: results), 'the request has ended')
+        is_ok(results[0]['message'], 'HTTP/2 stream reset with REFUSED_STREAM', 'right error')
+        is_ok(len(seen), 1, 'the request has not gone again')
+        ua.close()
+
+    with subtest('Limits and subscribers of the response'):
+        with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], max_requests=1, silent=True) as daemon:
+            port = daemon.start().ports()[0]
+            ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, max_response_size=1000)
+            txs = [ua.build_tx('GET', f'h2c://127.0.0.1:{port}/large') for _ in range(2)]
+            finished = []
+            for tx in txs:
+                tx.res.on('finish', lambda res: finished.append(res))
+            results = []
+            for tx in txs:
+                ua.start(tx, lambda ua, tx: results.append(tx))
+            ok(wait(lambda: len(results) == 2), 'both have ended')
+            isnt_ok(txs[0].connection, txs[1].connection, 'the second one has gone again')
+            is_deeply_ok(
+                [tx.error['message'] for tx in results], ['Maximum message size exceeded'] * 2, 'the limit is kept'
+            )
+            is_ok(len(finished), 2, 'the subscribers are kept')
+            ua.close()
+
+    Pyjo.IOLoop.remove(refusing)
+
+with subtest('The tunnel of a proxy'):
+    proxied, tunnels = [], []
+
+    @Pyjo.IOLoop.server(address='127.0.0.1')
+    def tunnel(loop, stream, id):
+        target = []
+
+        @stream.on('read')
+        def read(stream, chunk):
+            if target:
+                target[0].write(chunk)
+                return
+            proxied.append(chunk)
+
+            def connected(loop, err, out):
+                target.append(out)
+                tunnels.append(out.handle.getsockname()[1])
+                out.on('read', lambda out, chunk: stream.write(chunk))
+                out.on('close', lambda out: stream.close())
+                stream.on('close', lambda stream: out.close())
+                stream.write(b'HTTP/1.1 200 OK\x0d\x0a\x0d\x0a')
+
+            Pyjo.IOLoop.client(connected, address='127.0.0.1', port=int(chunk.split()[1].split(b':')[1]))
+
+    proxy = f'http://user:secret@127.0.0.1:{Pyjo.IOLoop.acceptor(tunnel).port}'
+
+    @get('/proxied')
+    def proxied_(c):
+        c.render(
+            json={
+                'version': c.req.version,
+                'auth': c.req.headers.proxy_authorization,
+                'tunnel': c.tx.remote_port in tunnels,
+            }
+        )
+
+    listen = ['https://127.0.0.1?alpn=h2&alpn=http/1.1']
+    with Pyjo.Server.Daemon.new(app=app, listen=listen, max_requests=2, silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True, alpn=['h2', 'http/1.1'])
+        ua.proxy.https = proxy
+        url_ = f'https://127.0.0.1:{port}/proxied'
+        for name in ('first request', 'the same connection'):
+            tx = ua.get(url_)
+            is_ok(tx.error, None, 'no error')
+            is_deeply_ok(tx.res.json(), {'version': '2', 'auth': None, 'tunnel': True}, name)
+        is_ok(len(proxied), 1, 'one CONNECT request')
+        ok(b'Proxy-Authorization: Basic ' in proxied[0], 'with the credentials')
+
+        # The ones after the last stream of a connection go again, not around the proxy
+        results = []
+        Pyjo.Promise.all(*[ua.get_p(url_) for _ in range(5)]).then(
+            lambda *txs: results.extend(tx.res.json() for tx, *_ in txs)
+        ).wait()
+        is_deeply_ok(results, [{'version': '2', 'auth': None, 'tunnel': True}] * 5, 'all of them through the proxy')
+
+        # The connections that are not verified are not used once the certificates are verified again
+        ua.insecure = False
+        like_ok(ua.get(url_).error['message'], r'certificate verify failed', 'right error')
+        ua.close()
+    Pyjo.IOLoop.remove(tunnel)
 
 with subtest('The server closes the connection'):
     with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
