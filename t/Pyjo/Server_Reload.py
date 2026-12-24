@@ -132,10 +132,10 @@ app.start()
 
 
 # Not in Mojolicious: the server is killed when the test ends before it stops it
-def _reload(log, *args):
+def _reload(log, *args, command=('-m', 'Pyjo.Server.Reload')):
     with open(log, 'ab') as handle:
         process = subprocess.Popen(
-            [sys.executable, '-m', 'Pyjo.Server.Reload', *args],
+            [sys.executable, *command, *args],
             env=dict(os.environ, PYTHONPATH=ROOT),
             stdout=handle,
             stderr=subprocess.STDOUT,
@@ -224,6 +224,37 @@ with subtest('Default command (daemon)'):
         "hook('before_server_start', lambda server, app: app.routes.find('hello').to(text='Hook!'))",
     )
     ok(_wait_for(port, 'Hook!'), 'server has been restarted again')
+
+    _stop(process, port)
+
+# Not in Mojolicious: setpgid of macOS fails in the child when the manager sets the same process group at the same time
+with subtest('Process group that the manager has set first'):
+    manager = dir.child('manager.py').spew(
+        b"""
+import errno
+import os
+
+setpgid = os.setpgid
+
+
+def race(pid, pgrp):
+    setpgid(pid, pgrp)
+    if not pid:
+        raise PermissionError(errno.EPERM, 'Operation not permitted')
+
+
+os.setpgid = race
+
+from Pyjo.Server.Reload import main
+
+main()
+"""
+    )
+    script = _app('race.py', 'Hello Race!')
+    port = ServerStart.port()
+    log = dir.child('race.log')
+    process = _reload(log, '-l', f'http://127.0.0.1:{port}', script.to_str(), command=(manager.to_str(),))
+    ok(_wait_for(port, 'Hello Race!'), 'server has been started')
 
     _stop(process, port)
 
