@@ -431,8 +431,16 @@ def _encoding(label: str | None) -> str | None:
         return None
     try:
         name = codecs.lookup(label).name
+    except (LookupError, ValueError):
+        return None
+
+    # Not a codec of Python that is no encoding of text, as zlib
+    try:
+        str(b'    ', name)
     except LookupError:
         return None
+    except UnicodeError:
+        pass
     return 'cp1252' if name in ('ascii', 'iso8859-1') else name
 
 

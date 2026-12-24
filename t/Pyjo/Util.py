@@ -92,6 +92,7 @@ import traceback
 import types
 import warnings
 import weakref
+import zlib
 
 
 # The module of t/mojo/lib/Mojo/DeprecationTest.pm
@@ -381,6 +382,10 @@ with subtest('decode (invalid UTF-8)'):
 
 with subtest('decode (invalid encoding)'):
     is_ok(decode('does_not_exist', ''), None, 'decoding with invalid encoding worked')
+    # Not in Mojolicious: the codecs of Python that are no encodings of text, and the ones with errors of their own
+    is_ok(decode('zlib', zlib.compress(b'test')), None, 'no decompression')
+    for charset in 'rot13', 'hex', 'uu', 'base64', 'undefined', 'foo\0bar':
+        is_ok(decode(charset, b'616'), None, f'no {charset!r}')
 
 with subtest('encode (invalid encoding)'):
     throws_ok(lambda: encode('does_not_exist', ''), re.compile(r"Unknown encoding 'does_not_exist'"), 'right error')

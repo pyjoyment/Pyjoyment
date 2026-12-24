@@ -3636,6 +3636,7 @@ with subtest('Bytes'):
     ok(dom.xml, 'XML semantics')
     is_ok(Pyjo.DOM.new(f'<!-- <meta charset="koi8-r"> --><p>{text}'.encode()).at('p').text, text, 'meta in a comment')
     is_ok(Pyjo.DOM.new(f'<meta charset="bogus"><p>{text}'.encode()).at('p').text, text, 'unknown encoding')
+    is_ok(Pyjo.DOM.new(f'<meta charset="zlib"><p>{text}'.encode()).at('p').text, text, 'no encoding of text')
     is_ok(Pyjo.DOM.new(f'<meta charset="UTF-16"><p>{text}'.encode()).at('p').text, text, 'UTF-16 of an ASCII prescan')
     is_ok(
         Pyjo.DOM.new('<meta charset="iso-8859-1"><p>\u201cq\u201d'.encode('cp1252')).at('p').text,

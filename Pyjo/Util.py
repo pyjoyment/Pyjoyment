@@ -246,9 +246,12 @@ def decode(charset: str, data: str | bytes) -> str | None:
             data = data.encode('latin-1')
         except UnicodeEncodeError:
             return None
+    # Not in Mojolicious: only the encodings of text, as the codecs of Python have others, as zlib, which would decompress
+    # the data without a limit, and ValueError, for an invalid name and the errors of codecs that are none of Unicode
     try:
-        return codecs.lookup(charset).decode(data)[0]
-    except (LookupError, UnicodeDecodeError):
+        codecs.lookup(charset)
+        return str(data, charset)
+    except (LookupError, ValueError):
         return None
 
 
