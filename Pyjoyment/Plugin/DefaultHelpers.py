@@ -318,6 +318,12 @@ object. ::
     c.proxy.start_p(tx)
     tx.res.content.once('body', lambda content: c.res.headers.header('X-Proxy', 'Pyjo'))
 
+The promise is fulfilled with the headers of the response. When the response
+breaks after them, as with a connection that is closed too early, the
+transaction of the controller is aborted with
+:meth:`~Pyjo.Transaction.Pyjo_Transaction.abort`, so that the client can tell
+that the response is not whole.
+
 redirect_to ::
 
     c = c.redirect_to('named', foo='bar')
@@ -1087,8 +1093,13 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
         promise.resolve()
 
         source_stream = Pyjo.IOLoop.stream(source_tx.connection)
-        if not (stream := Pyjo.IOLoop.stream(tx.connection)):
+        stream = Pyjo.IOLoop.stream(tx.connection)
+
+        # Unlike Mojolicious: a server without connections, as Pyjo.Server.WSGI, takes the content too, where Mojolicious
+        # never ends the response, as without the connection of a client that is gone
+        if stream is None and tx.connection is not None:
             return
+        high_water_mark = stream.high_water_mark if stream is not None else 1048576
 
         write = content.write_chunk if source_content.is_chunked else content.write
 
@@ -1110,9 +1121,9 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
             tx.resume()
 
             # Throttle transparently when backpressure rises
-            stopped = waiting >= stream.high_water_mark
+            stopped = waiting >= high_water_mark
             waiting += len(data)
-            if stopped or waiting < stream.high_water_mark:
+            if stopped or waiting < high_water_mark:
                 return
             if source_stream is not None:
                 source_stream.stop()
@@ -1120,7 +1131,12 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
 
         source_content.unsubscribe('read').on('read', read)
 
+        # Unlike Mojolicious: a source that breaks in the middle of its response, as one whose connection is closed, breaks
+        # the response too, where Mojolicious ends it as a whole one
         def finish(source_res: Any) -> None:
+            if source_res.error:
+                tx.abort()
+                return
             write(b'')
             tx.resume()
 
