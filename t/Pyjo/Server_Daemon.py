@@ -858,4 +858,34 @@ with subtest('End of the server'):
     else:
         is_deeply_ok(end(lambda loop: os.kill(os.getpid(), signal.SIGQUIT)), ['started'], 'immediate stop')
 
+    # A connection of the cleanup, as the one of the last export of the metrics, does not stop the event loop as it ends
+    def requests():
+        events = []
+        with (
+            Pyjo.IOLoop.new() as loop,
+            Pyjo.Server.Daemon.new(ioloop=loop, listen=['http://127.0.0.1'], silent=True) as daemon,
+            socket.create_server(('127.0.0.1', 0)) as listener,
+        ):
+            app = daemon.app = Pyjoyment.new()
+            app.log.level = 'fatal'
+
+            def after_server_stop(server, app):
+                promise = Pyjo.Promise.new()
+                promise.ioloop = loop
+
+                def connected(loop, err, stream):
+                    stream.on('close', lambda stream: events.append('closed'))
+                    loop.next_tick(lambda loop: stream.close())
+
+                loop.client(connected, address='127.0.0.1', port=listener.getsockname()[1])
+                loop.timer(0.2, lambda loop: (events.append('cleaned up'), promise.resolve()))
+                return promise
+
+            app.hook('after_server_stop', after_server_stop)
+            loop.timer(0.1, lambda loop: loop.stop_gracefully())
+            daemon.run()
+        return events
+
+    is_deeply_ok(requests(), ['closed', 'cleaned up'], 'a connection that ends before the cleanup')
+
 done_testing()
