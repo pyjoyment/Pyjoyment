@@ -103,8 +103,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Validator <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Validator.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojolicious::Validator <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Validator.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -258,7 +258,8 @@ class Pyjoyment_Validator(Pyjo.Base.object):
 def _comma_separated(v: Anything, name: str, value: Anything) -> tuple[str, ...] | None:
     if value is None:
         return None
-    return tuple(str(part) for part in Pyjo.String.Unicode.new(str(value)).split(r'\s*,\s*', -1))
+    # Only try to match whitespace from where it starts, or it takes quadratic time
+    return tuple(str(part) for part in Pyjo.String.Unicode.new(str(value)).split(r'(?:(?<!\s)\s+)?+,\s*', -1))
 
 
 def _equal_to(v: 'Pyjoyment.Validator.Validation.object', name: str, value: Anything, to: str) -> bool:
@@ -280,9 +281,10 @@ def _not_empty(v: Anything, name: str, value: Anything) -> Anything:
 
 
 def _num(v: Anything, name: str, value: Anything, min: int | None = None, max: int | None = None) -> bool:
-    if not re.search(r'^-?[0-9]+$', string := str(value)):
+    if not re.search(r'^-?[0-9]+\Z', string := str(value)):
         return True
-    number = int(string)
+    # Not in Mojolicious: int raises an exception for a number of thousands of digits, which is infinite then
+    number = int(string) if len(string) < 640 else float(string)
     return min is not None and min > number or max is not None and max < number
 
 

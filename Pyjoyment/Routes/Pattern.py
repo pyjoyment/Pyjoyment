@@ -27,7 +27,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Routes::Pattern
-<https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojolicious/Routes/Pattern.pm>`_ of Mojolicious 9.52.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Routes/Pattern.pm>`_ of Mojolicious 9.56.
 """
 
 import Pyjo.Base
@@ -44,6 +44,14 @@ type Constraint = str | re.Pattern[str] | list[str] | bool
 # A token of the tree is a list of its kind and its values, which the tokenizer changes as it reads the characters:
 # ['text', '/foo'], ['slash'] or ['placeholder', [name, type], 'relaxed' | 'wildcard']
 type Token = list[Any]
+
+
+# Unlike Mojolicious: a standard placeholder is a character of its own until the pattern is whole, so that the regular
+# expression of a constraint, which can look like one, is left alone
+_STANDARD = '\0'
+
+# Successive standard placeholders followed by a slash, a dot or the end of the pattern
+_SUCCESSIVE_RE = re.compile(r'((?:\0\??(?:[^\0\\/.()\[\]{}|?*+^$]|\\[^.])*){2,})(?=/|\\\.|\)|\Z)', re.DOTALL)
 
 
 class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
@@ -319,7 +327,7 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
                     part = _compile_req(types.get(value[1], '?!'))
                 else:
                     type = token[2] if len(token) > 2 else None
-                    part = ('([^/]+)' if type == 'relaxed' else '(.+)') if type else '([^/.]+)'
+                    part = ('([^/]+)' if type == 'relaxed' else '(.+)') if type else _STANDARD
 
                 # Custom regex
                 if c := constraints.get(value[0]):
@@ -336,6 +344,9 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
         # Not rooted with a slash
         if block:
             regex = block + regex
+
+        # Successive standard placeholders can only end in one place, so backtracking would be a waste of time
+        regex = _SUCCESSIVE_RE.sub(_compile_successive, regex).replace(_STANDARD, '([^/.]+)')
 
         # Format
         if detect:
@@ -417,7 +428,7 @@ def _compile_format(format: Constraint | None, has_default: bool) -> str:
 
     # Default regex
     if format is True:
-        return r'/?(?:\.([^/]+))?$'
+        return r'/?(?:\.([^/]++))?$'
 
     # Compile custom regex
     regex = r'\.' + _compile_req(format)
@@ -430,6 +441,21 @@ def _compile_req(req: Constraint) -> str:
     if isinstance(req, re.Pattern):
         return f'({_regex_source(req)})'
     return f'({req})'
+
+
+def _compile_successive(successive: re.Match[str]) -> str:
+    # Only try to find the end of a placeholder if everything after it can still match
+    # Unlike Mojolicious: a lookahead, whose groups are matched again after it, as PyPy loses the groups of an atomic one
+    regex = rest = again = ''
+    for num, part in enumerate(reversed(re.findall(r'\0[^\0]*', successive[1]))):
+        name = f's{successive.start()}_{num}'
+        optional = part[1:2] == '?'
+        text = part[2:] if optional else part[1:]
+        regex = f'(?P<{name}>[^/.]+)' + part[1:] + (f'(?={rest})' if num > 1 else '') + regex
+        again = (f'(?({name})(?P={name}))' if optional else f'(?P={name})') + text + again
+        rest = f'(?>[^/.]{"*" if optional else "+"}?{text}){rest}'
+
+    return f'(?={regex}){again}'
 
 
 # The source of a compiled regular expression with its flags, as Perl stringifies a qr// with (?^flags:...)

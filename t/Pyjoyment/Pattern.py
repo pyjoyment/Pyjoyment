@@ -262,6 +262,55 @@ is_deeply_ok(result, {'bar': '23'}, 'right structure')
 is_ok(pattern.render(result, True), '/foo/23/baz', 'right result')
 ok(pattern.match('/foo/bar/baz', True) is None, 'no result')
 
+with subtest('Successive placeholders'):
+    with subtest('Format'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>', format=['html'])
+        is_deeply_ok(
+            pattern.match('/1-2-3-4.html', True), {'a': '1-2', 'b': '3', 'c': '4', 'format': 'html'}, 'right structure'
+        )
+        is_deeply_ok(
+            pattern.match('/-----.html', True), {'a': '-', 'b': '-', 'c': '-', 'format': 'html'}, 'right structure'
+        )
+        ok(pattern.match('/1-2.html', True) is None, 'no result')
+        ok(pattern.match('/1-2-3/4.html', True) is None, 'no result')
+
+    with subtest('More text'):
+        pattern = Pyjoyment.Routes.Pattern.new('/foo-<a>-<b>-bar/<c><d>.baz')
+        is_deeply_ok(
+            pattern.match('/foo-1-bar-2-bar/345.baz'),
+            {'a': '1-bar', 'b': '2', 'c': '34', 'd': '5'},
+            'right structure',
+        )
+        ok(pattern.match('/foo-1-2/34.baz') is None, 'no result')
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>-edit')
+        is_deeply_ok(pattern.match('/1-2-3-4-edit'), {'a': '1-2', 'b': '3', 'c': '4'}, 'right structure')
+        is_deeply_ok(pattern.match('/1-edit-2-3-edit'), {'a': '1-edit', 'b': '2', 'c': '3'}, 'right structure')
+        is_deeply_ok(pattern.match('/-------edit'), {'a': '--', 'b': '-', 'c': '-'}, 'right structure')
+        ok(pattern.match('/1-2-edit') is None, 'no result')
+        ok(pattern.match('/1-edit-2-3') is None, 'no result')
+        ok(pattern.match('/1-2-3-edit-4') is None, 'no result')
+        ok(pattern.match('/1-edit' + '-' * 2000) is None, 'no result')
+
+    with subtest('Other placeholder types'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b><#c>')
+        is_deeply_ok(pattern.match('/1-2-34'), {'a': '1-2', 'b': '3', 'c': '4'}, 'right structure')
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b><c>', c=re.compile(r'\d+'))
+        is_deeply_ok(pattern.match('/1-2-34'), {'a': '1-2', 'b': '3', 'c': '4'}, 'right structure')
+
+    with subtest('Optional placeholder'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>').set(defaults={'b': 'test'})
+        is_deeply_ok(pattern.match('/1-2-3', True), {'a': '1-2', 'b': '3'}, 'right structure')
+        is_deeply_ok(pattern.match('/1-2-', True), {'a': '1-2', 'b': 'test'}, 'right structure')
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-edit').set(defaults={'b': 'test'})
+        is_deeply_ok(pattern.match('/1-2-edit'), {'a': '1', 'b': '2'}, 'right structure')
+        is_deeply_ok(pattern.match('/1--edit'), {'a': '1', 'b': 'test'}, 'right structure')
+        ok(pattern.match('/1-edit') is None, 'no result')
+
+    # Not in Mojolicious: a regular expression that looks like successive placeholders, which can end in other places
+    with subtest('Constraint'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-foo', a=re.compile(r'([^/.]+)-([^/.]+)'))
+        is_ok((pattern.match('/1-2-foo') or {}).get('a'), '1-2', 'right capture')
+
 with subtest('Alternate placeholder characters'):
     pattern = Pyjoyment.Routes.Pattern.new().set(placeholder_start='|').parse('/|test')
     result = pattern.match('/foo')

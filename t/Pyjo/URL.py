@@ -438,6 +438,15 @@ with subtest('Empty path elements'):
     is_ok(str(url.path), '/foo///bar/23/', 'right path')
     is_ok(str(url), 'http://example.com/foo///bar/23/', 'right format')
 
+    with subtest('Leading slashes without authority'):
+        url = Pyjo.URL.new()
+        url.path.parse('//example.com/foo')
+        is_ok(url.host, None, 'no host')
+        is_ok(url.path, '//example.com/foo', 'right path')
+        is_ok(str(url), '/.//example.com/foo', 'right format')
+        is_ok(url.set(scheme='foo').to_str(), 'foo:/.//example.com/foo', 'right format')
+        is_ok(url.set(host='mojolicious.org').to_str(), 'foo://mojolicious.org//example.com/foo', 'right format')
+
 with subtest('Merge relative path'):
     url = Pyjo.URL.new('http://foo.bar/baz?yada')
     is_ok(str(url.base), '', 'no base')

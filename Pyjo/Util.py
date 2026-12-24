@@ -1162,7 +1162,9 @@ def trim(string: str) -> str:
         # "foo bar"
         trim('  foo bar  ')
     """
-    return re.sub(r'\s+\Z', '', re.sub(r'\A\s+', '', string))
+    # Unlike Mojolicious: not a regular expression, which takes quadratic time for whitespace inside of the string, as it
+    # looks for the end of the string from each of its characters
+    return str.strip(string)
 
 
 def unindent(string: str) -> str:

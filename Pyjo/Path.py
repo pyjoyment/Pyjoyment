@@ -30,8 +30,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Path <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Path.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Path <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Path.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -153,15 +153,15 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
             Pyjo.Path.new('/foo/.../bar').canonicalize()
         """
         parts = self.parts
-        i = 0
-        while i < len(parts):
-            if parts[i] in ('', '.', '...'):
-                del parts[i]
-            elif i < 1 or parts[i] != '..' or parts[i - 1] == '..':
-                i += 1
+        new: list[str] = []
+        for part in parts:
+            if part in ('', '.', '...'):
+                continue
+            if part == '..' and new and new[-1] != '..':
+                new.pop()
             else:
-                i -= 1
-                del parts[i : i + 2]
+                new.append(part)
+        parts[:] = new
 
         if not parts:
             self.trailing_slash = False

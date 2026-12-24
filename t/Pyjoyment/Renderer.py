@@ -114,7 +114,7 @@ for accept in ('deflate, GZIP;q=0.5', 'br,gzip ; q=1.0', ' gzip '):
     c.req.headers.accept_encoding = accept
     renderer.respond(c, output, 'html')
     is_ok(c.res.headers.content_encoding, 'gzip', f'compressed for {accept}')
-for accept in ('gzip;q=0', 'gzip; q=0.000', 'x-gzip', 'gzip;q=abc', 'deflate'):
+for accept in ('gzip;q=0', 'gzip; q=0.000', 'x-gzip', 'gzip;q=abc', 'deflate', 'gzip' + ' ' * 20 + 'x'):
     c = app.build_controller()
     c.req.headers.accept_encoding = accept
     renderer.respond(c, output, 'html')

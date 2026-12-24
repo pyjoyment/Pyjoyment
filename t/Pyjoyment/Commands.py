@@ -414,6 +414,8 @@ with subtest('generate dockerfile'):
         dockerfile.run()
     like_ok(buffer.getvalue(), r'Dockerfile', 'right output')
     ok(os.path.exists(app.rel_file('Dockerfile').to_str()), 'Dockerfile exists')
+    # Unlike Mojolicious: the environment of the image, where Mojo gives the mode to the server
+    like_ok(app.rel_file('Dockerfile').slurp().decode(), r'(?m)^ENV PATH=.* PYJO_MODE=production$', 'production mode')
     # Not in Mojolicious: .dockerignore and the user
     ok(os.path.exists(app.rel_file('.dockerignore').to_str()), '.dockerignore exists')
     unlike_ok(app.rel_file('Dockerfile').slurp().decode(), r'USER', 'no user')
@@ -472,6 +474,7 @@ with subtest('generate dockerfile'):
     cmd = json.loads(re.search(r'(?m)^CMD (.*)$', content)[1])
     is_ok(cmd[0], 'python', 'right command')
     ok('prefork' not in cmd, 'no server')
+    like_ok(content, r'(?m)^ENV PATH=.* PYJO_MODE=production$', 'production mode')
     unlike_ok(content, r'PORT|EXPOSE|HEALTHCHECK|PYJO_GRACEFUL_TIMEOUT', 'nothing of a server')
     app.rel_file('Dockerfile').remove()
     with contextlib.redirect_stdout(io.StringIO()):

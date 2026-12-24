@@ -71,8 +71,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Transaction <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Transaction.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Transaction <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Transaction.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.EventEmitter
@@ -510,8 +510,8 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         if not self.req.reverse_proxy:
             return self.original_remote_address
 
-        # Reverse proxy
-        forwarded = split(r'\s*,\s*', self.req.headers.header('X-Forwarded-For') or '')
+        # Reverse proxy (only try to match whitespace from where it starts, or it takes quadratic time)
+        forwarded = split(r'(?:(?<!\s)\s+)?+,\s*', self.req.headers.header('X-Forwarded-For') or '')
         addrs: list[str | None] = [a for a in forwarded if a is not None]
         trusted = self.req.trusted_proxies
         if not len(trusted):

@@ -24,8 +24,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Renderer <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Renderer.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojolicious::Renderer <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Renderer.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Base
@@ -64,7 +64,7 @@ type Handler = Callable[[Pyjoyment_Renderer, Any, io.StringIO, dict[str, Any]], 
 _TEMPLATES = Pyjo.File.path(__file__).sibling('resources', 'templates')
 
 # An acceptable gzip of Accept-Encoding, with a quality value above 0
-_GZIP_RE = re.compile(r'\s*gzip\s*(?:;\s*q\s*=\s*(\d+(?:\.\d+)?))?\s*\Z', re.I)
+_GZIP_RE = re.compile(r'\s*gzip(?:\s*;\s*q\s*=\s*(\d+(?:\.\d+)?))?\s*\Z', re.I)
 
 
 class Pyjoyment_Renderer(Pyjo.Base.object):

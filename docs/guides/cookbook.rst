@@ -484,8 +484,9 @@ Hub, copies all the contents of your application directory into the
 container, installs the dependencies with `uv <https://docs.astral.sh/uv/>`_,
 and then starts the application on port ``3000`` with the pre-forking web
 server. With :mod:`Pyjoyment.Command.Author.generate.dockerfile` there is also
-a helper command to generate a ``Dockerfile`` for you, with a smaller image
-and a server that stops gracefully in the time a container gets.
+a helper command to generate a ``Dockerfile`` for you, with a smaller image,
+the operating mode ``production`` and a server that stops gracefully in the
+time a container gets.
 
 .. code-block:: console
 

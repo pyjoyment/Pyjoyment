@@ -580,6 +580,11 @@ with subtest('trim'):
     is_ok(trim(' \n la la la \n '), 'la la la', 'right trimmed result')
     is_ok(trim('\n la\nla la \n'), 'la\nla la', 'right trimmed result')
     is_ok(trim(' \nla \n  \t\nla\nla\n '), 'la \n  \t\nla\nla', 'right trimmed result')
+    # Not in Mojolicious: all the whitespace of a regular expression, and only that
+    whitespace = ''.join(filter(str.isspace, map(chr, range(0x10000))))
+    is_ok(trim(f'{whitespace}la{whitespace}'), 'la', 'right trimmed result')
+    is_ok(re.sub(r'\s', '', whitespace), '', 'the same whitespace')
+    is_ok(trim('\0la\u200b'), '\0la\u200b', 'right trimmed result')
 
 with subtest('md5_bytes'):
     is_ok(

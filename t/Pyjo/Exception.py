@@ -1,7 +1,7 @@
 import Pyjo.Exception
 
 from Pyjo.Exception import check, raise_, throw
-from Pyjo.File import tempdir
+from Pyjo.File import tempdir, tempfile
 from Pyjo.Test import *
 
 import inspect
@@ -137,6 +137,36 @@ with subtest('Inspect (UTF-8)'):
     is_deeply_ok(e.lines_after[0], [5, "my $s = '\xdcber\x95r\xe9sum\xe9';"], 'right line')
 
 # Not in Mojolicious: an additional source that is shorter, whose missing lines are empty, as undef is in Perl
+with subtest('Inspect (unusual messages)'):
+    file = dir.child('utf8.txt')
+
+    with subtest('Not a file'):
+        e = Pyjo.Exception.new(f'Whatever at {file} line 3.\nDied at {dir} line 1.').inspect()
+        is_deeply_ok(e.line, [3, 'use utf8;'], 'right line')
+
+    with subtest('File too large'):
+        large = tempfile().spew(b'test\n' + b'x' * 1048576)
+        e = Pyjo.Exception.new(f'Whatever at {file} line 3.\nDied at {large} line 1.').inspect()
+        is_deeply_ok(e.line, [3, 'use utf8;'], 'right line')
+
+    with subtest('File without a size'):
+        empty = tempfile().spew(b'')
+        e = Pyjo.Exception.new(f'Whatever at {file} line 3.\nDied at {empty} line 1.').inspect()
+        is_deeply_ok(e.line, [3, 'use utf8;'], 'right line')
+
+    with subtest('Incomplete locations'):
+        e = Pyjo.Exception.new(f'at at line\nat at {file}\nDied at {file} line 3.\nat line 4').inspect()
+        is_deeply_ok(e.line, [3, 'use utf8;'], 'right line')
+
+    # Not in Mojolicious: what raises an exception of its own in Python
+    with subtest('Invalid locations'):
+        e = Pyjo.Exception.new(f'Whatever at {file} line 3.\nDied at foo\0bar line 1.').inspect()
+        is_deeply_ok(e.line, [3, 'use utf8;'], 'right line')
+        e = Pyjo.Exception.new(f'Died at {file} line {"9" * 5000}.').inspect()
+        is_deeply_ok(e.line, [], 'no line')
+        e = Pyjo.Exception.new('at ' * 100000 + 'line' + ' ' * 100000).inspect()
+        is_deeply_ok(e.line, [], 'no line')
+
 with subtest('Context of a shorter source'):
     e = Pyjo.Exception.new('Died at template line 2.').inspect('a\nb\nc', 'x')
     is_deeply_ok(e.lines_before, [[1, 'a', 'x']], 'right lines')

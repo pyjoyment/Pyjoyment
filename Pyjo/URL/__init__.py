@@ -48,8 +48,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::URL <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/URL.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::URL <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/URL.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -634,8 +634,10 @@ class Pyjo_URL(Pyjo.Base.object, Pyjo.String.Mixin.object):
         if auth is not None:
             url += f'//{auth}'
 
-        # Path and query
+        # Path and query (two leading slashes without an authority would be mistaken for one)
         path = self.path_query
+        if auth is None and path.startswith('//'):
+            url += '/.'
         url += path if not auth or not path or re.match(r'[/?]', path) else f'/{path}'
 
         # Fragment
