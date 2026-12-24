@@ -112,6 +112,16 @@ servers = [
 # Pyjo.Test.pytest_plugin with, and pytest-xdist, which runs the test scripts at the same time
 pytest = ["pytest>=9.2.0", "pytest-xdist>=3.9.0"]
 
+# uv builds the checkout again for an application that has it as a path source, as the examples of Cloud Run and AWS
+# Lambda, after a change of a module or of a resource, not of pyproject.toml only
+[tool.uv]
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "Pyjo/**/*.py" },
+  { file = "Pyjoyment/**/*.py" },
+  { file = "Pyjoyment/resources/**/*" },
+]
+
 # uWSGI runs CGI scripts with its plugin "cgi", which the package builds into the binary only on request
 [tool.uv.extra-build-variables]
 uwsgi = { UWSGI_EMBED_PLUGINS = "cgi" }
