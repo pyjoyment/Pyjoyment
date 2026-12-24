@@ -58,6 +58,14 @@ def trailers(c):
     c.write_chunk(b'one ', lambda c: c.write_chunk(b'two', lambda c: c.write_chunk(b'')))
 
 
+@get('/length')
+def length_(c):
+    c.res.headers.content_length = c.param('length')
+    if c.param('empty'):
+        return c.rendered(200)
+    c.write(b'one', lambda c: c.write(b''))
+
+
 @post('/trailers', {'stream_request': True})
 async def request_trailers(c):
     size = 0
@@ -155,6 +163,29 @@ with subtest('Trailers both ways'):
     tx.req.trailers.header('X-Checksum', 'abc')
     tx.req.content.write_chunk(b'')
     t.request_ok(tx).status_is(200).json_is('/size', 5).json_is('/checksum', 'abc')
+
+with subtest('Body of another length than its Content-Length'):
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+
+    def length(query, method='GET'):
+        tx = ua.build_tx(method, url.clone().set(path='/length', query=query))
+        ua.start_p(tx).catch(lambda err: None).wait()
+        return tx
+
+    tx = length({'length': 6})
+    is_ok((tx.res.code, tx.res.body), (200, b'one'), 'part of the body')
+    is_deeply_ok(tx.error, {'message': 'HTTP/2 response of 3 octets with the Content-Length 6'}, 'too short')
+    tx = length({'length': 2})
+    is_deeply_ok(tx.error, {'message': 'HTTP/2 response of 3 octets with the Content-Length 2'}, 'too long')
+    tx = length({'length': 6, 'empty': 1})
+    is_ok((tx.res.code, tx.res.body), (200, b''), 'no body')
+    is_deeply_ok(tx.error, {'message': 'HTTP/2 response of 0 octets with the Content-Length 6'}, 'without a body')
+    tx = length({'length': 3})
+    is_ok((tx.res.body, tx.error), (b'one', None), 'right length')
+    tx = length({'length': 6}, 'HEAD')
+    is_ok((tx.res.code, tx.res.headers.content_length, tx.error), (200, '6', None), 'length of a response to HEAD')
+    is_ok(len(connections(ua)), 1, 'connection goes on')
+    ua.close()
 
 with subtest('Both ways at once'):
     tx = t.ua.build_tx('POST', '/bidi')
