@@ -159,6 +159,12 @@ with subtest('via_proxy'):
     req.via_proxy = False
     is_ok(req.via_proxy, False, 'set')
 
+with subtest('with_jar'):
+    boolean = req.with_jar
+    ok(boolean, 'req.with_jar')
+    req.with_jar = False
+    ok(not req.with_jar, 'req.with_jar')
+
 with subtest('request_id'):
     req = Pyjo.Message.Request.new()
     request_id = req.request_id

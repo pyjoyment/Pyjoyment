@@ -72,6 +72,7 @@ with subtest('Simple request with SOCKS proxy'):
     ok(tx.kept_alive, 'kept connection alive')
     ok(tx.keep_alive, 'keep connection alive')
     is_ok(tx.res.code, 200, 'right status')
+    is_ok(tx.req.headers.proxy_authorization, None, 'no "Proxy-Authorization" value')
     is_ok(tx.res.body, str(server.last).encode(), 'right content')
     is_ok(before, server.last, 'same port')
     isnt_ok(Pyjo.IOLoop.stream(tx.connection).handle.getsockname()[1], server.last, 'different ports')

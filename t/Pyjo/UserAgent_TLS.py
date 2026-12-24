@@ -140,6 +140,28 @@ with subtest('Client side TLS options'):
         tx = ua.get(f'https://127.0.0.1:{port}')
         ok(not tx.error, 'no error')
 
+    with subtest('Disabling insecure mode again'):
+        # Unlike Mojolicious: tls_context instead of tls_options, which insecure does not change
+        context = ssl.create_default_context()
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True, max_connections=0, tls_context=context)
+        tx = ua.get(f'https://127.0.0.1:{port}')
+        ok(not tx.error, 'no error')
+        is_ok(context.verify_mode, ssl.CERT_REQUIRED, 'context has not been changed')
+        ok(context.check_hostname, 'context has not been changed')
+        ua.insecure = False
+        tx = ua.get(f'https://127.0.0.1:{port}')
+        like_ok(tx.error['message'], r'certificate verify failed', 'has error')
+
+    with subtest('Disabling insecure mode again (keep-alive connection)'):
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, insecure=True)
+        ok(not ua.get(f'https://127.0.0.1:{port}').error, 'no error')
+        tx = ua.get(f'https://127.0.0.1:{port}')
+        ok(not tx.error, 'no error')
+        ok(tx.kept_alive, 'connection was kept alive')
+        ua.insecure = False
+        tx = ua.get(f'https://127.0.0.1:{port}')
+        like_ok(tx.error['message'], r'certificate verify failed', 'has error')
+
     with subtest('Setting acceptable protocol version'):
         ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
         context = ssl.create_default_context()

@@ -64,8 +64,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::UserAgent::Transactor <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/UserAgent/Transactor.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::UserAgent::Transactor <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/UserAgent/Transactor.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -392,9 +392,10 @@ class Pyjo_UserAgent_Transactor(Pyjo.Base.object):
         content = new.res.content
         if not self.compressed:
             content.auto_decompress = False
+        new.req.with_jar = req.with_jar
         new.req.url = location
         headers = new.req.headers
-        for name in ('Authorization', 'Cookie', 'Host', 'Referer'):
+        for name in ('Authorization', 'Cookie', 'Host', 'Proxy-Authorization', 'Referer'):
             headers.remove(name)
         if res.content.has_subscribers('sse'):
             for cb in res.content.subscribers('sse'):
@@ -729,7 +730,7 @@ def _parts(charset: str | None, name: str | None, values: list[Any]) -> list[Pyj
             headers.from_dict(value)
             if name is None:
                 continue
-            filename = url_escape(filename if filename is not None else name, '"')
+            filename = url_escape(filename if filename is not None else name, '"\x0d\x0a')
             if charset:
                 filename = encode(charset, filename).decode('latin-1')
 
@@ -740,7 +741,7 @@ def _parts(charset: str | None, name: str | None, values: list[Any]) -> list[Pyj
         # Content-Disposition
         if name is None or headers.content_disposition is not None:
             continue
-        name = url_escape(name, '"')
+        name = url_escape(name, '"\x0d\x0a')
         if charset:
             name = encode(charset, name).decode('latin-1')
         disposition = f'form-data; name="{name}"'

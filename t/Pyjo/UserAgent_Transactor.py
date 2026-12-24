@@ -331,6 +331,15 @@ with subtest('Multipart form with filename ("0")'):
     is_ok(tx.req.upload('0').size, 8, 'right size')
     is_ok(tx.req.upload('0').slurp(), b'whatever', 'right content')
 
+with subtest('Multipart form with line breaks in name and filename'):
+    file = {'content': 'whatever', 'filename': 'c\x0a"d".txt'}
+    tx = t.tx('POST', 'http://example.com/foo', form={'a\x0d\x0ab': file})
+    is_ok(
+        tx.req.content.parts[0].headers.content_disposition,
+        'form-data; name="a%0D%0Ab"; filename="c%0A%22d%22.txt"',
+        'right "Content-Disposition" value',
+    )
+
 with subtest('Multipart form with asset and filename (UTF-8)'):
     snowman = encode('UTF-8', '☃').decode('latin-1')
     tx = t.tx(
@@ -562,6 +571,26 @@ with subtest('WebSocket handshake'):
     tx = t.upgrade(tx)
     ok(tx.is_websocket, 'is a WebSocket')
 
+with subtest('WebSocket handshake with compression'):
+
+    def upgrade(offer, extensions):
+        tx = t.websocket('ws://127.0.0.1:3000/echo')
+        if offer:
+            tx.req.headers.sec_websocket_extensions = offer
+        server_handshake(tx)
+        tx.res.code = 101
+        tx.res.headers.sec_websocket_extensions = extensions
+        return t.upgrade(tx)
+
+    ok(upgrade('permessage-deflate', 'permessage-deflate').compressed, 'compression has been activated')
+    ok(
+        upgrade('foo, permessage-deflate; client_max_window_bits', 'permessage-deflate; a=b').compressed,
+        'compression has been activated',
+    )
+    is_ok(upgrade(None, 'permessage-deflate'), None, 'handshake failed')
+    is_ok(upgrade('foo', 'permessage-deflate'), None, 'handshake failed')
+    ok(not upgrade('foo', 'foo').compressed, 'no compression')
+
 with subtest('WebSocket handshake with header'):
     tx = t.websocket('wss://127.0.0.1:3000/echo', {'DNT': 1})
     is_ok(str(tx.req.url.to_abs()), 'https://127.0.0.1:3000/echo', 'right URL')
@@ -725,6 +754,7 @@ with subtest('302 redirect (dynamic)'):
     is_ok(tx.req.headers.accept, None, 'no "Accept" value')
     is_ok(tx.req.headers.location, None, 'no "Location" value')
     is_ok(tx.req.body, b'', 'no content')
+    is_ok(tx.req.fix_headers().headers.transfer_encoding, None, 'no "Transfer-Encoding" value')
     is_ok(tx.res.code, None, 'no status')
     is_ok(tx.res.headers.location, None, 'no "Location" value')
 
@@ -774,8 +804,18 @@ with subtest('303 redirect (dynamic)'):
     is_ok(tx.req.headers.accept, None, 'no "Accept" value')
     is_ok(tx.req.headers.location, None, 'no "Location" value')
     is_ok(tx.req.body, b'', 'no content')
+    is_ok(tx.req.fix_headers().headers.transfer_encoding, None, 'no "Transfer-Encoding" value')
     is_ok(tx.res.code, None, 'no status')
     is_ok(tx.res.headers.location, None, 'no "Location" value')
+
+with subtest('302 and 307 redirect (without cookie jar)'):
+    for code in (302, 307):
+        tx = t.tx('POST', 'http://mojolicious.org/foo', 'whatever')
+        ok(tx.req.with_jar, 'cookie jar is used')
+        tx.req.with_jar = False
+        tx.res.code = code
+        tx.res.headers.location = 'http://example.com/bar'
+        ok(not t.redirect(tx).req.with_jar, 'cookie jar is still not used')
 
 with subtest('303 redirect (additional headers)'):
     tx = t.tx(
@@ -803,6 +843,18 @@ with subtest('303 redirect (additional headers)'):
     is_ok(tx.req.body, b'', 'no content')
     is_ok(tx.res.code, None, 'no status')
     is_ok(tx.res.headers.location, None, 'no "Location" value')
+
+with subtest('Redirects with proxy credentials'):
+    for code in (302, 307):
+        tx = t.tx('GET', 'http://mojolicious.org/foo')
+        tx.req.proxy = Pyjo.URL.new('http://foo:bar@127.0.0.1:8080')
+        tx.req.fix_headers()
+        is_ok(tx.req.headers.proxy_authorization, 'Basic Zm9vOmJhcg==', 'right "Proxy-Authorization" value')
+        tx.res.code = code
+        tx.res.headers.location = 'https://example.com/bar'
+        tx = t.redirect(tx)
+        is_ok(str(tx.req.url.to_abs()), 'https://example.com/bar', 'right URL')
+        is_ok(tx.req.headers.proxy_authorization, None, 'no "Proxy-Authorization" value')
 
 with subtest('Simple 307 redirect'):
     tx = t.tx('POST', 'http://mojolicious.org/foo', {'Accept': 'application/json'})

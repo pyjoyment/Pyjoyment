@@ -24,8 +24,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::UserAgent::Proxy <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/UserAgent/Proxy.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::UserAgent::Proxy <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/UserAgent/Proxy.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -38,6 +38,7 @@ import Pyjo.URL
 from Pyjo.String.Unicode import split
 
 import os
+import sys
 
 from typing import Self
 
@@ -95,19 +96,25 @@ class Pyjo_UserAgent_Proxy(Pyjo.Base.object):
         ``PYJO_PROXY`` environment variable.
         """
         env = os.environ
-        self.http = env.get('HTTP_PROXY') or env.get('http_proxy')
+
+        # "HTTP_PROXY" can be controlled by clients in CGI environments (httpoxy), and Windows ignores the case
+        if env.get('GATEWAY_INTERFACE'):
+            self.http = None if sys.platform == 'win32' else env.get('http_proxy')
+        else:
+            self.http = env.get('HTTP_PROXY') or env.get('http_proxy')
         self.https = env.get('HTTPS_PROXY') or env.get('https_proxy')
         self.no = [domain or '' for domain in split(',', env.get('NO_PROXY') or env.get('no_proxy') or '')]
         return self
 
-    def is_needed(self, domain: str) -> bool:
+    def is_needed(self, domain: str | None) -> bool:
         """::
 
             boolean = proxy.is_needed('intranet.example.com')
 
         Check if request for domain would use a proxy server.
         """
-        return not any(domain.endswith(no) for no in self.no or [])
+        host = f'.{domain or ""}'.lower()
+        return not any(host.endswith((no if no.startswith('.') else f'.{no}').lower()) for no in self.no or [])
 
     def prepare(self, tx: Pyjo.Transaction.object) -> None:
         """::
@@ -120,7 +127,7 @@ class Pyjo_UserAgent_Proxy(Pyjo.Base.object):
             self.detect()
         req = tx.req
         url = req.url
-        if not self.is_needed(url.host or ''):
+        if not self.is_needed(url.host):
             return
 
         # HTTP proxy

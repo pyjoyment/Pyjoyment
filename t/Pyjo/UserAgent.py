@@ -4,13 +4,16 @@ import os
 os.environ['PYJO_NO_NNR'] = os.environ['PYJO_NO_SOCKS'] = os.environ['PYJO_NO_TLS'] = '1'
 # Left out from Mojolicious: MOJO_REACTOR, as the tests run on the reactor that Pyjo.Reactor.detect gives
 
+import Pyjo.Cookie.Response
 import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.IOLoop.Client
+import Pyjo.IOLoop.Server
 import Pyjo.IOLoop.TLS
 import Pyjo.Message.Request
 import Pyjo.Promise
 import Pyjo.Server.Daemon
+import Pyjo.Transaction.HTTP
 import Pyjo.UserAgent
 import Pyjo.UserAgent.Server
 import Pyjoyment.Lite
@@ -833,6 +836,165 @@ with subtest('Premature connection close after start-line'):
 
     # Not in Mojolicious: the server of the subtest, which the rest of the test does not need
     Pyjo.IOLoop.remove(premature)
+
+with subtest('Unexpected 1xx responses'):
+    response = [b'']
+
+    @Pyjo.IOLoop.server(address='127.0.0.1')
+    def informational(loop, stream, id):
+        req = [Pyjo.Message.Request.new()]
+
+        @stream.on('read')
+        def read(stream, chunk):
+            if req[0].parse(chunk).is_finished:
+                req[0] = Pyjo.Message.Request.new()
+                stream.write(response[0])
+
+    port = Pyjo.IOLoop.acceptor(informational).port
+    hints = b'HTTP/1.1 103 Early Hints\x0d\x0aLink: </foo>\x0d\x0a\x0d\x0a'
+    final = b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0aHello'
+
+    with subtest('Subscribers are preserved'):
+        response[0] = hints + final
+        tx = ua.build_tx('GET', f'http://127.0.0.1:{port}/')
+        body, finish, content, unexpected = [], [], [], []
+        tx.on('unexpected', lambda tx, res: unexpected.append(res.headers.link))
+        tx.res.on('finish', lambda res: finish.append(1))
+        tx.res.content.on('body', lambda content: body.append(1))
+        tx.res.content.unsubscribe('read').on('read', lambda c, chunk: content.append(chunk))
+        tx = ua.start(tx)
+        is_ok(tx.error, None, 'no error')
+        is_deeply_ok(unexpected, ['</foo>'], 'right "Link" values')
+        is_ok(tx.res.code, 200, 'right status')
+        is_ok(len(body), 1, 'one body event')
+        is_ok(len(finish), 1, 'one finish event')
+        is_ok(b''.join(content), b'Hello', 'right content')
+
+    with subtest('Response size limit is preserved'):
+        limited = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, max_response_size=50)
+        response[0] = hints + b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 100\x0d\x0a\x0d\x0a' + b'a' * 100
+        tx = limited.get(f'http://127.0.0.1:{port}/')
+        is_ok(tx.error['message'], 'Maximum message size exceeded', 'right error')
+
+    with subtest('Error in 1xx response'):
+        # Unlike Mojolicious: a line longer than the limit of 64 KiB, where the one of Mojolicious is 8 KiB
+        response[0] = b'HTTP/1.1 103 Early Hints\x0d\x0aLink: ' + b'a' * 70000 + b'\x0d\x0a\x0d\x0a' + final
+        tx = ua.get(f'http://127.0.0.1:{port}/')
+        is_ok(tx.error['message'], 'Maximum header size exceeded', 'right error')
+
+    with subtest('Many responses'):
+        tx = Pyjo.Transaction.HTTP.new()
+        num = []
+        tx.on('unexpected', lambda tx, res: num.append(1))
+        data = hints * 500 + final
+        for i in range(0, len(data), 5000):
+            tx.client_read(data[i : i + 5000])
+        ok(tx.is_finished, 'transaction is finished')
+        is_ok(len(num), 500, 'right number of responses')
+        is_ok(tx.res.body, b'Hello', 'right content')
+
+    with subtest('Too many responses'):
+        tx = Pyjo.Transaction.HTTP.new()
+        num = []
+        tx.on('unexpected', lambda tx, res: num.append(1))
+        tx.client_read(b'HTTP/1.1 100 Continue\x0d\x0a\x0d\x0a' * 1500)
+        ok(tx.is_finished, 'transaction is finished')
+        is_ok(len(num), 1000, 'right number of responses')
+        is_ok(tx.res.error['message'], 'Maximum number of 1xx responses exceeded', 'right error')
+
+    # Not in Mojolicious: the start-line in parts, and the response to an upgrade that comes after another one
+    with subtest('One byte at a time'):
+        tx = Pyjo.Transaction.HTTP.new()
+        num = []
+        tx.on('unexpected', lambda tx, res: num.append(res.code))
+        for byte in hints * 2 + final:
+            tx.client_read(bytes([byte]))
+        ok(tx.is_finished, 'transaction is finished')
+        is_deeply_ok(num, [103, 103], 'right responses')
+        is_ok(tx.res.code, 200, 'right status')
+        is_ok(tx.res.body, b'Hello', 'right content')
+
+    Pyjo.IOLoop.remove(informational)
+
+with subtest('Invalid host'):
+    target = [None]
+    redirecting = Pyjoyment.new()
+    redirecting.log.level = 'fatal'
+
+    @redirecting.routes.get('/')
+    def redirect_action(c):
+        c.res.headers.location = target[0]
+        c.rendered(302)
+
+    ua2 = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton, max_redirects=1, request_timeout=5)
+    ua2.server.app = redirecting
+    ua2.cookie_jar.add(Pyjo.Cookie.Response.new(domain='example.com', path='/', name='a', value='b'))
+    ua2.proxy.http = f'http://127.0.0.1:{Pyjo.IOLoop.Server.object.generate_port()}'
+    ua2.proxy.no = ['127.0.0.1']
+
+    hosts = ['127.0.0.1%00.example.com', 'a%0d%0aFoo:%20bar', 'a%20b', '%FF' * 64]
+    hosts += ['127.0.0.1:80x.example.com', '[::1].example.com', 'a%2Fb.example.com', 'a%40example.com']
+    for host in hosts:
+        tx = ua2.get(f'http://{host}/')
+        is_ok(tx.error['message'], 'Invalid host', 'right error')
+        target[0] = f'http://{host}/'
+        tx = ua2.get('/')
+        is_ok(tx.error['message'], 'Invalid host', 'right error')
+        is_ok(len(tx.redirects()), 1, 'redirected once')
+
+    target[0] = 'http://%FF.xn--%04%28%53%14%63%31%66%73%02%18%14/'
+    is_ok(ua2.get('/').error['message'], 'Invalid host', 'right error')
+    target[0] = 'http://%FF.xn--aaaaaaaaaaaaaaaaaa-bk/'
+    is_ok(len(ua2.get('/').redirects()), 1, 'redirected once')
+
+    for host in ('[::1]', '[fe80::1%25lo]', 'foo_bar.example.com', 'b%C3%BCcher.example.com'):
+        isnt_ok(ua2.get(f'http://{host}/').error['message'], 'Invalid host', 'host is valid')
+
+with subtest('Connection reuse'):
+    response = [b'']
+
+    @Pyjo.IOLoop.server(address='127.0.0.1')
+    def reuse(loop, stream, id):
+        requests = []
+
+        @stream.on('read')
+        def read(stream, chunk):
+            requests.append(1)
+            if len(requests) == 1:
+                stream.write(response[0])
+            elif chunk.startswith(b'GET /second '):
+                stream.write(b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 0\x0d\x0a\x0d\x0a')
+
+    port = Pyjo.IOLoop.acceptor(reuse).port
+
+    def reused(*args):
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        ok(not ua.post(f'http://127.0.0.1:{port}/first', *args).error, 'no error')
+        return ua.get(f'http://127.0.0.1:{port}/second').kept_alive
+
+    with subtest('Complete request and response'):
+        response[0] = b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 3\x0d\x0a\x0d\x0aHi!'
+        ok(reused('Hello'), 'connection has been reused')
+
+    with subtest('Response before the request has been sent completely'):
+        response[0] = b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 3\x0d\x0a\x0d\x0aHi!'
+        ok(not reused('a' * 1000000), 'connection has not been reused')
+
+    with subtest('Ambiguous framing'):
+        response[0] = b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 3\x0d\x0aContent-Length: 3\x0d\x0a\x0d\x0a'
+        ok(not reused('Hello'), 'connection has not been reused')
+
+    with subtest('Invalid header'):
+        response[0] = b'HTTP/1.1 200 OK\x0d\x0aX-Test : 1\x0d\x0aContent-Length: 3\x0d\x0a\x0d\x0aHi!'
+        ok(not reused('Hello'), 'connection has not been reused')
+
+    with subtest('Invalid chunk'):
+        response[0] = (
+            b'HTTP/1.1 200 OK\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a3 a\x0d\x0aHi!\x0d\x0a0\x0d\x0a\x0d\x0a'
+        )
+        ok(not reused('Hello'), 'connection has not been reused')
+
+    Pyjo.IOLoop.remove(reuse)
 
 # Connection limit
 ua = Pyjo.UserAgent.new(max_connections=2)

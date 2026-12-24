@@ -107,8 +107,14 @@ import Pyjo.Transaction
 
 from Pyjo.Util import steady_time, warn
 
+import re
+
 from types import TracebackType
 from typing import Any, Self
+
+
+# Maximum number of unexpected 1xx responses
+_MAX_INFOS = 1000
 
 
 class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
@@ -157,9 +163,17 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         **EXPERIMENTAL** and may change without warning!
         """
 
+        # Not in Mojolicious: the request again on another connection of HTTP/2, for Pyjo.UserAgent: how many times, the end
+        # of its request timeout, and if it goes through a proxy
+        self._deadline: float | None = None
+        self._retries = 0
+        self._via_proxy = True
+
         # The state of the reader and of the writer, as the keys of Mojo's hash
         self._handled = False
         self._http_state: str | None = None
+        self._info: Pyjo.Message.Response.object | None = None
+        self._infos = 0
         self._offset = 0
         self._unchunk: _Unchunk | None = None
         self._write = 0
@@ -179,21 +193,27 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         # Not in Mojolicious: the moment of the first data of the response
         self.times.setdefault('response', steady_time())
 
-        # Skip body for HEAD request
+        # Unexpected 1xx responses (parsed separately to preserve the limits and subscribers of the real response)
         res = self.res
+        while (found := self._parse_info(chunk)) is not None:
+            info, chunk = found
+            if not info.parse(chunk).is_finished:
+                return None
+            self._info = None
+            self._infos += 1
+            if self._infos > _MAX_INFOS:
+                info.error = {'message': 'Maximum number of 1xx responses exceeded'}
+            if (err := info.error) is not None:
+                res.error = err
+                return self.completed()
+            self.emit('unexpected', info)
+            if not len(chunk := info.content.leftovers()):
+                return None
+
+        # Skip body for HEAD request
         if self.req.method.upper() == 'HEAD':
             res.content.skip_body = True
-        if not res.parse(chunk).is_finished:
-            return None
-
-        # Unexpected 1xx response
-        if not res.is_info or res.headers.upgrade:
-            return self.completed()
-        self.res = res.new()
-        self.emit('unexpected', res)
-        if not len(leftovers := res.content.leftovers()):
-            return None
-        return self._client_read(leftovers)
+        return self.completed() if res.parse(chunk).is_finished else None
 
     def client_write(self) -> bytes:
         """::
@@ -391,6 +411,30 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         # The connection persists only with this option in the response (RFC 9112 9.3)
         elif headers.connection is None and self.keep_alive:
             headers.connection = 'keep-alive'
+
+    # Renamed from Mojolicious: _info, the attribute _info is the 1xx response that is not complete yet; returned with the
+    # chunk, which Mojo changes in place
+    def _parse_info(self, chunk: bytes) -> tuple[Pyjo.Message.Response.object, bytes] | None:
+        if self._info is not None:
+            return self._info, chunk
+
+        # Start-line might not be complete yet
+        res = self.res
+        if res.code is not None:
+            return None
+        buffer = res._buffer  # pyright: ignore[reportPrivateUsage]
+        start = bytes(buffer) + chunk if buffer else chunk
+        if not (m := re.match(rb'\s*HTTP/\d\.\d\s+1(\d\d)', start)):
+            return None
+
+        # Upgrade
+        if m[1] == b'01' and self.req.headers.upgrade:
+            return None
+
+        buffer.clear()
+        res._raw_size = 0  # pyright: ignore[reportPrivateUsage]
+        self._info = res.new()
+        return self._info, start
 
     def _start_line(self, msg: Pyjo.Message.object) -> bytes:
         # Prepare start-line chunk

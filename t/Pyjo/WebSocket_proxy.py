@@ -27,6 +27,11 @@ def index(c):
     c.render(text=f'Hello World! {rel} {abs}')
 
 
+@websocket('/slow')
+def slow(c):
+    c.render_later()
+
+
 @get('/proxy')
 def proxy_action(c):
     c.render(text=c.req.url)
@@ -149,5 +154,20 @@ with subtest('Proxy Websocket requests'):
         Pyjo.IOLoop.start()
         ok(not got['leak'], 'connection has been removed')
         is_ok(got['err']['message'], 'Proxy connection failed', 'right message')
+
+with subtest('Request timeout after CONNECT'):
+    ua = Pyjo.UserAgent.new(request_timeout=0.5)
+    ua.proxy.http = f'http://127.0.0.1:{proxy}'
+    err = {}
+    timer = Pyjo.IOLoop.timer(5, lambda loop: Pyjo.IOLoop.stop())
+
+    @ua.websocket(f'ws://127.0.0.1:{port}/slow')
+    def slow_ws(ua, tx):
+        err.update(tx.res.error)
+        Pyjo.IOLoop.stop()
+
+    Pyjo.IOLoop.start()
+    Pyjo.IOLoop.remove(timer)
+    is_ok(err['message'], 'Request timeout', 'right error')
 
 done_testing()

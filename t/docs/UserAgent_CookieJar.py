@@ -85,9 +85,9 @@ with subtest('ignore'):
     jar.ignore = lambda cookie: True
     ok(jar.ignore(Pyjo.Cookie.Response.new()), 'all cookies')
 
-    # Ignore cookies for domains "com", "net" and "org"
-    jar.ignore = lambda cookie: cookie.domain in ('com', 'net', 'org')
-    ok(jar.ignore(Pyjo.Cookie.Response.new(domain='com')), 'com')
+    # Ignore cookies for public suffixes "co.uk" and "com.au"
+    jar.ignore = lambda cookie: cookie.domain in ('co.uk', 'com.au')
+    ok(jar.ignore(Pyjo.Cookie.Response.new(domain='co.uk')), 'co.uk')
     ok(not jar.ignore(Pyjo.Cookie.Response.new(domain='mojolicious.org')), 'mojolicious.org')
 
 with subtest('max_cookie_size'):
@@ -95,6 +95,18 @@ with subtest('max_cookie_size'):
     is_ok(size, 4096, 'size')
     jar.max_cookie_size = 4096
     is_ok(jar.max_cookie_size, 4096, 'jar.max_cookie_size')
+
+with subtest('max_cookies'):
+    max = jar.max_cookies
+    is_ok(max, 180, 'jar.max_cookies')
+    jar.max_cookies = 50
+    is_ok(jar.max_cookies, 50, 'jar.max_cookies')
+
+with subtest('max_total_cookies'):
+    max = jar.max_total_cookies
+    is_ok(max, 3000, 'jar.max_total_cookies')
+    jar.max_total_cookies = 1000
+    is_ok(jar.max_total_cookies, 1000, 'jar.max_total_cookies')
 
 with subtest('add'):
     jar = Pyjo.UserAgent.CookieJar.new()

@@ -140,14 +140,15 @@ with subtest('Non-blocking proxy request'):
     is_ok(got['result'], f'https://127.0.0.1:{port}/proxy', 'right content')
 
 with subtest('Non-blocking kept alive proxy request'):
-    got.update(kept_alive=None, result=None)
+    got.update(auth=None, kept_alive=None, result=None)
 
     def kept_alive_request(ua, tx):
-        got.update(kept_alive=tx.kept_alive, result=tx.res.text)
+        got.update(auth=tx.req.headers.proxy_authorization, kept_alive=tx.kept_alive, result=tx.res.text)
         Pyjo.IOLoop.stop()
 
     ua.get(f'https://127.0.0.1:{port}/proxy', kept_alive_request)
     Pyjo.IOLoop.start()
+    ok(not got['auth'], 'no "Proxy-Authorization" header')
     is_ok(got['result'], f'https://127.0.0.1:{port}/proxy', 'right content')
     ok(got['kept_alive'], 'connection was kept alive')
 
