@@ -12,6 +12,10 @@ import sys
 import time
 
 
+# The step of time.monotonic of Windows before Python 3.13, 15.6 milliseconds, by which the time that it measures may be
+# short, and a timer of asyncio early
+TICK = time.get_clock_info('monotonic').resolution
+
 with subtest('Coroutines run in the loop of the reactor'):
     reactor = Pyjo.Reactor.Asyncio.new()
     got = []
@@ -204,7 +208,7 @@ with subtest('A timer that again restarts waits for its new time'):
     reactor.timer(0.5, lambda reactor: reactor.stop())
     reactor.start()
     is_ok(len(fired), 1, 'fired once')
-    ok(fired[0] >= 0.29, 'not before the time from the restart')
+    ok(fired[0] >= 0.29 - 3 * TICK, 'not before the time from the restart')
 
 with subtest('A shorter time of again comes first'):
     reactor = Pyjo.Reactor.Asyncio.new()
@@ -224,7 +228,7 @@ with subtest('A recurring timer that again restarts'):
     reactor.timer(0.4, lambda reactor: reactor.stop())
     reactor.start()
     ok(len(fired) >= 1, 'fired')
-    ok(fired[0] >= 0.14, 'not before the time from the restart')
+    ok(fired[0] >= 0.14 - 3 * TICK, 'not before the time from the restart')
 
 with subtest('Start runs the loop once for many events'):
     reactor = Pyjo.Reactor.Asyncio.new()

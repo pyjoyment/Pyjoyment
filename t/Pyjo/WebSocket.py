@@ -10,6 +10,7 @@ from Pyjoyment.Lite import app, get, websocket
 import contextlib
 import os
 import re
+import time
 
 
 # Left out from Mojolicious: MOJO_REACTOR, as the tests run on the reactor of Pyjo.Reactor.detect()
@@ -574,7 +575,9 @@ with subtest('Times'):
 
     Pyjo.IOLoop.start()
     ws = got['ws']
-    ok(ws.times['finish'] - ws.times['start'] >= 0.09, 'from the opening to the close')
+    # A timer of asyncio may be early by the step of time.monotonic, 15.6 milliseconds on Windows before Python 3.13
+    tick = time.get_clock_info('monotonic').resolution
+    ok(ws.times['finish'] - ws.times['start'] >= 0.09 - tick, 'from the opening to the close')
     ok(ws.handshake.times['finish'] < ws.times['finish'], 'the handshake has finished before')
 
 # Not in Mojolicious: the WebSocket of a handshake whose connection is closed before its response, which Mojo drops

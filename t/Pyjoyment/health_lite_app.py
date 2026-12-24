@@ -162,9 +162,9 @@ with subtest('Timeout'):
 
     other = application({'checks': {'blocking': blocking}, 'timeout': 0.02})
     t2 = Pyjo.Test.Pyjo.new(other)
-    started = time.monotonic()
+    started = time.perf_counter()
     t2.get_ok('/readyz').status_is(200).content_is('ok')
-    cmp_ok(time.monotonic() - started, '>=', 0.08, 'ran to its end')
+    cmp_ok(time.perf_counter() - started, '>=', 0.08, 'ran to its end')
 
 with subtest('Helpers'):
     other = application()
