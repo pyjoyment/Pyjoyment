@@ -168,7 +168,9 @@ reactor runs in the loop of the ASGI server, or a coroutine that awaits
 PYJO_REACTOR=Pyjo.Reactor.Poll mise exec -- python -m Pyjo.Prove -l -j 4 --capture-stderr --stderr-lines 1000 -r t
 ```
 
-CI runs them on Windows too, on the Python of `mise.toml` and on both
+CI runs them on Windows too, on the Python of `mise.toml` and on 3.12, whose
+`time.monotonic` counts in steps of 15.6 ms there, before Python 3.13, so that
+a duration is measured with `steady_time` or `time.perf_counter`, and on both
 reactors. A test of what Windows does not have, as `os.fork`, UNIX domain
 sockets, the signals of POSIX, a command of a shell of POSIX or the mode of a
 file, skips there with the reason. A test of paths compares them as Windows
