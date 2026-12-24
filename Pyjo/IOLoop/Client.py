@@ -478,6 +478,13 @@ class Pyjo_IOLoop_Client(Pyjo.EventEmitter.object):
                 tls_key='/etc/tls/client.key'
 
             Path to the TLS key file.
+
+        tls_verify
+            ::
+
+                tls_verify=False
+
+            Verify the certificate of the server, defaults to a true value.
         """
         args = dict(options)
 

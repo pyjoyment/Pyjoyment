@@ -58,6 +58,7 @@ import Pyjo.Reactor
 import os
 import ssl
 import sys
+import threading
 import weakref
 
 from types import TracebackType
@@ -69,6 +70,9 @@ TLS = not os.environ.get('PYJO_NO_TLS')
 # The built-in certificate for localhost and 127.0.0.1, which certs/ca.crt signs
 CERT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'certs', 'server.crt')
 KEY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'certs', 'server.key')
+
+# The settings of a context while a connection is made with it
+_lock = threading.Lock()
 
 
 class Pyjo_IOLoop_TLS(Pyjo.EventEmitter.object):
@@ -234,6 +238,15 @@ class Pyjo_IOLoop_TLS(Pyjo.EventEmitter.object):
 
             Path to the TLS key file, defaults to a built-in test key on the
             server-side.
+
+        tls_verify
+            ::
+
+                tls_verify=False
+
+            Verify the certificate of the server on the client-side, defaults
+            to a true value. It does not change ``tls_context`` for the other
+            connections that use it.
         """
         if not TLS:
             return self._error('TLS support is disabled')
@@ -244,9 +257,22 @@ class Pyjo_IOLoop_TLS(Pyjo.EventEmitter.object):
             context = _expand(options)
             # Not in Mojolicious: tls_hostname for the SSL_hostname and SSL_verifycn_name of IO::Socket::SSL
             hostname = None if server else options.get('tls_hostname', options.get('address')) or None
-            handle = context.wrap_socket(
-                handle, server_side=server, do_handshake_on_connect=False, server_hostname=hostname
-            )
+            # Not in Mojolicious: no verification for one connection only, for the SSL_verify_mode of IO::Socket::SSL: the
+            # connection takes the settings of the context when it is made, so they are changed for that moment, in which
+            # no other thread may make a connection with the same context
+            with _lock:
+                verify = context.check_hostname, context.verify_mode
+                insecure = not server and not options.get('tls_verify', True)
+                if insecure:
+                    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+                try:
+                    handle = context.wrap_socket(
+                        handle, server_side=server, do_handshake_on_connect=False, server_hostname=hostname
+                    )
+                finally:
+                    if insecure:
+                        context.verify_mode = verify[1]
+                        context.check_hostname = verify[0]
         except (OSError, ValueError) as e:
             return self._error(e)
         self._handle = handle

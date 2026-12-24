@@ -93,6 +93,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         *,
         env: Mapping[str, Any] | None = None,
         max_cookies: int | None = None,
+        with_jar: bool = True,
         method: str = 'GET',
         proxy: Pyjo.URL.object | None = None,
         request_id: str | None = None,
@@ -187,6 +188,17 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             req.via_proxy = boolean
 
         Request can be performed through a proxy server.
+        """
+
+        self.with_jar = with_jar
+        """::
+
+            boolean = req.with_jar
+            req.with_jar = boolean
+
+        Request can use the cookie jar of the user agent, defaults to a true
+        value. Note that this attribute is **EXPERIMENTAL** and may change
+        without warning!
         """
 
         self._bad = False

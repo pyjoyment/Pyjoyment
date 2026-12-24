@@ -350,7 +350,24 @@ with subtest('IDNA (escaped userinfo and host)'):
     is_ok(url.port, 3000, 'right port')
     is_ok(str(url), 'https://xn--krih-moa.com:3000', 'right format')
 
-with subtest('IDNA (snowman)'):
+with subtest('Userinfo with line feed'):
+    url = Pyjo.URL.new('http://sri:foo%0A:bar%0A@example.com')
+    is_ok(url.username, 'sri', 'right username')
+    is_ok(url.password, 'foo\n:bar\n', 'right password')
+
+with subtest('IDNA (invalid labels)'):
+    url = Pyjo.URL.new('http://%E2%98%83.xn--%04%28%53%14%63%31%66%73%02%18%14.net')
+    is_ok(url.host, '\xe2\x98\x83.xn--\x04(S\x14c1fs\x02\x18\x14.net', 'label has not been decoded')
+    long = 'xn--' + 'a' * 60
+    url = Pyjo.URL.new(f'http://%FF.{long}.net')
+    is_ok(url.host, f'\xff.{long}.net', 'label has not been decoded')
+    url = Pyjo.URL.new('http://%FF.xn--aaaaaaaaaaaaaaaaaa-bk.net')
+    is_ok(url.host, '\xff.xn--aaaaaaaaaaaaaaaaaa-bk.net', 'label has not been decoded')
+    long = '\u2603' * 64
+    url = Pyjo.URL.new(f'http://{long}.net')
+    is_ok(url.ihost, f'{long}.net', 'label has not been encoded')
+    is_ok(str(url), 'http://' + '%E2%98%83' * 64 + '.net', 'right format')
+
     url = Pyjo.URL.new('http://☃:☃@☃.☃.de/☃?☃#☃')
     ok(url.is_abs, 'is absolute')
     is_ok(url.scheme, 'http', 'right scheme')

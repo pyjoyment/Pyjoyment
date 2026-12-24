@@ -34,7 +34,9 @@ response that an iterator of its content takes, ``async for chunk in
 tx.res.content``, keeps the window of its stream until the iterator takes it.
 A request that the server refuses with ``REFUSED_STREAM``, or that a GOAWAY of
 the server has left unprocessed, goes again on another connection when its
-body can be written again. Requests through a proxy of HTTP go over HTTP/1.1.
+body can be written again, up to five times and within the same request
+timeout. A request to ``http://`` through a proxy goes over HTTP/1.1, and one to
+``https://`` through the tunnel that the proxy opens for it, as without a proxy.
 
 A WebSocket goes over a stream with the extended CONNECT of :rfc:`8441` to a
 URL ``h2c://`` or ``h2://``, once the server has told with
@@ -113,6 +115,9 @@ _CONNECTION_WINDOW = 4194304
 
 # The headers of HTTP/1.1 that are specific to a connection, which a request of HTTP/2 leaves out
 _CONNECTION = frozenset(('connection', 'host', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'))
+
+# Maximum number of times that a request goes again on another connection
+_MAX_RETRIES = 5
 
 # The last id of a stream of a client, after which a connection takes no new streams
 _LAST_STREAM = 2**31 - 1
@@ -312,11 +317,15 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         tx: Pyjo.Transaction.HTTP.object = request['tx']
         if (ua := self._ua()) is None or (loop := self._loop()) is None:
             return
-        if tx.req.content.is_dynamic or request.get('again'):
+        retries = tx._retries  # pyright: ignore[reportPrivateUsage]
+        if tx.req.content.is_dynamic or request.get('response') or request.get('upgraded') or retries >= _MAX_RETRIES:
+            request['ended'] = False
             return self._done(request, message)
+        tx._retries = retries + 1  # pyright: ignore[reportPrivateUsage]
         if (timer := request.pop('timer', None)) is not None:
             loop.remove(timer)
-        tx.res = tx.res.new()
+        if (resume := request.pop('resume', None)) is not None:
+            tx.unsubscribe('resume', resume)
         ua._start_again(loop, tx, request['cb'])  # pyright: ignore[reportPrivateUsage]
 
     def _data(self, frame: Pyjo.HTTP2.Frame.object) -> bytes:
