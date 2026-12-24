@@ -206,12 +206,19 @@ class Pyjo_Server_WSGI(Pyjo.Server.object):
             resumed.append(True)
 
         tx.once('resume', resume)
+        tx.on('abort', resume)
         tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         return tx, resumed
 
     def _response(
         self, tx: Pyjo.Transaction.HTTP.object, wait: bool = True
     ) -> tuple[str, list[tuple[str, str]], '_IO']:
+        # Not in Mojolicious: no response to a transaction that has been aborted, which is an error of the application for
+        # the server
+        if tx.is_aborted:
+            tx.closed()
+            raise _aborted()
+
         # Response headers
         res = tx.res.fix_headers()
         # Unlike Mojolicious: without the hop-by-hop headers that PEP 3333 forbids, so chunked content goes without its
@@ -222,6 +229,11 @@ class Pyjo_Server_WSGI(Pyjo.Server.object):
         # Unlike Mojolicious: the status of WSGI has its reason phrase
         status = f'{res.code or 404} {res.message or res.default_message()}'
         return status, headers, _IO(tx, tx.is_empty, res.content.is_chunked, wait)
+
+
+# Not in Mojolicious: the end of a response that is not whole, as the server has no connection to close
+def _aborted() -> Pyjo.Exception.object:
+    return Pyjo.Exception.new('Transaction aborted')
 
 
 # The body of the response, which the server iterates and closes
@@ -244,6 +256,10 @@ class _IO(Iterator[bytes]):
             raise StopIteration
 
         while True:
+            # Not in Mojolicious: a transaction that has been aborted, whose body the server does not end as a whole one
+            if self._tx.is_aborted:
+                raise _aborted()
+
             # Not in Mojolicious: no content yet, so the event loop runs once before it tries again, where Mojo
             # returns an empty chunk for the server to try again, as it does in the event loop that runs already
             chunk = self._tx.res.get_body_chunk(self._offset)

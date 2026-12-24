@@ -12,6 +12,8 @@ import sys
 import tempfile
 import textwrap
 
+from http.client import IncompleteRead
+
 
 # The servers of the dependency group "servers": uv run --only-group servers python -m Pyjo.Prove t/servers
 if missing := [
@@ -72,6 +74,13 @@ def request(asgi, tx):
             tx.resume()
 
         Pyjo.IOLoop.timer(0.1, more)
+        return tx.resume()
+
+    # Response that ends before its content
+    if path == '/abort':
+        tx.res.code = 200
+        tx.res.content.write_chunk(b'Hello ')
+        Pyjo.IOLoop.timer(0.1, lambda loop: tx.abort())
         return tx.resume()
 
     tx.res.code = 200
@@ -135,6 +144,10 @@ with tempfile.TemporaryDirectory() as dir:
 
                 status, headers, body = server.request('GET', '/stream')
                 is_ok(body, b'Hello World!', 'streaming')
+
+                # Daphne keeps the connection open after an exception of the application
+                error = TimeoutError if name == 'Daphne' else IncompleteRead
+                throws_ok(lambda server=server: server.request('GET', '/abort', timeout=2), error, 'aborted response')
 
                 status, headers, body = server.request('HEAD', '/foo')
                 is_ok(status, 200, 'HEAD request')

@@ -30,6 +30,7 @@ of Mojolicious 9.55.
 
 import Pyjo.Base
 import Pyjo.Cache
+import Pyjo.Content.Single
 import Pyjo.Exception
 import Pyjo.File
 import Pyjo.Loader
@@ -450,6 +451,13 @@ class Pyjoyment_Renderer(Pyjo.Base.object):
 
         Finalize dynamically generated response content and :attr:`compress`
         it if possible.
+
+        Dynamic content that has been written before, as by an action that
+        raises an exception then, is replaced while the server has not started
+        the response. Once it has, the transaction is aborted with
+        :meth:`~Pyjo.Transaction.Pyjo_Transaction.abort`, unless the content
+        has been written to its end, so that the client can tell that the
+        response is not whole.
         """
         stash = c.stash()
         respond = stash.get('mojo.respond')
@@ -457,8 +465,22 @@ class Pyjoyment_Renderer(Pyjo.Base.object):
         if respond:
             raise Pyjo.Exception.new('A response has already been rendered')
 
-        # Gzip compression
+        # Unlike Mojolicious: a response over dynamic content, as the page of an exception, where Mojo sends the part
+        # that has been written with the status of the page, and waits for the rest, which never comes, until the
+        # inactivity timeout of the connection, which a server without connections, as Pyjo.Server.WSGI, does not have
         res = c.res
+        if res.content.is_dynamic:
+            if res.is_fixed:
+                rendered = bool(c.rendered(status))
+                if not res.content.is_ended and c.tx is not None:
+                    c.tx.abort()
+                return rendered
+            headers = res.headers
+            for name in ('Content-Encoding', 'Content-Length', 'Content-Type', 'Transfer-Encoding'):
+                headers.remove(name)
+            res.content = Pyjo.Content.Single.new(headers=headers)
+
+        # Gzip compression
         if self.compress and len(output) >= self.min_compress_size:
             headers = res.headers
             headers.append('Vary', 'Accept-Encoding')

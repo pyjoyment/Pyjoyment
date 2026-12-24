@@ -789,6 +789,12 @@ fails, which can be especially helpful during development. You can also
 render them manually with the helpers ``reply.exception`` and
 ``reply.not_found`` of :mod:`Pyjoyment.Plugin.DefaultHelpers`.
 
+An exception after a part of a response has been written, as with
+``c.write_chunk``, gives the ``500`` page too, as long as the server has not
+started to send the response. After that, the status has already been sent, so
+the exception is logged and the server closes the connection, or resets the
+stream of HTTP/2, which tells the client that the response is not whole.
+
 .. literalinclude:: rendering/divide.py
     :language: python
     :caption: divide.py

@@ -159,7 +159,7 @@ import Pyjo.Parameters
 import Pyjo.Server
 import Pyjo.Transaction
 
-from Pyjo.Server.WSGI import _IO  # pyright: ignore[reportPrivateUsage]
+from Pyjo.Server.WSGI import _IO, _aborted  # pyright: ignore[reportPrivateUsage]
 from Pyjo.Util import b64_encode, die, extract_usage, getopt, url_escape
 
 import base64
@@ -254,9 +254,15 @@ class Pyjo_Server_Lambda(Pyjo.Server.object):
             resumed.append(True)
 
         tx.on('resume', resume)
+        tx.on('abort', resume)
         tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         while not resumed:
             Pyjo.IOLoop.one_tick()
+
+        # No response to a transaction that has been aborted, which is an error of the invocation
+        if tx.is_aborted:
+            tx.closed()
+            raise _aborted()
 
         # The body, which can come later and in chunks, without their framing
         res = tx.res.fix_headers()

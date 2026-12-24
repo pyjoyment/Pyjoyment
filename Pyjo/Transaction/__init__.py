@@ -159,6 +159,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         self._route: str | None = None
 
         # The state of the transaction, as the keys of Mojo's hash
+        self._aborted = False
         self._completed = False
         self._connection: str | None = None
 
@@ -359,13 +360,18 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         End the transaction before its response has ended, as when its time
         is over: the server of its connection closes the connection, after
         what has been written to it, on HTTP/1.1, and resets its stream with
-        ``CANCEL`` on HTTP/2, whose other streams go on. A transaction that
-        no server takes care of, with the event ``abort``, closes its
-        connection. Note that this method is **EXPERIMENTAL** and may change
-        without warning!
+        ``CANCEL`` on HTTP/2, whose other streams go on. A server without
+        connections of its own, as :mod:`Pyjo.Server.WSGI`,
+        :mod:`Pyjo.Server.ASGI`, :mod:`Pyjo.Server.CGI` and
+        :mod:`Pyjo.Server.Lambda`, ends the response with an exception, for
+        which the server that runs it does not end the response as a whole
+        one. A transaction that no server takes care of, with the event
+        ``abort``, closes its connection. Note that this method is
+        **EXPERIMENTAL** and may change without warning!
         """
         if self.is_finished:
             return self
+        self._aborted = True
         if self.has_subscribers('abort'):
             return self.emit('abort')
         if (id := self.connection) is not None and (stream := Pyjo.IOLoop.stream(id)) is not None:
@@ -448,6 +454,18 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
                 raise Exception(f'Connection error: {err["message"]}')
         """
         return self.req.error or self.res.error
+
+    # Not in Mojolicious: the end of a transaction by abort, for a server without a connection to close
+    @property
+    def is_aborted(self) -> bool:
+        """::
+
+            boolean = tx.is_aborted
+
+        Check if transaction has been ended with :meth:`abort`. Note that this
+        attribute is **EXPERIMENTAL** and may change without warning!
+        """
+        return self._aborted
 
     @property
     def is_finished(self) -> bool:

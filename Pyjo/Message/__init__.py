@@ -507,6 +507,20 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
         return self
 
+    # Not in Mojolicious: whether a response has started
+    @property
+    def is_fixed(self) -> bool:
+        """::
+
+            boolean = msg.is_fixed
+
+        Check if :meth:`fix_headers` has been called, as a server does right
+        before it sends the headers of a response, after which neither they
+        nor the kind of the content can change. Note that this attribute is
+        **EXPERIMENTAL** and may change without warning!
+        """
+        return self._fix
+
     def get_body_chunk(self, offset: int) -> bytes | None:
         """::
 

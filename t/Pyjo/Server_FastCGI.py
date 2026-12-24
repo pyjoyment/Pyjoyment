@@ -207,6 +207,12 @@ def streaming(c):
     Pyjo.IOLoop.timer(0.1, lambda loop: c.write_chunk(b'FastCGI!', lambda c: c.finish()))
 
 
+@r.get('/abort')
+def abort_(c):
+    c.write_chunk(b'Hello ')
+    Pyjo.IOLoop.timer(0.1, lambda loop: c.tx.abort())
+
+
 finished = []
 
 
@@ -242,6 +248,18 @@ with subtest('Simple request'):
     like_ok(body, re.compile(rb'"agent":"Test"'), 'header')
     is_ok(end, (0, REQUEST_COMPLETE), 'request complete')
     ok(client.wait(lambda: client.closed), 'closed without FCGI_KEEP_CONN')
+
+with subtest('Transaction that is aborted'):
+    client = Client(address='127.0.0.1', port=port)
+    client.send(request(keep=True, path='/abort'))
+    ok(client.wait(lambda: client.closed), 'closed in spite of FCGI_KEEP_CONN')
+    records = client.records()
+    like_ok(
+        b''.join(content for type, _, content in records if type == STDOUT),
+        re.compile(rb'\r\n\r\nHello $'),
+        'part of the body',
+    )
+    ok(all(type != END_REQUEST for type, _, _ in records), 'request not complete')
 
 with subtest('Keep-alive connection'):
     client = Client(address='127.0.0.1', port=port)
