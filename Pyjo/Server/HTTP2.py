@@ -428,7 +428,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         # The frames of a WebSocket, and those that come before the response of its handshake, which wait for it
         if stream.get('upgraded'):
             if data:
-                stream['tx'].server_read(data)
+                self._read_websocket(stream, data)
             if end:
                 self._write(stream)
             return
@@ -1147,8 +1147,37 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         ws.on('resume', resume)
         self._watch()
         if early := stream.pop('early', b''):
-            ws.server_read(early)
+            self._read_websocket(stream, early)
         self._write(stream)
+
+    # The messages of a WebSocket, whose rest waits for other events, as in Pyjo.Server.Daemon, and with it the window of the
+    # stream and its end
+    def _read_websocket(self, stream: dict[str, Any], data: bytes) -> None:
+        ws: Pyjo.Transaction.WebSocket.object = stream['tx']
+        if stream.get('reading'):
+            ws._read += data  # pyright: ignore[reportPrivateUsage]
+            return
+        ws.server_read(data)
+        if stream.get('ended'):
+            return
+        if not ws._pending:  # pyright: ignore[reportPrivateUsage]
+            if stream.get('paused'):
+                self._backpressure(stream, False)
+                if stream['remote']:
+                    self._write(stream)
+            return
+        stream['paused'] = True
+        if (daemon := self._daemon()) is None:
+            return
+        stream['reading'] = True
+        ref = weakref.ref(self)
+
+        def read(loop: Any) -> None:
+            if (this := ref()) is not None and not stream.get('ended'):
+                stream['reading'] = False
+                this._read_websocket(stream, b'')
+
+        daemon.ioloop.timer(0, read)
 
     # The frames of a WebSocket, as much as the windows let through, and the end of its stream once it has finished, or
     # once the client has ended its side without the close frame, as a connection of HTTP/1.1 that is closed
@@ -1158,7 +1187,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if not len(stream['pending']):
             stream['pending'] = ws.server_write()
         if not len(stream['pending']):
-            if ws.is_finished or stream['remote']:
+            if ws.is_finished or (stream['remote'] and not stream.get('reading')):
                 self._send(Pyjo.HTTP2.Frame.new(type=DATA, stream=id, flags=END_STREAM).to_bytes())
                 stream['local'] = True
                 if not stream['remote']:
@@ -1181,10 +1210,14 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             return self._send(frames)
 
         # The next frames once these are written, as the stream of the connection drains, which the drain event of the
-        # WebSocket waits for, and its end after its close frame
+        # WebSocket waits for, and its end after its close frame, with one drain callback at a time
+        if stream.get('draining'):
+            return self._send(frames)
+        stream['draining'] = True
         ref = weakref.ref(self)
 
         def written(handle: Any) -> None:
+            stream['draining'] = False
             if (this := ref()) is not None:
                 this._write(stream)
 
