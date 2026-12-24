@@ -269,15 +269,21 @@ class Pyjo_URL(Pyjo.Base.object, Pyjo.String.Mixin.object):
 
         # Encode
         return '.'.join(
-            f'xn--{punycode_encode(label)}' if re.search(r'[^\x00-\x7f]', label) else label for label in host.split('.')
+            f'xn--{punycode_encode(label)}' if len(label) < 64 and re.search(r'[^\x00-\x7f]', label) else label
+            for label in host.split('.')
         )
 
     @ihost.setter
     def ihost(self, value: str) -> None:
-        # Decode
-        self.host = '.'.join(
-            punycode_decode(m[1]) if (m := re.match(r'^xn--(.+)$', label)) else label for label in value.split('.')
-        )
+        # Decode (labels are limited to 63 characters, and invalid ones are left alone)
+        labels = value.split('.')
+        for i, label in enumerate(labels):
+            if m := re.fullmatch(r'xn--([A-Za-z0-9-]{1,59})', label):
+                try:
+                    labels[i] = punycode_decode(m[1])
+                except ValueError:
+                    pass
+        self.host = '.'.join(labels)
 
     @property
     def is_abs(self) -> bool:
@@ -358,7 +364,7 @@ class Pyjo_URL(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # "s:3:c:r:e:t"
             Pyjo.URL.new('http://isabel:s:3:c:r:e:t@pyjoyment.org').password
         """
-        m = re.search(r':(.*)$', self.userinfo or '')
+        m = re.match(r'[^:]*:(.*)', self.userinfo or '', re.S)
         return m[1] if m else None
 
     @property
