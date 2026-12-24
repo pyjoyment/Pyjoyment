@@ -125,7 +125,7 @@ class Pyjo_Content_Single(Pyjo.Content.object):
         Content size in bytes.
         """
         if self.is_dynamic:
-            return int(self._number(self.headers.content_length) or 0)
+            return self._number(self.headers.content_length) or 0
         if self._body_size is None:
             self._body_size = self.asset.size
         return self._body_size

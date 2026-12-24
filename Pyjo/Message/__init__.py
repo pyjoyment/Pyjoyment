@@ -70,8 +70,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Message <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Message.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojo::Message <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Message.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Asset.Memory
@@ -134,6 +134,7 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         default_charset: str | None = 'UTF-8',
         max_line_size: int | None = None,
         max_message_size: int | None = None,
+        max_params: int | None = None,
         version: str = '1.1',
     ) -> None:
         """::
@@ -158,6 +159,7 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
         self._max_line_size: int | None = max_line_size
         self._max_message_size: int | None = max_message_size
+        self._max_params: int | None = max_params
 
         self.version = version
         """::
@@ -227,6 +229,26 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         self._max_message_size = value
 
     @property
+    def max_params(self) -> int:
+        """::
+
+            max = msg.max_params
+            msg.max_params = 1024
+
+        Maximum number of ``application/x-www-form-urlencoded`` parameters to
+        parse from message body, defaults to the value of the
+        ``PYJO_MAX_PARAMS`` environment variable or ``1000``. Note that this
+        attribute is **EXPERIMENTAL** and might change without warning!
+        """
+        if self._max_params is None:
+            self._max_params = int(os.environ.get('PYJO_MAX_PARAMS') or 1000)
+        return self._max_params
+
+    @max_params.setter
+    def max_params(self, value: int) -> None:
+        self._max_params = value
+
+    @property
     def content(self) -> Pyjo.Content.object:
         """::
 
@@ -284,12 +306,18 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         if self._body_params is not None:
             return self._body_params
         params = self._body_params = Pyjo.Parameters.new()
-        params.charset = self.content.charset or self.default_charset
+        params.charset = self.default_charset
 
         # "application/x-www-form-urlencoded"
         type = self.headers.content_type or ''
         if re.search(r'application/x-www-form-urlencoded', type, re.I):
-            params.parse(_single(self.content).asset.slurp())
+            body = _single(self.content).asset.slurp()
+
+            # Check number of parameters
+            if body.count(b'&') >= self.max_params:
+                self._limit_exceeded('Maximum number of parameters exceeded')
+                return params
+            params.parse(body)
 
         # "multipart/form-data"
         elif re.search(r'multipart/form-data', type, re.I):
@@ -382,8 +410,8 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
         Retrieve message body and turn it into a :mod:`Pyjo.DOM` object, with
         its encoding found as the HTML Living Standard sniffs it, a byte order
-        mark, the :attr:`Pyjo.Content.Pyjo_Content.charset`, the encoding of an
-        XML declaration or of a ``<meta charset>``, and
+        mark, the :attr:`Pyjo.Content.Pyjo_Content.charset` of a response, the
+        encoding of an XML declaration or of a ``<meta charset>``, and
         :attr:`default_charset`, an optional selector can be used to call the
         method :meth:`Pyjo.DOM.Pyjo_DOM.find` on it right away, which then
         returns a :mod:`Pyjo.Collection` object. Note that this method caches
@@ -404,7 +432,7 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         if self._dom is None:
             # Unlike Mojolicious: the encoding of the page, where Mojo decodes the text with the charset of Content-Type
             # or the default, as a page in another encoding often says it in a meta element only
-            text = _decode(self.body, self.content.charset, self.default_charset)
+            text = _decode(self.body, self._charset, self.default_charset)
             self._dom = Pyjo.DOM.new(text)
         return self._dom.find(args[0]) if args else self._dom
 
@@ -599,10 +627,11 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
             boolean = msg.is_limit_exceeded
 
         Check if message has exceeded :attr:`max_line_size`,
-        :attr:`max_message_size`,
+        :attr:`max_message_size`, :attr:`max_params`,
         :attr:`Pyjo.Content.Pyjo_Content.max_buffer_size`,
-        :attr:`Pyjo.Content.MultiPart.Pyjo_Content_MultiPart.max_parts` or
-        :attr:`Pyjo.Headers.Pyjo_Headers.max_line_size`.
+        :attr:`Pyjo.Content.MultiPart.Pyjo_Content_MultiPart.max_parts`,
+        :attr:`Pyjo.Headers.Pyjo_Headers.max_line_size` or
+        :attr:`Pyjo.Message.Request.Pyjo_Message_Request.max_cookies`.
         """
         return self._limit
 
@@ -646,6 +675,10 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
         # Start-line
         if not self._state:
+            # Ignore any leading empty lines
+            if m := re.match(rb'\s+', bytes(self._buffer)):
+                del self._buffer[: m.end()]
+
             # Check start-line size
             length = self._buffer.find(b'\x0a')
             if length < 0:
@@ -658,12 +691,13 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
         # Content
         state = self._state or ''
+        max = self.max_message_size
+        self.content._max_size = max  # pyright: ignore[reportPrivateUsage]
         if state == 'content' or state == 'finished':
             buffer, self._buffer = bytes(self._buffer), bytearray()
             self.content = self.content.parse(buffer)
 
         # Check message size (including decompressed content)
-        max = self.max_message_size
         content = self.content
         gz = content._gz is not None  # pyright: ignore[reportPrivateUsage]
         # Not in Mojolicious: a body that goes to an iterator, which keeps none of it, has no limit
@@ -674,7 +708,7 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
             return self._limit_exceeded('Maximum message size exceeded')
 
         # Check header size
-        if self.headers.is_limit_exceeded:
+        if self.headers.is_limit_exceeded or content._header_limit:  # pyright: ignore[reportPrivateUsage]
             return self._limit_exceeded('Maximum header size exceeded')
 
         # Check number of parts
@@ -716,13 +750,12 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
             string = msg.text
 
-        Retrieve :attr:`body` and try to decode it with
-        :attr:`Pyjo.Content.Pyjo_Content.charset` or :attr:`default_charset`.
+        Retrieve :attr:`body` and try to decode it with :attr:`default_charset`.
         A body that does not decode is a string of the characters 0-255, one
         for each byte.
         """
         body = self.body
-        charset = self.content.charset or self.default_charset
+        charset = self._charset or self.default_charset
         if charset and (text := decode(charset, body)) is not None:
             return text
         return body.decode('latin-1')
@@ -785,6 +818,11 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         """
         return list(self._parse_formdata()['uploads'])
 
+    # The charset of the Content-Type of a response, where the one of a request, which a client chooses, is ignored
+    @property
+    def _charset(self) -> str | None:
+        return None
+
     def _build(self, method: Callable[[int], bytes | None]) -> bytes:
         buffer, offset = bytearray(), 0
         while True:
@@ -826,7 +864,7 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         content = self.content
         if not content.is_multipart:
             return formdata
-        charset = content.charset or self.default_charset
+        charset = self.default_charset
 
         # Check all parts recursively
         # A deque, whose popleft and extendleft take and put back the parts as shift and unshift of Perl do, where pop(0) of

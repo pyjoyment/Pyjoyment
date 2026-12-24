@@ -59,8 +59,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Server <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -76,7 +76,7 @@ import Pyjo.Transaction.HTTP
 
 from Pyjo.Loader import load_class
 from Pyjo.String.Unicode import split
-from Pyjo.Util import md5_sum
+from Pyjo.Util import md5_sum, network_contains
 
 import builtins
 import importlib
@@ -278,6 +278,13 @@ class Pyjo_Server(Pyjo.EventEmitter.object):
                 instruments = self._instruments = _Instruments(metrics)
             self._measured[tx] = _measure(tx, instruments)
         return tx
+
+    def _remote_address(self, tx: Pyjo.Transaction.object, address: str | None) -> None:
+        # Requests that do not come from a trusted proxy
+        trusted = self.trusted_proxies
+        if trusted and address is not None and not any(network_contains(network, address) for network in trusted):
+            tx.req.reverse_proxy = False
+        tx.remote_address = address
 
     # Not in Mojolicious: a request is in progress for the metrics from its event, which every server emits, where only the
     # transactions of HTTP/1.1 have an event of their own, and whose subscribers an application replaces. The transaction

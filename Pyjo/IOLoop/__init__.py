@@ -100,8 +100,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::IOLoop <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/IOLoop.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::IOLoop <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/IOLoop.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.EventEmitter
@@ -212,6 +212,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
         self._accepting = False
         self._accepts: int | None = None
         self._acceptors: dict[str, Any] = {}
+        self._handshakes = 0
         self._in: dict[str, dict[str, Any]] = {}
         self._out: dict[str, dict[str, Any]] = {}
         self._reactor = reactor
@@ -592,6 +593,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
         self._accepting = False
         self._acceptors = {}
         self._events = {}
+        self._handshakes = 0
         self._in = {}
         self._out = {}
         self._stop = 0
@@ -664,6 +666,28 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
                 loop._not_accepting()
 
         server.on('accept', accept)
+
+        # TLS handshakes in progress count towards the connection limit too
+        def handshake(server: Any, tls: Any) -> None:
+            if (loop := ref()) is None:
+                return
+            loop._handshakes += 1
+            if loop._limit():
+                loop._not_accepting()
+
+            def upgrade(tls: Any, handle: Any) -> None:
+                if (loop := ref()) is not None:
+                    loop._handshakes -= 1
+
+            def error(tls: Any, err: Any) -> None:
+                if (loop := ref()) is not None:
+                    loop._handshakes -= 1
+                    loop._maybe_accepting()
+
+            tls.on('upgrade', upgrade)
+            tls.on('error', error)
+
+        server.on('handshake', handshake)
         server.listen(**options)
 
         return self.acceptor(server)
@@ -851,7 +875,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
                 return id
 
     def _limit(self) -> bool:
-        return True if self._stop else len(self._in) >= self.max_connections
+        return True if self._stop else len(self._in) + self._handshakes >= self.max_connections
 
     # Not in Mojolicious: the acceptors of a copy that are still there, as the garbage collector may free another server
     # meanwhile, whose finalizer removes its acceptor and closes its socket, which a new one may then reuse

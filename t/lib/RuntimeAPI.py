@@ -40,22 +40,23 @@ def invoke(command, events, posts, cwd, env=None, ends=False):
         chunks = reads[id(tx.req)] = []
         tx.req.content.on('read', lambda content, chunk: chunks.append((time.time(), bytes(chunk))))
 
-    # A streaming response as its content type, its body, its chunks and the body of the error in its trailers, which
-    # are headers of the request once it is parsed, and another response as JSON
+    # A streaming response as its content type, its body, its chunks and the body of the error in its trailers, and
+    # another response as JSON, whose type of the error is a header
     def post(kind):
         def action(c):
-            headers = c.req.headers
+            headers = errors = c.req.headers
             chunks = reads.pop(id(c.req), [])
             if headers.header('Lambda-Runtime-Function-Response-Mode') == 'streaming':
+                errors = c.req.trailers
                 body = {
                     'content_type': headers.content_type,
                     'body': c.req.body,
                     'chunks': chunks,
-                    'error_body': headers.header('Lambda-Runtime-Function-Error-Body'),
+                    'error_body': errors.header('Lambda-Runtime-Function-Error-Body'),
                 }
             else:
                 body = c.req.json()
-            got.append((kind, c.param('id'), headers.header('Lambda-Runtime-Function-Error-Type'), body))
+            got.append((kind, c.param('id'), errors.header('Lambda-Runtime-Function-Error-Type'), body))
             c.render(data=b'', status=202)
 
         return action

@@ -80,8 +80,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server::CGI <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server/CGI.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Server::CGI <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/CGI.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -142,9 +142,9 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
 
     def _run(self) -> int | None:
         tx = self.build_tx()
-        req = tx.req.parse(dict(os.environ))
         tx.local_port = int(port) if (port := os.environ.get('SERVER_PORT')) else None
-        tx.remote_address = os.environ.get('REMOTE_ADDR')
+        self._remote_address(tx, os.environ.get('REMOTE_ADDR'))
+        req = tx.req.parse(dict(os.environ))
 
         # Request body (may block if we try to read too much)
         stdin = cast(BinaryIO, sys.stdin.buffer)

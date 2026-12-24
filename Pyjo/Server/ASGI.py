@@ -200,7 +200,8 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
     def _build(self, scope: Scope) -> Pyjo.Transaction.HTTP.object:
         tx = self.build_tx()
         if (client := scope.get('client')) is not None:
-            tx.remote_address, tx.remote_port = client[0], client[1]
+            self._remote_address(tx, client[0])
+            tx.remote_port = client[1]
         if (server := scope.get('server')) is not None and server[1] is not None:
             tx.local_address, tx.local_port = server[0], server[1]
         return tx

@@ -51,8 +51,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Message::Request <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Message/Request.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojo::Message::Request <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Message/Request.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Cookie.Request
@@ -92,6 +92,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         /,
         *,
         env: Mapping[str, Any] | None = None,
+        max_cookies: int | None = None,
         method: str = 'GET',
         proxy: Pyjo.URL.object | None = None,
         request_id: str | None = None,
@@ -141,6 +142,8 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             version = req.env['wsgi.version']
         """
 
+        self._max_cookies: int | None = max_cookies
+
         self.method = method
         """::
 
@@ -186,6 +189,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         Request can be performed through a proxy server.
         """
 
+        self._bad = False
         self._fixed = False
         self._params: Pyjo.Parameters.object | None = None
         self._request_id = request_id
@@ -197,6 +201,28 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             self._from_urllib(request)
         elif request is not None:
             self._from_http_server(request)
+
+    @property
+    def max_cookies(self) -> int:
+        """::
+
+            max = req.max_cookies
+            req.max_cookies = 100
+
+        Maximum number of cookies to parse from the ``Cookie`` header, defaults
+        to the value of the ``PYJO_MAX_COOKIES`` environment variable or
+        ``1000``. The limit applies whenever :meth:`cookies` is used to parse
+        cookies, for requests that have been received as well as for requests
+        that are about to be sent. Note that this attribute is **EXPERIMENTAL**
+        and might change without warning!
+        """
+        if self._max_cookies is None:
+            self._max_cookies = int(os.environ.get('PYJO_MAX_COOKIES') or 1000)
+        return self._max_cookies
+
+    @max_cookies.setter
+    def max_cookies(self, value: int) -> None:
+        self._max_cookies = value
 
     @property
     def request_id(self) -> str:
@@ -273,13 +299,17 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             for cookie in req.cookies():
                 print(cookie.name)
         """
-        # Parse cookies
+        # Parse cookies (and check number of cookies)
         headers = self.headers
+        header = '; '.join(headers.every_header('Cookie'))
         if not cookies:
-            return Pyjo.Cookie.Request.parse(headers.cookie)
+            if header.count(';') < self.max_cookies:
+                return Pyjo.Cookie.Request.parse(header)
+            self._limit_exceeded('Maximum number of cookies exceeded')
+            return []
 
         # Add cookies
-        values = [headers.cookie] if headers.cookie else []
+        values = [header] if header else []
         for cookie in cookies:
             values.append(
                 str(
@@ -312,13 +342,13 @@ class Pyjo_Message_Request(Pyjo.Message.object):
 
         Extract request-line from a :class:`bytearray`, which loses it.
         """
-        # Ignore any leading empty lines
-        if not (m := re.match(rb'\s*(.*?)\x0d?\x0a', bytes(buffer))):
+        if not (m := re.match(rb'(.*?)\x0d?\x0a', bytes(buffer))):
             return None
         del buffer[: m.end()]
 
         # We have a (hopefully) full request-line
         if not (m := re.fullmatch(rb'(\S+)\s+(\S+)\s+HTTP/(\d\.\d)', m[1])):
+            self._bad = True
             self.error = {'message': 'Bad request start-line'}
             return False
         self.method, self.version = m[1].decode('latin-1'), m[3].decode('latin-1')
@@ -341,10 +371,15 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         """
         if self._fix:
             return self
+
+        # Headers might have been copied from another request with different content
+        headers = self.headers
+        if not self.content.is_dynamic:
+            headers.remove('Content-Length')
+            headers.remove('Transfer-Encoding')
         super().fix_headers()
 
         # Empty
-        headers = self.headers
         if headers.content_length == '0' and self.method == 'GET':
             headers.remove('Content-Length')
 
@@ -484,7 +519,25 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         # Check if we can fix things that require all headers
         # Unlike Mojolicious: once the headers are complete, also before the end of the body, for an action that runs
         # while its body arrives, where Mojo fixes them at the end of the request
-        if self._fixed or not (self.is_finished or self.content.is_parsing_body):
+        content = self.content
+        if not (self.is_finished or content.is_parsing_body):
+            return self
+        headers = self.headers
+
+        # Invalid headers and ambiguous framing
+        invalid = headers._invalid  # pyright: ignore[reportPrivateUsage]
+        ambiguous = content._ambiguous  # pyright: ignore[reportPrivateUsage]
+        if invalid or ambiguous:
+            self._bad = True
+            if self.is_finished and self._error is None:
+                self.error = {'message': 'Bad request header' if invalid else 'Bad request framing'}
+
+        # Requests with errors are only safe to handle if all of their headers could be parsed
+        if self._error is not None and (
+            headers.is_limit_exceeded or not (content.is_parsing_body or content.is_finished)
+        ):
+            self._bad = True
+        if self._fixed:
             return self
         self._fixed = True
 
@@ -492,7 +545,6 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         base = self.url.base
         if not base.scheme:
             base.scheme = 'http'
-        headers = self.headers
         if not base.host and (host := headers.host):
             base.host_port = host
 

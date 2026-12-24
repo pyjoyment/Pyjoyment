@@ -315,6 +315,40 @@ with subtest('Trusted proxies'):
     res[2].close()
     is_ok(os.environ.pop('PYJO_HELLO', None), 'world', 'finish event has been emitted')
 
+with subtest('Trusted proxies (untrusted REMOTE_ADDR)'):
+    env = {
+        'CONTENT_LENGTH': '0',
+        'PATH_INFO': '/proxy',
+        'REQUEST_METHOD': 'GET',
+        'SCRIPT_NAME': '/',
+        'HTTP_HOST': 'localhost:8080',
+        'REMOTE_ADDR': '11.0.0.1',
+        'SERVER_PROTOCOL': 'HTTP/1.1',
+        'HTTP_X_FORWARDED_FOR': '10.10.10.10, 192.0.2.2, 192.0.2.1',
+        'HTTP_X_FORWARDED_PROTO': 'https',
+        'wsgi.version': (1, 0),
+        'wsgi.url_scheme': 'http',
+        'wsgi.input': stdin,
+        'wsgi.errors': sys.stderr,
+        'wsgi.multithread': False,
+        'wsgi.multiprocess': True,
+        'wsgi.run_once': False,
+    }
+    with patch.dict(os.environ, {'PYJO_TRUSTED_PROXIES': '127.0.0.0/8, 192.0.0.0/8'}):
+        wsgi_app = Pyjoyment.Command.wsgi.new(app=app).run()
+        res = call(wsgi_app, env)
+    is_ok(res[0], '200 OK', 'right status')
+    headers = dict(res[1])
+    is_ok(headers['Content-Length'], '13', 'right "Content-Length" value')
+    is_ok(headers['Content-Type'], 'text/html;charset=UTF-8', 'right "Content-Type" value')
+    body = b''
+    for chunk in res[2]:
+        body += chunk
+    is_ok(body, b'11.0.0.1:http', 'right content')
+    is_ok(os.environ.get('PYJO_HELLO'), None, 'finish event has not been emitted')
+    res[2].close()
+    is_ok(os.environ.pop('PYJO_HELLO', None), 'world', 'finish event has been emitted')
+
 with subtest('Trusted proxies (no REMOTE_ADDR)'):
     env = {
         'CONTENT_LENGTH': '0',

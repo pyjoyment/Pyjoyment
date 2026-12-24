@@ -122,6 +122,13 @@ with subtest('max_message_size'):
     msg.max_message_size = 1024
     is_ok(msg.max_message_size, 1024, 'set')
 
+with subtest('max_params'):
+    msg = Pyjo.Message.Request.new()
+    max = msg.max_params
+    is_ok(max, int(os.environ.get('PYJO_MAX_PARAMS') or 1000), 'default')
+    msg.max_params = 1024
+    is_ok(msg.max_params, 1024, 'set')
+
 with subtest('version'):
     msg = Pyjo.Message.Request.new()
     version = msg.version

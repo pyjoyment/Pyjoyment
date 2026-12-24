@@ -262,16 +262,16 @@ class Pyjo_Server_FastCGI(Pyjo.Base.object):
         # Unlike Mojolicious: Pyjoyment names itself
         tx.res.headers.server = 'Pyjoyment (Python)'
 
+        tx.local_address = env.get('SERVER_ADDR')
+        tx.local_port = int(port) if (port := env.get('SERVER_PORT')) else None
+        daemon._remote_address(tx, env.get('REMOTE_ADDR'))  # pyright: ignore[reportPrivateUsage]
+        tx.remote_port = int(port) if (port := env.get('REMOTE_PORT')) else None
+
         # A body of unknown length is read whole before the request is parsed
         if env.get('CONTENT_LENGTH'):
             tx.req.parse(env)
         else:
             req['env'], req['body'] = env, bytearray()
-
-        tx.local_address = env.get('SERVER_ADDR')
-        tx.local_port = int(port) if (port := env.get('SERVER_PORT')) else None
-        tx.remote_address = env.get('REMOTE_ADDR')
-        tx.remote_port = int(port) if (port := env.get('REMOTE_PORT')) else None
 
     def _finish(self, req: dict[str, Any]) -> None:
         # Once, as an aborted request may still be written

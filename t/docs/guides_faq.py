@@ -167,6 +167,31 @@ with subtest('What does the error "Maximum number of parts exceeded" mean?'):
         )
     is_ok(req.error['message'], 'Maximum number of parts exceeded', 'right error')
 
+with subtest('What does the error "Maximum number of parameters exceeded" mean?'):
+    is_ok(Pyjo.Message.Request.new().max_params, 1000, '1000 by default')
+    with patch.dict(os.environ, PYJO_MAX_PARAMS='2'):
+        req = Pyjo.Message.Request.new().parse(
+            b'POST / HTTP/1.1\x0d\x0aContent-Type: application/x-www-form-urlencoded\x0d\x0a'
+            b'Content-Length: 11\x0d\x0a\x0d\x0aa=1&b=2&c=3'
+        )
+        is_deeply_ok(req.body_params.names(), [], 'no parameters')
+    is_ok(req.error['message'], 'Maximum number of parameters exceeded', 'right error')
+
+with subtest('What does the error "Maximum number of cookies exceeded" mean?'):
+    is_ok(Pyjo.Message.Request.new().max_cookies, 1000, '1000 by default')
+    with patch.dict(os.environ, PYJO_MAX_COOKIES='2'):
+        req = Pyjo.Message.Request.new().parse(b'GET / HTTP/1.1\x0d\x0aCookie: a=1; b=2; c=3\x0d\x0a\x0d\x0a')
+        is_deeply_ok(req.cookies(), [], 'no cookies')
+    is_ok(req.error['message'], 'Maximum number of cookies exceeded', 'right error')
+
+with subtest('What do the errors "Bad request header" and "Bad request framing" mean?'):
+    req = Pyjo.Message.Request.new().parse(b'GET / HTTP/1.1\x0d\x0aFoo\x0d\x0a\x0d\x0a')
+    is_ok(req.error['message'], 'Bad request header', 'right error')
+    req = Pyjo.Message.Request.new().parse(
+        b'POST / HTTP/1.1\x0d\x0aContent-Length: 5\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a0\x0d\x0a\x0d\x0a'
+    )
+    is_ok(req.error['message'], 'Bad request framing', 'right error')
+
 with subtest('What does "Your secret passphrase needs to be changed" mean?'):
     app = Pyjoyment.new()
     is_deeply_ok(app.secrets, [app.moniker], 'moniker')

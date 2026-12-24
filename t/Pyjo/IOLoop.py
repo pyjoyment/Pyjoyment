@@ -13,6 +13,7 @@ import io
 import os
 import re
 import socket
+import struct
 import sys
 import time
 
@@ -366,6 +367,41 @@ with subtest('Stream throttling'):
     is_ok(client, client_after, 'stream was writable while paused')
     is_ok(client, b'works!', 'full message has been written')
     is_deeply_ok(waiting, [6, 0], 'right buffer sizes')
+
+with subtest('Connection reset while the stream is paused'):
+    if os.name == 'nt':
+        skip('connection reset is not reported', 2)
+    err = None
+    closed = 0
+    loop = Pyjo.IOLoop.new()
+
+    @loop.server(address='127.0.0.1')
+    def reset_id(loop, stream, id):
+        @stream.on('close')
+        def close(stream):
+            global closed
+            closed += 1
+            loop.stop()
+
+        stream.timeout = 0
+        stream.write(b'x' * 10000000).stop()
+
+    @loop.client(port=loop.acceptor(reset_id).port)
+    def reset_client(loop, err, stream):
+        @stream.on('read')
+        def read(stream, chunk):
+            stream.handle.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+            stream.close()
+
+    def reset_failed(loop):
+        global err
+        loop.stop()
+        err = 'failed'
+
+    loop.timer(10, reset_failed)
+    loop.start()
+    ok(not err, 'no error')
+    is_ok(closed, 1, 'stream has been closed')
 
 with subtest('Watermarks'):
     fake = socket.create_server(('127.0.0.1', 0), backlog=5)

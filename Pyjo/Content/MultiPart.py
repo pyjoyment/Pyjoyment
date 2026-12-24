@@ -49,8 +49,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Content::MultiPart <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Content/MultiPart.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojo::Content::MultiPart <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Content/MultiPart.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Content
@@ -63,6 +63,9 @@ import random
 import re
 
 from typing import Any, Self
+
+
+MAX_DEPTH = 10
 
 
 class Pyjo_Content_MultiPart(Pyjo.Content.object):
@@ -146,7 +149,7 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
         """
         # Check for existing Content-Length header
         if length := self._number(self.headers.content_length):
-            return int(length)
+            return length
 
         # Calculate length of whole body
         length = boundary_len = len(self.build_boundary()) + 6
@@ -306,27 +309,30 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
             # Store chunk
             chunk = bytes(self._multipart[:length])
             del self._multipart[:length]
-            self.parts[-1] = self.parts[-1].parse(chunk)
+            self._parse_part(chunk)
             return False
 
         # Store chunk
         chunk = bytes(self._multipart[:pos])
         del self._multipart[:pos]
-        self.parts[-1] = self.parts[-1].parse(chunk)
         self._multi_state = 'multipart_boundary'
-        return True
+        return self._parse_part(chunk)
 
     def _parse_multipart_boundary(self, boundary: bytes) -> bool:
         # Boundary begins
         if self._multipart.startswith(b'\x0d\x0a--' + boundary + b'\x0d\x0a'):
             del self._multipart[: len(boundary) + 6]
 
-            # New part (nested multipart content shares the count)
+            # New part (nested multipart content shares the count, and is not parsed if it is nested too deep)
             if self._part_count is None:
                 self._part_count = [0]
             self._part_count[0] += 1
+            if self._part_count[0] > self.max_parts:
+                return False
             part = Pyjo.Content.Single.new(relaxed=True)
-            part._part_count = self._part_count
+            part._part_count, part._depth = self._part_count, self._depth + 1
+            if part._depth > MAX_DEPTH:
+                part.auto_upgrade = False
             self.emit('part', part)
             self.parts.append(part)
             self._multi_state = 'multipart_body'
@@ -351,6 +357,15 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
         # Parse boundary
         self._multi_state = 'multipart_boundary'
         return True
+
+    def _parse_part(self, chunk: bytes) -> bool:
+        # Check limits of part
+        part = self.parts[-1] = self.parts[-1].parse(chunk)
+        if not (part.is_limit_exceeded or part.headers.is_limit_exceeded or part._header_limit):
+            return True
+        self._state, self._limit = 'finished', True
+        self._header_limit = part.headers.is_limit_exceeded or part._header_limit
+        return False
 
 
 new = Pyjo_Content_MultiPart.new

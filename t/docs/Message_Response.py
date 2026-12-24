@@ -120,6 +120,11 @@ with subtest('max_message_size'):
     res.max_message_size = 1024
     is_ok(res.max_message_size, 1024, 'set')
 
+with subtest('text'):
+    res = Pyjo.Message.Response.new().set(body='☃'.encode())
+    string = res.text
+    is_ok(string, '☃', 'decoded')
+
 with subtest('cookies'):
     res = Pyjo.Message.Response.new()
     cookies = res.cookies()

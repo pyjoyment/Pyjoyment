@@ -242,8 +242,8 @@ class Pyjo_Server_Lambda(Pyjo.Server.object):
         env['lambda.context'] = context
 
         tx = self.build_tx()
+        self._remote_address(tx, request.remote_address)
         req = tx.req.parse(env)
-        tx.remote_address = request.remote_address
         if request.body:
             req.parse(request.body)
 

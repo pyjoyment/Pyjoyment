@@ -47,13 +47,23 @@ accept
 Emitted for each accepted connection, with its :class:`socket.socket`, or the
 :class:`ssl.SSLSocket` once TLS has been negotiated.
 
+handshake
+~~~~~~~~~
+::
+
+    server.on('handshake', lambda server, tls: ...)
+
+Emitted for each TLS handshake that has been started, with its
+:mod:`Pyjo.IOLoop.TLS` object. Note that this event is **EXPERIMENTAL** and
+might change without warning!
+
 See also
 --------
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::IOLoop::Server <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/IOLoop/Server.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::IOLoop::Server <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/IOLoop/Server.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.EventEmitter
@@ -291,6 +301,15 @@ class Pyjo_IOLoop_Server(Pyjo.EventEmitter.object):
                 tls_key={'mojolicious.org': '/etc/tls/mojo.key'}
 
             Path to the TLS key file, defaults to a built-in test key.
+
+        tls_timeout
+            ::
+
+                tls_timeout=5
+
+            Maximum amount of time in seconds the TLS handshake may take,
+            defaults to ``15``. Note that this option is **EXPERIMENTAL** and
+            might change without warning!
         """
         # Look for reusable file descriptor
         path = options.get('path')
@@ -450,14 +469,29 @@ class Pyjo_IOLoop_Server(Pyjo.EventEmitter.object):
             # Start TLS handshake
             tls = Pyjo.IOLoop.TLS.new(handle)
             tls.reactor = self.reactor
+            self.emit('handshake', tls)
+            timeout = args.get('tls_timeout')
+            _timeout(tls, self.reactor, 15 if timeout is None else timeout)
             tls.on('upgrade', upgrade)
-            tls.on('error', _ignore)
             tls.negotiate(**{**args, 'server': True})
 
 
-# The errors of a TLS handshake that fails are ignored
-def _ignore(tls: Any, err: Any) -> None:
-    pass
+# The end of a TLS handshake that takes too long, whose other errors are ignored; the timer and the reactor do not refer to
+# each other through it, so that a handshake that is dropped with its event loop closes its connection
+def _timeout(tls: 'Pyjo.IOLoop.TLS.object', reactor: 'Pyjo.Reactor.object', timeout: int | float) -> None:
+    ref, reactor_ref = weakref.ref(tls), weakref.ref(reactor)
+
+    def expired(reactor: Any) -> None:
+        if (tls := ref()) is not None:
+            tls._error('TLS handshake timeout')  # pyright: ignore[reportPrivateUsage]
+
+    def remove(tls: Any, result: Any) -> None:
+        if (reactor := reactor_ref()) is not None:
+            reactor.remove(timer)
+
+    timer = reactor.timer(timeout, expired)
+    tls.on('upgrade', remove)
+    tls.on('error', remove)
 
 
 # Mojo's croak with $!: the same kind of error, with the message in front

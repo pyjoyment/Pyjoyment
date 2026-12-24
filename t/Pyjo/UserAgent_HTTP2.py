@@ -63,7 +63,13 @@ def length_(c):
     c.res.headers.content_length = c.param('length')
     if c.param('empty'):
         return c.rendered(200)
-    c.write(b'one', lambda c: c.write(b''))
+
+    # The header is gone once it has been sent, as the server does not write more or less than it says
+    def write(c):
+        c.res.headers.remove('Content-Length')
+        c.write(b'one', lambda c: c.write(b''))
+
+    c.write(None, write)
 
 
 @post('/trailers', {'stream_request': True})

@@ -83,6 +83,7 @@ def application(wsgi, prefix='/prefix'):
 with subtest('Environment'):
     with Pyjo.App.WSGI.new(app=echo) as app:
         t = Pyjo.Test.Pyjo.new(app)
+
         t.get_ok('/foo/bar?a=1&b=%20', {'X-Foo': 'bar'}).status_is(200)
         env = t.tx.res.json()
         is_ok(env['REQUEST_METHOD'], 'GET', 'right method')

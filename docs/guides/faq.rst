@@ -207,6 +207,34 @@ its size on the wire. The limit is 1000 by default, you can use the attribute
 :attr:`~Pyjo.Content.MultiPart.Pyjo_Content_MultiPart.max_parts` or
 ``PYJO_MAX_PARTS`` environment variable to change this value.
 
+What does the error "Maximum number of parameters exceeded" mean?
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This protection mechanism limits how many
+``application/x-www-form-urlencoded`` parameters are allowed to be parsed
+from a message body, since every parameter uses a lot more memory than its
+size on the wire. The limit is 1000 by default, you can use the attribute
+:attr:`~Pyjo.Message.Pyjo_Message.max_params` or ``PYJO_MAX_PARAMS``
+environment variable to change this value.
+
+What does the error "Maximum number of cookies exceeded" mean?
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This protection mechanism limits how many cookies are allowed to be parsed
+from the ``Cookie`` header of a request, since every cookie uses a lot more
+memory than its size on the wire. The limit is 1000 by default, you can use
+the attribute :attr:`~Pyjo.Message.Request.Pyjo_Message_Request.max_cookies`
+or ``PYJO_MAX_COOKIES`` environment variable to change this value.
+
+What do the errors "Bad request header" and "Bad request framing" mean?
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The request has a line in its headers that is no header, or leaves the length
+of its content ambiguous, as with both ``Content-Length`` and
+``Transfer-Encoding``. A proxy could take the rest of such a request for
+another one than the server does, so the built-in web servers answer it with
+``400 Bad Request``, without the application, and close the connection.
+
 What does "Your secret passphrase needs to be changed" mean?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -794,11 +794,11 @@ class _RuntimeAPI(Pyjo.App.object):
                 id, kind = m.group(1), m.group(2)
                 _reply(tx, 202)
                 if kind == 'response' and _is_streaming(req):
-                    headers = req.headers
+                    trailers = req.trailers
                     return environment.streamed(
                         id,
-                        headers.header('Lambda-Runtime-Function-Error-Type'),
-                        headers.header('Lambda-Runtime-Function-Error-Body'),
+                        trailers.header('Lambda-Runtime-Function-Error-Type'),
+                        trailers.header('Lambda-Runtime-Function-Error-Body'),
                     )
                 if kind == 'response':
                     return environment.response(id, req.body)

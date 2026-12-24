@@ -94,8 +94,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server::PSGI <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server/PSGI.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Server::PSGI <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/PSGI.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -180,9 +180,9 @@ class Pyjo_Server_WSGI(Pyjo.Server.object):
                 env['CONTENT_LENGTH'] = str(len(body))
 
         tx = self.build_tx()
-        req = tx.req.parse(env)
         tx.local_port = int(port) if (port := environ.get('SERVER_PORT')) else None
-        tx.remote_address = environ.get('REMOTE_ADDR')
+        self._remote_address(tx, environ.get('REMOTE_ADDR'))
+        req = tx.req.parse(env)
 
         # Request body (may block if we try to read too much)
         if body is not None:

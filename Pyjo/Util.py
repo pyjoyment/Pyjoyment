@@ -71,6 +71,7 @@ _RE_PARAM_NAME = re.compile(r'[;\s]*([^=;, ]+)\s*')
 # Unlike Mojolicious: the escapes are read once, and a value whose closing quote is escaped ends at its last quote, where
 # Mojo has one pattern for both, whose backslashes match in two ways, and which Perl, unlike Python, keeps from trying
 # them all, which takes a time exponential in their number
+_RE_QUOTED_COOKIE = re.compile(r'=\s*("(?:\\\\|\\"|[^";])*+"|"(?:\\"|[^";])*")')
 _RE_QUOTED_VALUE = re.compile(r'=\s*("(?:\\\\|\\"|[^"])*+"|"(?:\\"|[^"])*")')
 _RE_UNQUOTED_VALUE = re.compile(r'=\s*([^;, ]*)')
 
@@ -545,21 +546,7 @@ def header_params(value: str) -> tuple[dict[str, str], str]:
     Extract HTTP header field parameters until the first comma according to
     :rfc:`5987`.
     """
-    params: dict[str, str] = {}
-    pos = 0
-    while m := _RE_PARAM_NAME.match(value, pos):
-        name, pos = m[1], m.end()
-
-        # Quoted value
-        if quoted := _RE_QUOTED_VALUE.match(value, pos):
-            params.setdefault(name, unquote(quoted[1]))
-            pos = quoted.end()
-
-        # Unquoted value
-        elif unquoted := _RE_UNQUOTED_VALUE.match(value, pos):
-            params.setdefault(name, unquoted[1])
-            pos = unquoted.end()
-
+    params, pos = _header_params(value, 0)
     return params, value[pos:]
 
 
@@ -3645,6 +3632,7 @@ class _Guard:
 def _header(string: str, cookie: bool) -> list[list[tuple[str, str | None]]]:
     tree: list[list[tuple[str, str | None]]] = []
     part: list[tuple[str, str | None]] = []
+    quoted = _RE_QUOTED_COOKIE if cookie else _RE_QUOTED_VALUE
     pos = 0
     while m := _RE_HEADER_NAME.match(string, pos):
         name, value, pos = m[1], None, m.end()
@@ -3654,8 +3642,8 @@ def _header(string: str, cookie: bool) -> list[list[tuple[str, str | None]]]:
         if expires and (v := _RE_EXPIRES.match(string, pos)):
             value, pos = v[1], v.end()
 
-        # Quoted value
-        elif v := _RE_QUOTED_VALUE.match(string, pos):
+        # Quoted value (quotes do not protect semicolons in cookies)
+        elif v := quoted.match(string, pos):
             value, pos = unquote(v[1]), v.end()
 
         # Unquoted value
@@ -3675,6 +3663,24 @@ def _header(string: str, cookie: bool) -> list[list[tuple[str, str | None]]]:
     if part:
         tree.append(part)
     return tree
+
+
+def _header_params(value: str, pos: int) -> tuple[dict[str, str], int]:
+    params: dict[str, str] = {}
+    while m := _RE_PARAM_NAME.match(value, pos):
+        name, pos = m[1], m.end()
+
+        # Quoted value
+        if quoted := _RE_QUOTED_VALUE.match(value, pos):
+            params.setdefault(name, unquote(quoted[1]))
+            pos = quoted.end()
+
+        # Unquoted value
+        elif unquoted := _RE_UNQUOTED_VALUE.match(value, pos):
+            params.setdefault(name, unquoted[1])
+            pos = unquoted.end()
+
+    return params, pos
 
 
 def _html(string: str, attr: bool) -> str:

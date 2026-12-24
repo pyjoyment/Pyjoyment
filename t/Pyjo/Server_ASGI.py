@@ -135,6 +135,25 @@ with subtest('Addresses'):
         'right addresses',
     )
 
+with subtest('Trusted proxies'):
+    got = []
+
+    def proxied(tx):
+        got.append((tx.remote_address, tx.req.is_secure))
+        hello(tx)
+
+    def trusted(networks, client, *headers):
+        asgi = Pyjo.Server.ASGI.new(reverse_proxy=True, trusted_proxies=networks)
+        asgi.unsubscribe('request')
+        asgi.on('request', lambda asgi, tx: proxied(tx))
+        scope = ASGIClient.http('GET', '/', headers=headers, client=(client, 4242))
+        ASGIClient.run(asgi.to_asgi_app(), *scope)
+        return got.pop()
+
+    headers = (b'x-forwarded-for', b'10.10.10.10'), (b'x-forwarded-proto', b'https')
+    is_deeply_ok(trusted(['127.0.0.0/8'], '127.0.0.1', *headers), ('10.10.10.10', True), 'trusted proxy')
+    is_deeply_ok(trusted(['127.0.0.0/8'], '11.0.0.1', *headers), ('11.0.0.1', False), 'not a trusted proxy')
+
 with subtest('HTTPS and root path'):
     got = {}
 

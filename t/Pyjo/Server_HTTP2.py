@@ -20,6 +20,7 @@ from Pyjo.HTTP2.Frame import (
     FRAME_SIZE_ERROR,
     GOAWAY,
     HEADERS,
+    INTERNAL_ERROR,
     MAX_WINDOW_SIZE,
     NO_ERROR,
     PING,
@@ -228,6 +229,12 @@ def request_trailers(c):
     )
 
 
+@r.get('/length')
+def length(c):
+    c.res.headers.content_length = 5
+    c.write(c.param('body').encode(), lambda c: c.write(b''))
+
+
 @r.post('/bidi', {'stream_request': True})
 async def bidi(c):
     async for chunk in c.req.content:
@@ -396,7 +403,7 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
             headers, received, reset = client.response(id)
             is_deeply_ok(
                 Pyjo.JSON.decode_json(received),
-                {'body': 'Hello', 'trailers': {'x-checksum': 'abc'}, 'header': 'abc', 'te': 'trailers'},
+                {'body': 'Hello', 'trailers': {'x-checksum': 'abc'}, 'header': None, 'te': 'trailers'},
                 f'trailers of a request{" with Content-Length" if length else ""}',
             )
         for id, field in ((11, (':path', '/')), (13, ('connection', 'close')), (15, ('Upper', 'case'))):
@@ -572,8 +579,38 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         client.get(13, path='/slow', end=False)
         client.send(frame(type=WINDOW_UPDATE, stream=13, increment=MAX_WINDOW_SIZE))
         is_ok(client.response(13)[2], FLOW_CONTROL_ERROR, 'window of a stream over 2^31-1')
-        client.get(15)
-        is_ok(client.response(15)[0][':status'], '200', 'the connection goes on')
+        for id, value in ((21, '\xb2'), (23, '+3'), (25, '1_0'), (27, '')):
+            client.request(
+                id, [(':method', 'POST'), (':scheme', 'http'), (':path', '/echo'), ('content-length', value)], body=b'a'
+            )
+            is_ok(client.response(id)[2], PROTOCOL_ERROR, f'Content-Length {value!r}')
+        client.get(29)
+        is_ok(client.response(29)[0][':status'], '200', 'the connection goes on')
+        client.close()
+
+    with subtest('Body does not match Content-Length'):
+        client = Client(port=port)
+        client.get(1, path='/length?body=Hello')
+        is_deeply_ok(client.response(1)[1:], (b'Hello', None), 'right content')
+        client.get(3, path='/length?body=Hello!')
+        is_deeply_ok(client.response(3)[1:], (b'Hello', None), 'never more than announced')
+        client.get(5, path='/length?body=Hell')
+        is_deeply_ok(client.response(5)[1:], (b'Hell', INTERNAL_ERROR), 'stream has been reset')
+        client.get(7)
+        is_ok(client.response(7)[0][':status'], '200', 'the connection goes on')
+        client.close()
+
+    with subtest('Trusted proxies'):
+        daemon.reverse_proxy, daemon.trusted_proxies = True, ['127.0.0.0/8']
+        client = Client(port=port)
+        client.get(1, headers=[('x-forwarded-for', '192.0.2.1')])
+        is_ok(Pyjo.JSON.decode_json(client.response(1)[1])['remote'], '192.0.2.1', 'trusted proxy')
+        daemon.trusted_proxies = ['11.0.0.0/8']
+        client.get(5, headers=[('x-forwarded-for', '10.10.10.10'), ('x-forwarded-proto', 'https')])
+        got = Pyjo.JSON.decode_json(client.response(5)[1])
+        is_ok(got['remote'], '127.0.0.1', 'not a trusted proxy')
+        like_ok(got['url'], r'^http://', 'scheme of the connection')
+        daemon.reverse_proxy, daemon.trusted_proxies = False, []
         client.close()
 
     with subtest('A request that is too large is answered at once'):
