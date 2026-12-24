@@ -891,12 +891,15 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
             return self._not_accepting()._maybe_accepting()
 
         # Connection
+        accepted = id in self._in
         if (connection := self._in.pop(id, None) or self._out.pop(id, None)) is None:
             return
         # Perl closes the client it frees at once, Python later
         if (client := connection.get('client')) is not None:
             client.close()
-        if self._stop and not len(self._in):
+        # Unlike Mojolicious: only an accepted connection, which the graceful stop waits for, as the event loop runs again
+        # after it for the end of a server, whose requests, as the last export of the metrics, would stop it
+        if self._stop and accepted and not len(self._in):
             return self.stop()
         self._maybe_accepting()
         if DEBUG:
