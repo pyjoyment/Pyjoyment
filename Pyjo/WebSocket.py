@@ -69,15 +69,14 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::WebSocket <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/WebSocket.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::WebSocket <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/WebSocket.pm>`_
+of Mojolicious 9.56.
 """
 
-from Pyjo.Util import b64_encode, sha1_bytes, warn, xor_encode
+from Pyjo.Util import b64_encode, sha1_bytes, split_header, warn, xor_encode
 
 import os
 import random
-import re
 import struct
 
 from typing import TYPE_CHECKING
@@ -195,9 +194,15 @@ def challenge(tx: 'Pyjo.Transaction.WebSocket.object') -> bool:
 
     Check WebSocket handshake challenge.
     """
-    # "permessage-deflate" extension
+    # Extensions that have not been requested are not allowed (RFC 6455)
     headers = tx.res.headers
-    if re.search(r'permessage-deflate', headers.sec_websocket_extensions or ''):
+    offers = {offer[0][0] for offer in split_header(tx.req.headers.sec_websocket_extensions or '')}
+    names = [extension[0][0] for extension in split_header(headers.sec_websocket_extensions or '')]
+    if any(name not in offers for name in names):
+        return False
+
+    # "permessage-deflate" extension
+    if 'permessage-deflate' in names:
         tx.compressed = True
 
     return _challenge(tx.req.headers.sec_websocket_key) == headers.sec_websocket_accept

@@ -101,6 +101,9 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
     and implements the following new ones.
     """
 
+    # The messages that a WebSocket has left for the next read, which a server and a user agent call after other events
+    _pending = False
+
     def __init__(
         self,
         *,

@@ -123,8 +123,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Transaction::WebSocket <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Transaction/WebSocket.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Transaction::WebSocket <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Transaction/WebSocket.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.IOLoop
@@ -149,6 +149,9 @@ from typing import Any, Self
 
 
 type Anything = builtins.object
+
+# Maximum number of pong frames waiting to be written
+_MAX_PONGS = 100
 
 
 class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
@@ -220,9 +223,13 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         self._closing = False
         self._heartbeat: _Heartbeat | None = None
         self._inflate: Any = None
-        self._message: bytes | None = None
+        self._inflated = 0
+        self._message: bytearray | None = None
         self._op: int | None = None
+        self._pending = False
         self._pmc = False
+        self._pong: bytes | None = None
+        self._pongs = 0
         self._read = bytearray()
         self._write: bytes | None = None
 
@@ -444,9 +451,17 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         """
         self.emit('frame', frame)
 
-        # Ping/Pong
+        # Control frames are limited to 125 bytes and cannot be fragmented
         op, payload = frame[4], bytes(frame[5])
+        if op >= WS_CLOSE and (not frame[0] or len(payload) > 125):
+            return self.finish(1002)
+
+        # Ping/Pong (only the most recent ping needs a response if the other side can't keep up)
         if op == WS_PING:
+            if self._pongs >= _MAX_PONGS:
+                self._pong = payload
+                return None
+            self._pongs += 1
             return self.send((1, 0, 0, 0, WS_PONG, payload))
         if op == WS_PONG:
             return None
@@ -460,7 +475,9 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         # Append chunk and check message size
         if self._op is None:
             self._op, self._pmc = op, bool(self.compressed and frame[1])
-        self._message = (self._message or b'') + payload
+        if self._message is None:
+            self._message = bytearray()
+        self._message += payload
         max = self.max_websocket_size
         if len(self._message) > max:
             return self.finish(1009)
@@ -470,7 +487,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
             return None
 
         # "permessage-deflate" extension (handshake and RSV1)
-        msg, self._message = self._message, None
+        msg, self._message = bytes(self._message), None
         if self.compressed and self._pmc:
             if self._inflate is None:
                 self._inflate = zlib.decompressobj(-15)
@@ -478,6 +495,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
             if len(self._inflate.unconsumed_tail):
                 return self.finish(1009)
             msg = out
+            self._inflated += len(msg)
 
         if self.has_subscribers('json'):
             self.emit('json', j(msg))
@@ -620,13 +638,19 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
     def _server_read(self, chunk: bytes) -> None:
         self._read += chunk
         max = self.max_websocket_size
-        while frame := Pyjo.WebSocket.parse_frame(self._read, max):
-            if not isinstance(frame, tuple):
-                self.finish(1009)
-                break
-            self.parse_message(frame)
 
-        self.emit('resume')
+        # Limit how long compressed messages can block (server and user agent continue after handling other events)
+        self._inflated, self._pending = 0, False
+        while not self._closing and not self._pending and (frame := Pyjo.WebSocket.parse_frame(self._read, max)):
+            if isinstance(frame, tuple):
+                self.parse_message(frame)
+            else:
+                self.finish(1009)
+            self._pending = self._inflated > max
+
+        # Ignore everything after we have sent a close frame
+        if self._closing:
+            self._message, self._read = None, bytearray()
 
     def server_write(self) -> bytes:
         """::
@@ -638,8 +662,13 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         """
         if self._write is None:
             self._write = b''
-        if not len(self._write) and self.has_subscribers('drain'):
-            self._in_context(self.emit, 'drain')
+        if not len(self._write):
+            pong, self._pong = self._pong, None
+            self._pongs = 0
+            if pong is not None and not self._closing:
+                self._write = Pyjo.WebSocket.build_frame(self.masked, 1, 0, 0, 0, WS_PONG, pong)
+            if self.has_subscribers('drain'):
+                self._in_context(self.emit, 'drain')
         if not len(self._write or b'') and self._closing:
             self.completed()
         write, self._write = self._write or b'', None

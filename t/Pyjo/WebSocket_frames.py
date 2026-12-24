@@ -3,6 +3,7 @@ import Pyjo.Transaction.WebSocket
 from Pyjo.Test import *
 from Pyjo.WebSocket import WS_BINARY, WS_CLOSE, WS_CONTINUATION, WS_PING, WS_PONG, WS_TEXT, build_frame, parse_frame
 
+import struct
 import zlib
 
 
@@ -265,6 +266,59 @@ with subtest('Compressed binary message'):
     isnt_ok(frame[5], frame2[5], 'different payload')
     is_ok(frame2[5], uncompressed.build_message({'binary': b'just works'})[5], 'same payload')
 
+with subtest('Message size limit'):
+    with subtest('Frame too large'):
+        tx = Pyjo.Transaction.WebSocket.new(max_websocket_size=5)
+        tx.server_read(build_frame(0, 1, 0, 0, 0, WS_TEXT, b'too large'))
+        tx.server_read(b'x' * 1000)
+        is_ok(tx.server_write(), build_frame(0, 1, 0, 0, 0, WS_CLOSE, struct.pack('>H', 1009)), 'one close frame')
+
+    with subtest('Fragmented message too large'):
+        tx = Pyjo.Transaction.WebSocket.new(max_websocket_size=5)
+        tx.server_read(build_frame(0, 0, 0, 0, 0, WS_TEXT, b'test') * 3)
+        is_ok(tx.server_write(), build_frame(0, 1, 0, 0, 0, WS_CLOSE, struct.pack('>H', 1009)), 'one close frame')
+
+with subtest('Frames after close frame'):
+    tx = Pyjo.Transaction.WebSocket.new()
+    messages = []
+    tx.on('message', lambda tx, msg: messages.append(msg))
+    close = build_frame(0, 1, 0, 0, 0, WS_CLOSE, struct.pack('>H', 1000))
+    tx.server_read(
+        build_frame(0, 1, 0, 0, 0, WS_TEXT, b'one') + close * 3 + build_frame(0, 1, 0, 0, 0, WS_TEXT, b'two')
+    )
+    tx.server_read(build_frame(0, 1, 0, 0, 0, WS_TEXT, b'three'))
+    is_deeply_ok(messages, ['one'], 'right messages')
+    is_ok(tx.server_write(), close, 'one close frame')
+
+with subtest('Too many pings'):
+    tx = Pyjo.Transaction.WebSocket.new()
+    drain = []
+    tx.on('drain', lambda tx: drain.append(1))
+    for i in range(1, 151):
+        tx.server_read(build_frame(0, 1, 0, 0, 0, WS_PING, str(i).encode()))
+    expected = b''.join(build_frame(0, 1, 0, 0, 0, WS_PONG, str(i).encode()) for i in range(1, 101))
+    is_ok(tx.server_write(), expected, 'limited number of pongs')
+    is_ok(len(drain), 0, 'not drained yet')
+    is_ok(tx.server_write(), build_frame(0, 1, 0, 0, 0, WS_PONG, b'150'), 'pong for most recent ping')
+    is_ok(len(drain), 1, 'drained once')
+    is_ok(tx.server_write(), b'', 'nothing to write')
+    tx.server_read(build_frame(0, 1, 0, 0, 0, WS_PING, b'151'))
+    is_ok(tx.server_write(), build_frame(0, 1, 0, 0, 0, WS_PONG, b'151'), 'pong for new ping')
+
+    for i in range(1, 151):
+        tx.server_read(build_frame(0, 1, 0, 0, 0, WS_PING, str(i).encode()))
+    tx.finish()
+    like_ok(tx.server_write(), rb'(?s)\x88\x00\Z', 'close frame after pongs')
+    is_ok(tx.server_write(), b'', 'no pong after close frame')
+    ok(tx.is_finished, 'transaction is finished')
+
+# Not in Mojolicious: control frames that are fragmented or too large, which the tests of Mojo have only with a server
+with subtest('Invalid control frames'):
+    for frame in ((0, 0, 0, 0, WS_PING, b'x'), (1, 0, 0, 0, WS_PONG, b'x' * 126), (1, 0, 0, 0, WS_CLOSE, b'x' * 126)):
+        tx = Pyjo.Transaction.WebSocket.new()
+        tx.server_read(build_frame(0, *frame))
+        is_ok(tx.server_write(), build_frame(0, 1, 0, 0, 0, WS_CLOSE, struct.pack('>H', 1002)), 'close frame')
+
 with subtest('Compressed fragmented message'):
     fragmented_compressed = Pyjo.Transaction.WebSocket.new(**{'compressed': True})
     text = None
@@ -282,6 +336,23 @@ with subtest('Compressed fragmented message'):
     ok(not text, 'message event has not been emitted yet')
     fragmented_compressed.parse_message([1, 0, 0, 0, WS_CONTINUATION, compressed_payload[6:]])
     is_ok(text, 'just works', 'decoded correctly')
+
+with subtest('Many compressed messages in one read'):
+    ws = Pyjo.Transaction.WebSocket.new(compressed=True, max_websocket_size=1000)
+    got = []
+    ws.on('message', lambda ws, msg: got.append(len(msg)))
+    frames = b''.join(build_frame(1, *ws.build_message({'text': b'a' * i})) for i in range(401, 411))
+
+    ws.server_read(frames + frames[:5])
+    is_deeply_ok(got, [401, 402, 403], 'first messages')
+    for _ in range(3):
+        ws.server_read(b'')
+    is_deeply_ok(got, list(range(401, 411)), 'all messages in the right order')
+    ws.server_read(frames[5:])
+    is_deeply_ok(got[10:13], [401, 402, 403], 'incomplete frame has been preserved')
+
+    ws.finish().server_read(b'')
+    is_ok(len(got), 13, 'no more messages after close frame')
 
 with subtest('Compressed messages are independently decodable per message'):
     tx = Pyjo.Transaction.WebSocket.new(**{'compressed': True})
