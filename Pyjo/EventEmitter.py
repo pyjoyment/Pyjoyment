@@ -81,8 +81,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::EventEmitter <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/EventEmitter.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::EventEmitter <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/EventEmitter.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Base
@@ -146,12 +146,10 @@ class Pyjo_EventEmitter(Pyjo.Base.object):
 
         Emit event.
         """
-        # Unlike Mojolicious: an empty list of subscribers, as subscribers() leaves it, is no subscriber, and Mojo
-        # swallows an unhandled error then
         if s := self._events.get(name):
             if DEBUG:
                 warn(f'-- Emit {name} in {_name(type(self))} ({len(s)})')
-            for cb in s:
+            for cb in list(s):
                 try:
                     res = cb(self, *args)
                 except TypeError as e:
@@ -203,7 +201,6 @@ class Pyjo_EventEmitter(Pyjo.Base.object):
 
         Check if event has subscribers.
         """
-        # Unlike Mojolicious: an empty list of subscribers is no subscriber
         return bool(self._events.get(name))
 
     @overload
@@ -397,7 +394,13 @@ class _Once:
         self.cb, self.emitter, self.event = cb, emitter, event
 
     def __call__(self, *args: Any) -> Any:
-        self.emitter.unsubscribe(self.event, self)
+        # One-time events are usually first in line, and removing them has to be fast if there are many
+        s = self.emitter._events.get(self.event)  # pyright: ignore[reportPrivateUsage]
+        if s and len(s) > 1 and s[0] is self:
+            del s[0]
+        else:
+            self.emitter.unsubscribe(self.event, self)
+
         return self.cb(*args)
 
 

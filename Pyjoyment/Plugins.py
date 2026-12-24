@@ -89,8 +89,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Plugins <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Plugins.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojolicious::Plugins <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Plugins.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.EventEmitter
@@ -160,7 +160,7 @@ class Pyjoyment_Plugins(Pyjo.EventEmitter.object):
 
         Emit events as hooks.
         """
-        for cb in self.subscribers(name):
+        for cb in list(self.subscribers(name)):
             _returned(cb(*args), subscriber=True)
         return self
 
