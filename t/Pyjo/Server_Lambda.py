@@ -238,6 +238,8 @@ with subtest('Trusted proxies'):
     headers = {'X-Forwarded-For': '10.10.10.10'}
     is_deeply_ok(proxied(['192.0.2.0/24'], headers), ('10.10.10.10', None), 'trusted proxy')
     is_deeply_ok(proxied(['127.0.0.0/8'], headers), ('192.0.2.1', None), 'not a trusted proxy')
+    headers = {'x_forwarded_for': '10.10.10.10', 'user_agent': 'Bender'}
+    is_deeply_ok(proxied(['192.0.2.0/24'], headers), ('192.0.2.1', None), 'names with underscores')
 
 with subtest('Application Load Balancer'):
     res = handler(alb(path='/cookies'), None)

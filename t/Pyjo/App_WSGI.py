@@ -84,6 +84,12 @@ with subtest('Environment'):
     with Pyjo.App.WSGI.new(app=echo) as app:
         t = Pyjo.Test.Pyjo.new(app)
 
+        # A name with an underscore, which the environment does not tell from one with a dash
+        t.get_ok('/', {'X-Forwarded-For': '192.0.2.1', 'X_Forwarded_For': '10.10.10.10', 'X_Bar': 'baz'}).status_is(200)
+        env = t.tx.res.json()
+        is_ok(env['HTTP_X_FORWARDED_FOR'], '192.0.2.1', 'right header')
+        ok('HTTP_X_BAR' not in env, 'no header with an underscore')
+
         t.get_ok('/foo/bar?a=1&b=%20', {'X-Foo': 'bar'}).status_is(200)
         env = t.tx.res.json()
         is_ok(env['REQUEST_METHOD'], 'GET', 'right method')

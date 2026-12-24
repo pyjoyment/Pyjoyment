@@ -153,6 +153,8 @@ with subtest('Trusted proxies'):
     headers = (b'x-forwarded-for', b'10.10.10.10'), (b'x-forwarded-proto', b'https')
     is_deeply_ok(trusted(['127.0.0.0/8'], '127.0.0.1', *headers), ('10.10.10.10', True), 'trusted proxy')
     is_deeply_ok(trusted(['127.0.0.0/8'], '11.0.0.1', *headers), ('11.0.0.1', False), 'not a trusted proxy')
+    headers = (b'x_forwarded_for', b'10.10.10.10'), (b'x_forwarded_proto', b'https')
+    is_deeply_ok(trusted(['127.0.0.0/8'], '127.0.0.1', *headers), ('127.0.0.1', False), 'names with underscores')
 
 with subtest('HTTPS and root path'):
     got = {}

@@ -808,8 +808,12 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if authority := pseudo.get(':authority'):
             env['HTTP_HOST'] = authority
 
-        # The crumbs of a cookie, which HTTP/2 lets a client send apart, are one header again
+        # The crumbs of a cookie, which HTTP/2 lets a client send apart, are one header again. A name with an underscore
+        # is left out, as nginx does, since it would be the one with a dash, as x_forwarded_for that a client sends
+        # through a proxy that sets X-Forwarded-For
         for name, values in headers.items():
+            if '_' in name:
+                continue
             key = 'HTTP_' + name.upper().replace('-', '_')
             env.setdefault(key, ('; ' if name == 'cookie' else ', ').join(values))
         if 'HTTP_CONTENT_LENGTH' in env:

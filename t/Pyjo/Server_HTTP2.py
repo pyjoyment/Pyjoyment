@@ -603,8 +603,10 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
     with subtest('Trusted proxies'):
         daemon.reverse_proxy, daemon.trusted_proxies = True, ['127.0.0.0/8']
         client = Client(port=port)
-        client.get(1, headers=[('x-forwarded-for', '192.0.2.1')])
-        is_ok(Pyjo.JSON.decode_json(client.response(1)[1])['remote'], '192.0.2.1', 'trusted proxy')
+        client.get(1, headers=[('x_forwarded_for', '10.10.10.10'), ('x-forwarded-for', '192.0.2.1')])
+        is_ok(Pyjo.JSON.decode_json(client.response(1)[1])['remote'], '192.0.2.1', 'not the name with underscores')
+        client.get(3, headers=[('x_forwarded_for', '10.10.10.10')])
+        is_ok(Pyjo.JSON.decode_json(client.response(3)[1])['remote'], '127.0.0.1', 'no header')
         daemon.trusted_proxies = ['11.0.0.0/8']
         client.get(5, headers=[('x-forwarded-for', '10.10.10.10'), ('x-forwarded-proto', 'https')])
         got = Pyjo.JSON.decode_json(client.response(5)[1])

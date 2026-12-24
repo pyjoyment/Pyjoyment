@@ -432,6 +432,9 @@ class _Request:
         if self.https:
             env['HTTPS'] = 'on'
         for name, value in self.pairs:
+            # Not a name with an underscore, as nginx does, since it would be the one with a dash
+            if '_' in name:
+                continue
             key = 'HTTP_' + name.upper().replace('-', '_')
 
             # The body is whole, without the chunked framing
