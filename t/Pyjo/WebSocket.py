@@ -4,12 +4,13 @@ import Pyjo.Transaction.WebSocket
 
 from Pyjo.String.Unicode import u
 from Pyjo.Test import *
-from Pyjo.WebSocket import build_frame
+from Pyjo.WebSocket import build_frame, challenge
 from Pyjoyment.Lite import app, get, websocket
 
 import contextlib
 import os
 import re
+import socket
 import time
 
 
@@ -130,6 +131,47 @@ def double_echo(c):
         c.send(msg, lambda c: c.send(msg))
 
 
+large = {'messages': [], 'finished': 0}
+
+
+@websocket('/large')
+def large_(c):
+    c.tx.with_compression()
+    c.on('message', lambda c, msg: large['messages'].append(msg[:3]))
+
+    @c.on('finish')
+    def finish(c, *args):
+        large['finished'] += 1
+
+
+@get('/large_progress')
+def large_progress(c):
+    c.render(text=str(len(large['messages'])))
+
+
+@websocket('/large_send')
+def large_send(c):
+    c.tx.with_compression()
+
+    @c.on('message')
+    def message(c, msg):
+        for i in range(100, 300):
+            c.send(str(i) + 'a' * 200000)
+        c.finish()
+
+
+successive = {}
+
+
+@websocket('/successive')
+def successive_(c):
+    @c.on('message')
+    def message(c, msg):
+        for _ in range(3):
+            c.send(msg)
+        successive['server'] = len(Pyjo.IOLoop.stream(c.tx.connection).subscribers('drain'))
+
+
 @websocket('/trim')
 def trim(c):
     c.on('message', lambda c, msg: c.send(u(msg).trim()))
@@ -157,6 +199,21 @@ def timeout(c):
     @c.inactivity_timeout(0.25).on('finish')
     def finish(c, *args):
         c.stash()['finished'] = c.stash().get('finished', 0) + 1
+
+
+flooded = {'frames': 0, 'waiting': 0}
+
+
+@websocket('/flood')
+def flood(c):
+    stream = Pyjo.IOLoop.stream(c.tx.connection)
+    stream.high_water_mark = 16384
+    stream.handle.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+
+    @c.on('frame')
+    def frame(c, frame):
+        flooded['frames'] += 1
+        flooded['waiting'] = max(flooded['waiting'], stream.bytes_waiting)
 
 
 # Not in Mojolicious: a handshake whose response waits, as an ASGI application waits for its websocket.accept
@@ -360,7 +417,7 @@ with subtest('Client-side drain callback'):
 
     Pyjo.IOLoop.start()
     is_ok(got['result'], 'hi!there!', 'right result')
-    is_ok(got['drain'], 1, 'no leaking subscribers')
+    is_ok(got['drain'], 0, 'no leaking subscribers')
 
 with subtest('Server-side drain callback'):
     got = {'result': '', 'counter': 0}
@@ -380,6 +437,28 @@ with subtest('Server-side drain callback'):
 
     Pyjo.IOLoop.start()
     is_ok(got['result'], 'hi!hi!', 'right result')
+
+with subtest('Successive messages share one drain callback'):
+    got = {'result': ''}
+
+    @ua.websocket('/successive')
+    def successive_client(ua, tx):
+        tx.on('finish', lambda *args: Pyjo.IOLoop.stop())
+
+        @tx.on('message')
+        def message(tx, msg):
+            got['result'] += msg
+            if len(got['result']) == 9:
+                tx.finish()
+
+        for i in range(1, 4):
+            tx.send(str(i))
+        got['drain'] = len(Pyjo.IOLoop.stream(tx.connection).subscribers('drain'))
+
+    Pyjo.IOLoop.start()
+    is_ok(got['result'], '111222333', 'right result')
+    is_ok(got['drain'], 1, 'one client-side callback')
+    is_ok(successive['server'], 1, 'one server-side callback')
 
 with subtest('Sending objects'):
     got = {}
@@ -537,6 +616,84 @@ with subtest('Frame sent together with handshake'):
     like_ok(got['buffer'], rb'(?s)101 Switching Protocols.*test1test2ws:', 'right response')
     is_ok(got['stash']['finished'], 1, 'finish event has been emitted once')
 
+with subtest('Many large compressed messages at once'):
+    extensions = {'Sec-WebSocket-Extensions': 'permessage-deflate'}
+
+    with subtest('Server'):
+        ws = Pyjo.Transaction.WebSocket.new(compressed=True)
+        frames = b''.join(
+            build_frame(1, *ws.build_message({'text': str(i).encode() + b'a' * 200000})) for i in range(100, 500)
+        )
+        got = {}
+
+        @Pyjo.IOLoop.client(address='127.0.0.1', port=ua.server.nb_url().port)
+        def large_client(loop, err, stream):
+            @stream.on('read')
+            def read(stream, chunk):
+                stream.write(frames, lambda stream: stream.close())
+                ua.get('/large_progress', lambda ua, tx: got.update(progress=int(tx.res.body)))
+
+            stream.write(
+                b'GET /large HTTP/1.1\x0d\x0a'
+                b'Connection: Upgrade\x0d\x0a'
+                b'Upgrade: websocket\x0d\x0a'
+                b'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\x0d\x0a'
+                b'Sec-WebSocket-Extensions: permessage-deflate\x0d\x0a'
+                b'Sec-WebSocket-Version: 13\x0d\x0a\x0d\x0a'
+            )
+
+        while not large['finished'] or 'progress' not in got:
+            Pyjo.IOLoop.one_tick()
+        is_deeply_ok(large['messages'], [str(i) for i in range(100, 500)], 'all messages in the right order')
+        ok(got['progress'] < 400, 'other requests are handled between messages')
+        is_ok(large['finished'], 1, 'finish event has been emitted once')
+
+    with subtest('User agent'):
+        got = {'messages': []}
+
+        @ua.websocket('/large_send', extensions)
+        def large_ua(ua, tx):
+            @tx.on('message')
+            def message(tx, msg):
+                got['messages'].append(msg[:3])
+                Pyjo.IOLoop.timer(0, lambda loop: got.setdefault('progress', len(got['messages'])))
+
+            @tx.on('finish')
+            def finish(tx, code, reason):
+                got['code'] = code
+                Pyjo.IOLoop.stop()
+
+            tx.send('start')
+
+        Pyjo.IOLoop.start()
+        is_deeply_ok(got['messages'], [str(i) for i in range(100, 300)], 'all messages in the right order')
+        ok(got['progress'] < 10, 'event loop is not blocked')
+        is_ok(got['code'], 1005, 'right status')
+
+    with subtest('Connection closed between messages'):
+        got = {'num': 0, 'finished': 0}
+
+        @ua.websocket('/large_send', extensions)
+        def large_closed(ua, tx):
+            @tx.on('message')
+            def message(tx, msg):
+                got['num'] += 1
+                if got['num'] == 3:
+                    Pyjo.IOLoop.remove(tx.connection)
+
+            @tx.on('finish')
+            def finish(tx, *args):
+                got['finished'] += 1
+
+            tx.send('start')
+
+        while not got['finished']:
+            Pyjo.IOLoop.one_tick()
+        Pyjo.IOLoop.timer(0.1, lambda loop: Pyjo.IOLoop.stop())
+        Pyjo.IOLoop.start()
+        ok(got['num'] < 10, 'no more messages')
+        is_ok(got['finished'], 1, 'finish event has been emitted once')
+
 with subtest('Ping/pong'):
     got = {}
 
@@ -555,6 +712,70 @@ with subtest('Ping/pong'):
     Pyjo.IOLoop.start()
     # Unlike Mojolicious: the payload of a frame is bytes
     is_ok(got['pong'], b'test', 'received pong with payload')
+
+with subtest('Ping with payload that is too large'):
+    got = {}
+
+    @ua.websocket('/echo')
+    def large_ping(ua, tx):
+        tx.on('frame', lambda tx, frame: got.update(pong=1) if frame[4] == 10 else None)
+
+        @tx.on('finish')
+        def finish(tx, code, reason):
+            got['code'] = code
+            Pyjo.IOLoop.stop()
+
+        tx.send([1, 0, 0, 0, 9, b'x' * 126])
+
+    Pyjo.IOLoop.start()
+    is_ok(got['code'], 1002, 'right status')
+    ok('pong' not in got, 'no pong received')
+
+with subtest('Ping flood without reading pongs'):
+    ping_frame = build_frame(1, 1, 0, 0, 0, 9, b'x' * 125)
+
+    @Pyjo.IOLoop.client(address='127.0.0.1', port=ua.server.nb_url().port)
+    def flood_client(loop, err, stream):
+        stream.stop()
+        stream.handle.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        stream.write(
+            b'GET /flood HTTP/1.1\x0d\x0a'
+            b'Connection: Upgrade\x0d\x0a'
+            b'Upgrade: websocket\x0d\x0a'
+            b'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\x0d\x0a'
+            b'Sec-WebSocket-Version: 13\x0d\x0a\x0d\x0a'
+        )
+        stream.write(ping_frame * 80000)
+
+        def stop(loop):
+            stream.close()
+            Pyjo.IOLoop.stop()
+
+        Pyjo.IOLoop.timer(1, stop)
+
+    Pyjo.IOLoop.start()
+    ok(flooded['frames'] > 0, 'frames have been received')
+    ok(flooded['waiting'] < 1048576, 'pong responses do not pile up')
+
+# Not in Mojolicious: the extensions of the challenge, which the tests of Mojo do not have
+with subtest('Extensions that have not been requested'):
+    for offered, given, valid in (
+        (None, 'permessage-deflate', False),
+        ('permessage-deflate', 'permessage-deflate', True),
+        ('permessage-deflate; client_max_window_bits', 'permessage-deflate; server_no_context_takeover', True),
+        ('permessage-deflate', 'x-permessage-deflate', False),
+        ('permessage-deflate', 'permessage-deflate, x-other', False),
+        ('permessage-deflate', None, True),
+    ):
+        ws = Pyjo.Transaction.WebSocket.new()
+        ws.req.headers.sec_websocket_key = 'dGhlIHNhbXBsZSBub25jZQ=='
+        ws.res.headers.sec_websocket_accept = 's3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+        if offered is not None:
+            ws.req.headers.sec_websocket_extensions = offered
+        if given is not None:
+            ws.res.headers.sec_websocket_extensions = given
+        is_ok(challenge(ws), valid, f'{given} for {offered}')
+        is_ok(bool(ws.compressed), valid and given is not None, 'compressed')
 
 # Not in Mojolicious: the times of a WebSocket, next to the ones of its handshake
 with subtest('Times'):

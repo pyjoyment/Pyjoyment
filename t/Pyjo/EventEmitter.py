@@ -133,6 +133,25 @@ with subtest('Nested one-time events'):
     e.emit('one_time')
     is_ok(once, 1, 'event was not emitted again')
 
+with subtest('Mixed one-time events'):
+    e = Pyjo.EventEmitter.new()
+    order = []
+
+    @e.once('foo')
+    def first(e):
+        order.append(1)
+        e.once('foo', lambda e: order.append(5))
+
+    e.once('foo', lambda e: order.append(2))
+    e.on('foo', lambda e: order.append(3))
+    e.once('foo', lambda e: order.append(4))
+    e.emit('foo')
+    is_deeply_ok(order, [1, 2, 3, 4], 'right order')
+    is_ok(len(e.subscribers('foo')), 2, 'two subscribers')
+    e.emit('foo')
+    is_deeply_ok(order, [1, 2, 3, 4, 3, 5], 'right order')
+    is_ok(len(e.subscribers('foo')), 1, 'one subscriber')
+
 with subtest('One-time event used directly'):
     e = Pyjo.EventEmitter.new()
     ok(not e.has_subscribers('foo'), 'no subscribers')
@@ -167,6 +186,24 @@ with subtest('Unsubscribe'):
     e.emit('foo')
     is_ok(counter, 5, 'event was not emitted again')
 
+with subtest('Subscribe while emitting'):
+    e = Pyjo.EventEmitter.new()
+    buffer = ''
+
+    def append_cb(string):
+        global buffer
+        buffer += string
+
+    def late(e):
+        append_cb('two')
+
+    e.on('foo', lambda e: e.on('foo', late) and None)
+    e.on('foo', lambda e: append_cb('one'))
+    e.emit('foo')
+    is_ok(buffer, 'one', 'new subscriber was not called')
+    e.emit('foo')
+    is_ok(buffer, 'oneonetwo', 'new subscriber was called')
+
 with subtest('Manipulate events'):
     e = Pyjo.EventEmitter.new()
     buffer = ''
@@ -183,6 +220,16 @@ with subtest('Manipulate events'):
     e.subscribers('foo').reverse()
     e.emit('foo')
     is_ok(buffer, 'onetwothreethreetwoone', 'right result')
+
+with subtest('Empty list of subscribers'):
+    e = Pyjo.EventEmitter.new()
+    is_ok(len(e.subscribers('foo')), 0, 'empty list of subscribers')
+    ok(not e.has_subscribers('foo'), 'no subscribers after asking')
+    e.on('error', lambda *args: None)
+    e.subscribers('error').pop(0)
+    ok(not e.has_subscribers('error'), 'no subscribers after removing the last one')
+    err = eval_(lambda: e.emit('error', 'works'))
+    like_ok(str(err), r'^Pyjo\.EventEmitter\..*: works', 'unhandled error dies')
 
 with subtest('Pass by reference and assignment to $_'):
     e = Pyjo.EventEmitter.new()

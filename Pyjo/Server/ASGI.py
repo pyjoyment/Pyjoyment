@@ -335,8 +335,10 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
             # Write messages as they are sent, and read them as they arrive
             writer = _Writer(ws, send)
 
+            # Everything after a close frame that has been sent is ignored, as server_read does
             def parse(op: int, payload: bytes) -> None:
-                ws._in_context(ws.parse_message, (1, 0, 0, 0, op, payload))  # pyright: ignore[reportPrivateUsage]
+                if not ws._closing:  # pyright: ignore[reportPrivateUsage]
+                    ws._in_context(ws.parse_message, (1, 0, 0, 0, op, payload))  # pyright: ignore[reportPrivateUsage]
 
             while not writer.closed:
                 message = await receive()

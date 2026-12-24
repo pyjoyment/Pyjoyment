@@ -1315,8 +1315,9 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             new.on('resume', resume)
             c['tx'] = new
             c['cb'](self, new)
-            new.client_read(old.res.content.leftovers())
-            return None
+            if not c.get('draining'):
+                self._write(id)
+            return self._read(id, old.res.content.leftovers())
 
         # CONNECT requests always have a follow-up request
         if old.req.method.upper() != 'CONNECT':
@@ -1325,6 +1326,11 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             res.error = {'message': res.message, 'code': res.code}
         if not self._redirect(c, old):
             c['cb'](self, old)
+
+    def _drain(self, id: str) -> None:
+        if (c := self._connections.get(id)) is not None:
+            c.pop('draining', None)
+            self._write(id)
 
     # Not in Mojolicious: a method for a connection in the context of contextvars of its request, as the reactor calls it in
     # the one of the request that has opened the connection
@@ -1406,7 +1412,22 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             warn(term_escape(f'-- Client <<< Server ({_url(tx)})\n{chunk.decode("latin-1")}\n'))
         tx.client_read(chunk)
         if tx.is_finished:
-            self._finish(id)
+            return self._finish(id)
+
+        # Stop reading until there are no more pending WebSocket messages
+        if not tx._pending or (c := self._connections.get(id)) is None or 'stopped' in c:
+            return
+        loop = c['ioloop']
+        if (stream := loop.stream(id)) is None:
+            return
+        c['stopped'] = not stream._paused
+        stream.stop()
+        ref = weakref.ref(self)
+
+        def resume(loop: Any) -> None:
+            _call(ref, '_resume', id)
+
+        loop.timer(0, resume)
 
     def _redirect(self, c: dict[str, Any], old: Pyjo.Transaction.HTTP.object) -> str | None:
         if (new := self.transactor.redirect(old)) is None:
@@ -1421,6 +1442,14 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             return
         self._dequeue(loop, id)
         loop.remove(id)
+
+    def _resume(self, id: str) -> None:
+        if (c := self._connections.get(id)) is None:
+            return
+        if c.pop('stopped', False) and (stream := c['ioloop'].stream(id)) is not None:
+            stream.start()
+        if (tx := c.get('tx')) is not None and tx._pending:
+            self._read(id, b'')
 
     def _reuse(self, id: str, close: bool) -> None:
         # Connection close
@@ -1498,9 +1527,15 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             ref = weakref.ref(self)
 
             def written(stream: Pyjo.IOLoop.Stream.object) -> None:
-                _call(ref, '_write', id)
+                _call(ref, '_drain', id)
 
-            c['ioloop'].stream(id).write(chunk, written)
+            # One drain callback at a time is enough
+            stream = c['ioloop'].stream(id)
+            if c.get('draining'):
+                stream.write(chunk)
+                return
+            c['draining'] = True
+            stream.write(chunk, written)
         finally:
             c['writing'] = writing
 

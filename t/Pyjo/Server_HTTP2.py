@@ -39,6 +39,7 @@ from Pyjo.Test import *
 from Pyjo.WebSocket import WS_CLOSE, WS_PING, WS_TEXT, build_frame, parse_frame
 
 import os
+import socket
 import struct
 import tempfile
 import time
@@ -1045,6 +1046,39 @@ with subtest('WebSocket with the extended CONNECT of RFC 8441'):
         client.send(frame(type=RST_STREAM, stream=23, error=CANCEL))
 
         ok(not client.closed, 'connection not closed')
+        client.close()
+
+with subtest('Ping flood of a WebSocket without reading pongs'):
+    flooded = {'frames': 0, 'waiting': 0}
+
+    @r.websocket('/ws/flood')
+    def ws_flood(c):
+        stream = Pyjo.IOLoop.stream(c.tx.connection)
+        stream.high_water_mark = 16384
+        stream.handle.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+
+        @c.on('frame')
+        def ws_frame(c, frame):
+            flooded['frames'] += 1
+            flooded['waiting'] = max(flooded['waiting'], stream.bytes_waiting)
+
+    with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
+        port = daemon.start().ports()[0]
+        client = Client(port=port)
+        client.send(frame(type=SETTINGS, settings=[(SETTINGS_INITIAL_WINDOW_SIZE, MAX_WINDOW_SIZE)]))
+        client.send(frame(type=WINDOW_UPDATE, increment=MAX_WINDOW_SIZE - 65535))
+        connect(client, 1, '/ws/flood')
+        client.wait(lambda: 1 in client.headers)
+
+        # The client does not read any more, not even the WINDOW_UPDATE frames, whose windows it takes for granted
+        client.stream.stop()
+        client.stream.handle.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        ping = message(op=WS_PING, payload=b'x' * 125)
+        for _ in range(160):
+            client.send(frame(type=DATA, stream=1, data=ping * 120))
+        client.wait(lambda: flooded['frames'] >= 160 * 120, timeout=2)
+        ok(flooded['frames'] > 0, 'frames have been received')
+        ok(flooded['waiting'] < 262144, f'pong responses do not pile up ({flooded["waiting"]})')
         client.close()
 
 with subtest('UNIX domain socket'):

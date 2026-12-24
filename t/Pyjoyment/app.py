@@ -245,6 +245,15 @@ t.app.plugins.emit_hook('custom_hook', 1)
 is_ok(custom, 1, 'hook has been emitted')
 t.app.plugins.emit_hook_reverse('custom_hook', 2)
 is_ok(custom, 3, 'hook has been emitted again')
+
+# Not in Mojolicious: a hook that a hook adds, which is called the next time
+late = []
+t.app.hook('custom_late', lambda: t.app.hook('custom_late', lambda: late.append(1)) and None)
+t.app.plugins.emit_hook('custom_late')
+is_deeply_ok(late, [], 'new hook was not called')
+t.app.plugins.emit_hook('custom_late')
+is_deeply_ok(late, [1], 'new hook was called')
+
 t.app.hook('custom_chain', lambda next, *args: next() * 2)
 t.app.hook('custom_chain', lambda next, *args: args[-1])
 is_ok(t.app.plugins.emit_chain('custom_chain', 4), 8, 'hook has been emitted')

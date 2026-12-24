@@ -177,6 +177,9 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         # The flow control: what the server lets the client send, and what the client lets the server send
         self._send_window = _WINDOW
         self._recv_window = _CONNECTION_WINDOW
+
+        # What the frames of a chunk have inflated, of each stream with a WebSocket
+        self._inflated: dict[int, int] = {}
         self._initial_window = _WINDOW
         self._max_frame_size = Pyjo.HTTP2.Frame.MIN_FRAME_SIZE
 
@@ -253,6 +256,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         """
         buffer = self._buffer
         buffer += chunk
+        self._inflated = {}
         updates = 0
         windows = bytearray()
         while not self._closing:
@@ -356,18 +360,13 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
             self._reset(stream, FLOW_CONTROL_ERROR)
             self._done(stream)
             return b''
-        ws: Pyjo.Transaction.WebSocket.object = stream['tx']
-        if frame.data:
-            ws.client_read(frame.data)
         if frame.end_stream:
             stream['ended_remote'] = True
-        if stream.get('ended'):
+        self._read_websocket(stream, frame.data)
+        if stream.get('ended') or not frame.length or stream.get('ended_remote') or self._closing:
             return b''
-        if ws.is_finished or stream.get('ended_remote'):
-            self._write(stream)
-            self._done(stream)
-            return b''
-        if not frame.length or self._closing:
+        if stream.get('reading'):
+            stream['withheld'] = stream.get('withheld', 0) + frame.length
             return b''
         stream['recv_window'] += frame.length
         return Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=frame.stream, increment=frame.length).to_bytes()
@@ -799,6 +798,38 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         ws._in_context(stream['cb'], ua, ws)  # pyright: ignore[reportPrivateUsage]
         self._write(stream)
 
+    # The messages of a WebSocket, whose rest waits for other events, as in Pyjo.UserAgent, and with it the window of the
+    # stream and its end. The limit is the one of all the frames of a chunk, as each message comes in a frame of its own.
+    def _read_websocket(self, stream: dict[str, Any], data: bytes) -> None:
+        ws: Pyjo.Transaction.WebSocket.object = stream['tx']
+        if stream.get('reading'):
+            ws._read += data  # pyright: ignore[reportPrivateUsage]
+            return
+        ws.client_read(data)
+        if stream.get('ended'):
+            return
+        inflated = self._inflated[stream['id']] = self._inflated.get(stream['id'], 0) + ws._inflated  # pyright: ignore[reportPrivateUsage]
+        if not ws._pending and inflated <= ws.max_websocket_size:  # pyright: ignore[reportPrivateUsage]
+            if ws.is_finished or stream.get('ended_remote'):
+                self._write(stream)
+                self._done(stream)
+            elif (withheld := stream.pop('withheld', 0)) and not self._closing:
+                stream['recv_window'] += withheld
+                self._send(Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=withheld).to_bytes())
+            return
+        if (loop := self._loop()) is None:
+            return
+        stream['reading'] = True
+        ref = weakref.ref(self)
+
+        def read(loop: Any) -> None:
+            if (this := ref()) is not None and not stream.get('ended'):
+                stream['reading'] = False
+                this._inflated = {}
+                this._read_websocket(stream, b'')
+
+        loop.timer(0, read)
+
     # The frames of a WebSocket, as much as the windows let through, and the end of its side once it has finished
     def _write_websocket(self, stream: dict[str, Any]) -> None:
         ws: Pyjo.Transaction.WebSocket.object = stream['tx']
@@ -823,10 +854,14 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
             return self._send(frames)
 
         # The next frames once these are written, which the drain event of the WebSocket waits for, and the end of its
-        # side after its close frame
+        # side after its close frame, with one drain callback at a time
+        if stream.get('draining'):
+            return self._send(frames)
+        stream['draining'] = True
         ref = weakref.ref(self)
 
         def written(handle: Any) -> None:
+            stream['draining'] = False
             if (this := ref()) is not None:
                 this._write(stream)
 

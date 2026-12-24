@@ -893,7 +893,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
                         c['paused'] = True
                         stream.stop()
                     elif c.pop('paused', False):
-                        stream.start()
+                        this._start_reading(c, stream)
 
                 tx.req.content.on('backpressure', backpressure)
 
@@ -948,6 +948,17 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             ws.closed()
         self._connections.pop(id, None)
 
+    def _drain(self, id: str) -> None:
+        if (c := self._connections.get(id)) is None:
+            return
+        c.pop('draining', None)
+        if (tx := c.get('tx')) is None:
+            return
+        if tx.is_finished:
+            self._finish(id)
+        else:
+            self._write(id)
+
     def _finish(self, id: str) -> None:
         # Always remove connection for WebSockets
         c = self._connections.get(id)
@@ -960,7 +971,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         c.pop('tx').closed()
         # Not in Mojolicious: the reading of the connection again, which the backpressure of a body has stopped
         if c.pop('paused', False) and (stream := self.ioloop.stream(id)) is not None:
-            stream.start()
+            self._start_reading(c, stream)
 
         # Upgrade connection to WebSocket
         if (ws := c.pop('next', None)) is not None:
@@ -975,7 +986,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
                 ws.on('resume', resume)
                 self._write(id)
-                return ws.server_read(tx.req.content.leftovers())
+                return self._read(id, tx.req.content.leftovers())
 
             # Failed upgrade
             else:
@@ -1002,10 +1013,13 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
     # on Windows, as it does on other systems where the reset comes before the client has read it
     def _linger(self, id: str) -> None:
         stream = self.ioloop.stream(id)
+        stopped = self._connections.get(id, {}).get('stopped')
         self._close(id)
         if stream is None:
             return
         stream.unsubscribe('read')
+        if stopped:
+            stream.start()
 
         # The end of the response, which a TLS connection cannot send without its own close
         if not isinstance(handle := stream.handle, ssl.SSLSocket):
@@ -1146,18 +1160,56 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
         # Make sure we have a transaction
         if (fcgi := c.get('fcgi')) is not None:
-            return fcgi.read(chunk)
+            fcgi.read(chunk)
+            return self._stop_reading(id, c)
         if (h2 := c.get('h2')) is not None:
-            return h2.read(chunk)
+            h2.read(chunk)
+            return self._stop_reading(id, c)
         if (tx := c.get('tx')) is None:
             tx = c['tx'] = self._build_tx(id, c)
         if DEBUG:
             warn(term_escape(f'-- Server <<< Client ({_url(tx)})\n{chunk.decode("latin-1")}\n'))
         tx.server_read(chunk)
+        self._stop_reading(id, c, tx)
 
     def _remove(self, id: str) -> None:
         self.ioloop.remove(id)
         self._close(id)
+
+    def _resume(self, id: str) -> None:
+        if (c := self._connections.get(id)) is None:
+            return
+        if c.pop('stopped', False) and not c.get('paused') and (stream := self.ioloop.stream(id)) is not None:
+            stream.start()
+        if (tx := c.get('tx')) is not None and tx._pending:
+            self._read(id, b'')
+
+    # Not in Mojolicious: the reading of a connection again, once the backpressure of a body has ended, unless it waits for
+    # the client to catch up too
+    def _start_reading(self, c: dict[str, Any], stream: Pyjo.IOLoop.Stream.object) -> None:
+        if 'stopped' in c:
+            c['stopped'] = True
+        else:
+            stream.start()
+
+    # Stop reading until the client catches up, or there are no more pending WebSocket messages
+    def _stop_reading(self, id: str, c: dict[str, Any], tx: Pyjo.Transaction.object | None = None) -> None:
+        if 'stopped' in c or self._connections.get(id) is not c or (stream := self.ioloop.stream(id)) is None:
+            return
+        writable = stream.can_write
+        if writable and (tx is None or not tx._pending):  # pyright: ignore[reportPrivateUsage]
+            return
+        c['stopped'] = not stream._paused  # pyright: ignore[reportPrivateUsage]
+        stream.stop()
+        ref = weakref.ref(self)
+
+        def resume(emitter: Any) -> None:
+            _call(ref, '_resume', id)
+
+        if writable:
+            self.ioloop.timer(0, resume)
+        else:
+            stream.once('drain', resume)
 
     def _trace(self, id: str, message: str) -> None:
         if self._connections.get(id, {}).get('tx') is not None:
@@ -1176,19 +1228,21 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             c['writing'] = writing
         if DEBUG:
             warn(term_escape(f'-- Server >>> Client ({_url(tx)})\n{chunk.decode("latin-1")}\n'))
-        next = '_finish' if tx.is_finished else '_write' if len(chunk) else None
         # Unlike Mojolicious: the stream that a callback of the event drain of the content, which server_write emits,
         # has closed, as an application does once the last chunk of its response has been written, ends the write,
         # where Mojo calls write on undef
         if (stream := self.ioloop.stream(id)) is None:
             return
-        if next is None:
+
+        # One drain callback at a time is enough
+        if c.get('draining') or (not tx.is_finished and not len(chunk)):
             stream.write(chunk)
             return
+        c['draining'] = True
         ref = weakref.ref(self)
 
         def written(stream: Pyjo.IOLoop.Stream.object) -> None:
-            _call(ref, next, id)
+            _call(ref, '_drain', id)
 
         stream.write(chunk, written)
 

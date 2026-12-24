@@ -13,6 +13,7 @@ import Pyjo.UserAgent
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, get, post, websocket
 
+import random
 import time
 
 from unittest.mock import patch
@@ -93,6 +94,27 @@ def ws(c):
     c.on('finish', lambda c, code, reason: events.append(('server', code)))
 
 
+uploaded = []
+
+
+@websocket('/ws/large')
+def ws_large(c):
+    c.tx.with_compression()
+    c.on('message', lambda c, msg: uploaded.append((msg[:3], len(uploads))))
+    c.on('finish', lambda c, code, reason: events.append(('large', code)))
+
+
+@websocket('/ws/large_send')
+def ws_large_send(c):
+    c.tx.with_compression()
+
+    @c.on('message')
+    def message(c, msg):
+        for i in range(100, 300):
+            c.send(f'{i}' + 'a' * 200000)
+        c.finish()
+
+
 @websocket('/ws/idle')
 def ws_idle(c):
     c.inactivity_timeout(0.3)
@@ -109,6 +131,8 @@ async def forever(c):
 
 t = Pyjo.Test.Pyjo.new(app)
 url = t.ua.server.url('h2c')
+
+uploads = []
 
 # A tick of the event loop waits for an event, which a request that waits does not give
 ticker = Pyjo.IOLoop.recurring(0.01, lambda loop: None)
@@ -392,6 +416,48 @@ with subtest('WebSockets with the extended CONNECT of RFC 8441'):
     is_ok(codes[0][0], 1006, 'without a close frame')
     is_ok(fetch(ua, url.clone().set(path='/hello')).connection, first.connection, 'the connection goes on')
     is_ok(len(connections(ua)), 1, 'one connection')
+    ua.close()
+
+with subtest('Many large compressed messages at once'):
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+    extensions = {'Sec-WebSocket-Extensions': 'permessage-deflate'}
+
+    def started(path):
+        results = []
+        ua.websocket_p(url.clone().set(path=path), extensions).then(results.append, results.append).wait()
+        return results[0]
+
+    # The server, whose event loop has other events between the messages, which take more than the window of the stream,
+    # with random bytes that do not compress
+    events.clear()
+    ws = started('/ws/large')
+    ok(ws.compressed, 'compressed')
+    noise = random.Random(1).randbytes(20000).hex()
+    ticks = Pyjo.IOLoop.recurring(0, lambda loop: uploads.append(1))
+    for i in range(100, 200):
+        ws.send(f'{i}' + noise + 'a' * 200000)
+    ws.finish(1000)
+    ok(wait(lambda: events), 'finished')
+    Pyjo.IOLoop.remove(ticks)
+    is_deeply_ok(events, [('large', 1000)], 'closed by the client after the messages')
+    is_deeply_ok([msg for msg, _ in uploaded], [str(i) for i in range(100, 200)], 'all messages in the right order')
+    ok(len({tick for _, tick in uploaded}) > 10, 'other events are handled between messages')
+
+    # The user agent
+    ws = started('/ws/large_send')
+    codes, received, progress = closes(ws), [], {}
+
+    @ws.on('message')
+    def message(ws, msg):
+        received.append(msg[:3])
+        Pyjo.IOLoop.timer(0, lambda loop: progress.setdefault('first', len(received)))
+
+    ws.send('start')
+    ok(wait(lambda: codes), 'finished')
+    is_deeply_ok(received, [str(i) for i in range(100, 300)], 'all messages in the right order')
+    ok(progress['first'] < 10, 'event loop is not blocked')
+    is_ok(codes[0][0], 1005, 'right status')
+    is_ok(fetch(ua, url.clone().set(path='/hello')).res.code, 200, 'the connection goes on')
     ua.close()
 
 with subtest('A server of HTTP/2 without WebSockets'):

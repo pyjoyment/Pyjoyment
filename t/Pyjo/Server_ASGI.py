@@ -376,7 +376,23 @@ with subtest('WebSocket closed by the application'):
     messages = [{'type': 'websocket.receive', 'text': 'quit'}, {'type': 'websocket.disconnect', 'code': 4000}]
     sent = ASGIClient.run(app, *ASGIClient.websocket('/ws', messages))
     is_deeply_ok(sent[-1], {'type': 'websocket.close', 'code': 4000, 'reason': 'Bye!'}, 'right close message')
-    is_deeply_ok(events, [(4000, '')], 'right close code')
+    is_deeply_ok(events, [(4000, 'Bye!')], 'right close code')
+
+    # The messages that come after the close frame of the application
+    messages = [{'type': 'websocket.receive', 'text': text} for text in ('one', 'two')]
+    received, app = [], None
+
+    def twice(tx):
+        @tx.on('message')
+        def message(ws, msg):
+            received.append(msg)
+            ws.finish(4000, 'Bye!')
+
+        tx.res.code = 101
+        tx.resume()
+
+    ASGIClient.run(server(twice), *ASGIClient.websocket('/ws', [*messages, {'type': 'websocket.disconnect'}]))
+    is_deeply_ok(received, ['one'], 'no message after the close frame')
 
 with subtest('WebSocket drain callbacks'):
 
