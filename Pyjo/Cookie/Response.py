@@ -27,8 +27,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Cookie::Response <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Cookie/Response.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Cookie::Response <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Cookie/Response.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -251,7 +251,12 @@ class Pyjo_Cookie_Response(Pyjo.Cookie.object):
         if not (name := self.name or ''):
             return ''
         value = self.value or ''
-        cookie = '='.join([name, quote(value) if re.search(r'[,;" ]', value) else value])
+
+        # Browsers do not care about quotes and would treat everything after a semicolon as attributes
+        for attr in (name, value, self.domain, self.path, self.samesite, self.max_age):
+            if attr is not None and ';' in str(attr):
+                raise ValueError(f'Invalid characters in cookie "{name}"')
+        cookie = '='.join([name, quote(value) if re.search(r'[," ]', value) else value])
 
         # "expires"
         if (expires := self.expires) is not None:

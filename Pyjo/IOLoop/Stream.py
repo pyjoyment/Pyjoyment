@@ -96,8 +96,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::IOLoop::Stream <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/IOLoop/Stream.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::IOLoop::Stream <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/IOLoop/Stream.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.EventEmitter
@@ -127,6 +127,9 @@ type Anything = builtins.object
 
 # A callback of a write gets the stream once all data has been written
 type DrainCallback = Callable[[Any], Anything]
+
+# The errors of a read or a write that is tried again
+_RETRY = (BlockingIOError, InterruptedError, ssl.SSLWantReadError, ssl.SSLWantWriteError)
 
 
 class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
@@ -607,7 +610,7 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
             chunk = handle.recv(131072) if hasattr(handle, 'recv') else os.read(handle.fileno(), 131072)
         except OSError as e:
             # Retry
-            if isinstance(e, (BlockingIOError, InterruptedError, ssl.SSLWantReadError, ssl.SSLWantWriteError)):
+            if isinstance(e, _RETRY):
                 return
 
             # Closed (maybe real error)
@@ -624,7 +627,7 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
         self.emit('read', chunk)._again()
 
     def _write(self) -> None:
-        # Handle errors only when reading (to avoid timing problems)
+        # Handle errors only when reading (to avoid timing problems), unless the stream has been paused
         handle = self._handle
         if len(self._buffer):
             # A copy of the front of the buffer, as the socket of TLS of PyPy keeps the data that it sends exported, so
@@ -632,8 +635,10 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
             data = bytes(self._buffer[:131072])
             try:
                 written = handle.send(data) if hasattr(handle, 'send') else os.write(handle.fileno(), data)
-            except OSError:
-                return
+            except OSError as e:
+                if not self._paused or isinstance(e, _RETRY):
+                    return
+                return self.close()
             self._written += written
             chunk = data[:written]
             del self._buffer[:written]

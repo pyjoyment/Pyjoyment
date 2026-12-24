@@ -95,8 +95,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Transaction::HTTP <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojo/Transaction/HTTP.pm>`_
-of Mojolicious 9.52.
+Ported from `Mojo::Transaction::HTTP <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Transaction/HTTP.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Content.Single
@@ -231,6 +231,14 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         if req_conn == 'close' or res_conn == 'close':
             return False
 
+        # Proxies might disagree about where ambiguous messages end (chunked messages are not allowed for 1.0)
+        for msg in (req, res):
+            content = msg.content
+            if content._ambiguous or content.headers._invalid:  # pyright: ignore[reportPrivateUsage]
+                return False
+            if msg.version == '1.0' and (content.is_chunked or content._chunk_state):  # pyright: ignore[reportPrivateUsage]
+                return False
+
         # Keep-alive is optional for 1.0
         if res.version == '1.0':
             return res_conn == 'keep-alive'
@@ -322,17 +330,25 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         return self._in_context(self._write_chunk, True)
 
     def _body(self, msg: Pyjo.Message.object, finish: bool) -> bytes:
-        # Prepare body chunk
+        # Prepare body chunk (never more than announced, since files might still be growing)
         buffer = msg.get_body_chunk(self._offset)
-        self._offset += len(buffer) if buffer is not None else 0
+        content = msg.content
+        length = None if content.is_chunked else content._number(content.headers.content_length)  # pyright: ignore[reportPrivateUsage]
+        if buffer is not None:
+            if length is not None:
+                buffer = buffer[: length - self._offset]
+            self._offset += len(buffer)
 
         # Delayed
         if buffer is None:
             self._writing = False
 
         # Finished (static content does not need an extra round trip for the empty chunk)
-        elif not len(buffer) or (not msg.content.is_dynamic and self._offset >= msg.body_size):
-            msg.finish()
+        elif not len(buffer) or (not content.is_dynamic and self._offset >= msg.body_size):
+            if length is not None and self._offset < length:
+                msg.error = {'message': 'Premature end of body'}
+            else:
+                msg.finish()
             if finish:
                 self.completed()
             else:

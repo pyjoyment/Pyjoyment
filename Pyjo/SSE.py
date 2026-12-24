@@ -22,8 +22,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::SSE <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/SSE.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::SSE <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/SSE.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.String.Unicode
@@ -47,8 +47,8 @@ class Event(TypedDict):
     text: str
 
 
-SPLIT_RE = re.compile(r'(?:\x0d\x0a|(?<!\x0d)\x0a|\x0d(?!\x0a))')
-EVENT_RE = re.compile(rb'(.*?)(?:(?:\x0d\x0a|(?<!\x0d)\x0a|\x0d(?!\x0a)){2})', re.S)
+SPLIT_RE = re.compile(r'\x0d\x0a?|\x0a')
+END_RE = re.compile(rb'(?:\x0a[\x0d\x0a]|\x0d(?:\x0d|\x0a[\x0d\x0a]))[\x0d\x0a]*')
 
 
 def build_event(event: Mapping[str, Any]) -> bytes:
@@ -56,8 +56,12 @@ def build_event(event: Mapping[str, Any]) -> bytes:
 
         data = build_event({'type': 'foo', 'text': 'bar', 'id': 23})
 
-    Build Server-Sent Event.
+    Build Server-Sent Event. Note that the ``type`` and ``id`` values may not
+    contain any line breaks.
     """
+    if any(re.search(r'[\x0d\x0a]', str(event[name])) for name in ('type', 'id') if event.get(name) is not None):
+        raise ValueError('Invalid characters in server-sent event')
+
     data = _split(event.get('text'))
     comment = _split(event.get('comment'))
 
@@ -75,39 +79,43 @@ def build_event(event: Mapping[str, Any]) -> bytes:
 
 
 # Unlike Mojolicious: the buffer is a bytearray, which parse_event changes, where Mojo takes a reference to a string
-def parse_event(buffer: bytearray) -> Event | None:
+def parse_event(buffer: bytearray, offset: int = 0) -> Event | None:
     r"""::
 
         event = parse_event(bytearray(b'data: bar\r\n\r\n'))
+        event = parse_event(buffer, offset)
 
     Parse Server-Sent Event from a :class:`bytearray`, which loses the parsed
-    event. Returns ``None`` if no complete event was found.
+    event. Returns ``None`` if no complete event was found, events without
+    data are skipped. The offset can be used to skip bytes that are already
+    known not to contain the end of an event.
     """
-    event: Event = {'id': None, 'type': 'message', 'text': ''}
-
-    # A copy is matched, as the bytearray cannot be resized while a regular expression scans it
-    while m := EVENT_RE.match(bytes(buffer)):
-        del buffer[: m.end()]
+    # Everything before the offset has already been searched
+    offset = max(offset, 0)
+    while m := END_RE.search(buffer, offset):
+        start, end = m.span()
+        data = bytes(buffer[:start])
+        del buffer[:end]
+        offset = 0
 
         # Skip lines with encoding errors
-        if (lines := decode('UTF-8', m[1])) is None:
+        if (lines := decode('UTF-8', data)) is None:
             continue
 
-        # Skip comments
-        if re.match(r'\s*:', lines):
-            continue
-
-        first = 0
-        for line in _split(lines):
-            if m := re.fullmatch(r'event(?::\s*(\S.*))?', line):
+        event: Event = {'id': None, 'type': 'message', 'text': ''}
+        text: list[str] = []
+        for line in SPLIT_RE.split(lines):
+            if m := re.fullmatch(r'event(?:: ?(.+)?)?', line):
                 event['type'] = m[1] if m[1] is not None else 'message'
-            elif m := re.fullmatch(r'data(?::\s*(.*))?', line):
-                event['text'] += ('\n' if first else '') + (m[1] if m[1] is not None else '')
-                first += 1
-            elif m := re.fullmatch(r'id(?::\s*(.*))?', line):
+            elif m := re.fullmatch(r'data(?:: ?(.*))?', line):
+                text.append(m[1] if m[1] is not None else '')
+            elif m := re.fullmatch(r'id(?:: ?(.*))?', line):
                 event['id'] = m[1]
 
-        return event
+        # Skip comments and events without data
+        if text:
+            event['text'] = '\n'.join(text)
+            return event
 
     return None
 

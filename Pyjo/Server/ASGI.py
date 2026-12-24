@@ -64,7 +64,9 @@ that :meth:`Pyjo.Message.Request.Pyjo_Message_Request.parse` takes, as
 :mod:`Pyjo.Server.WSGI` does. The ASGI server frames the response itself, so
 chunked content is sent without its framing and without the
 ``Transfer-Encoding`` header, and the ``Date`` header is the one of the ASGI
-server, unless the application sets one. A WebSocket handshake is a
+server, unless the application sets one. A header with an underscore in its
+name, which ``CGI`` does not tell from one with a dash, is left out. A
+WebSocket handshake is a
 :mod:`Pyjo.Transaction.WebSocket`, as with :mod:`Pyjo.Server.Daemon`; a
 response other than ``101`` rejects it, the ASGI server negotiates
 ``permessage-deflate`` on its own, and a ``Ping`` frame, which ASGI cannot
@@ -200,7 +202,8 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
     def _build(self, scope: Scope) -> Pyjo.Transaction.HTTP.object:
         tx = self.build_tx()
         if (client := scope.get('client')) is not None:
-            tx.remote_address, tx.remote_port = client[0], client[1]
+            self._remote_address(tx, client[0])
+            tx.remote_port = client[1]
         if (server := scope.get('server')) is not None and server[1] is not None:
             tx.local_address, tx.local_port = server[0], server[1]
         return tx
@@ -498,8 +501,11 @@ def _environ(scope: Scope) -> dict[str, str]:
     if scope.get('scheme') in ('https', 'wss'):
         env['HTTPS'] = 'ON'
 
-    # Headers, joined as CGI has them
+    # Headers, joined as CGI has them, without the names with an underscore, as nginx does, since each would be the one
+    # with a dash, as x_forwarded_for that a client sends through a proxy that sets X-Forwarded-For
     for name, value in scope.get('headers', []):
+        if b'_' in name:
+            continue
         key, value = name.decode('latin-1').upper().replace('-', '_'), value.decode('latin-1')
         if key in ('CONTENT_LENGTH', 'CONTENT_TYPE'):
             env[key] = value

@@ -35,7 +35,9 @@ The part of the path that a route embeds the application under is
 ``PATH_INFO``. A route that embeds the application at a part of the path that
 does not end with a slash, as ``/php`` of ``/phpx``, which ``SCRIPT_NAME``
 cannot be, does not find it. The body of the request is ``wsgi.input``, of the length of
-``CONTENT_LENGTH``, also when the request was chunked.
+``CONTENT_LENGTH``, also when the request was chunked. A header with an
+underscore in its name, which the environment does not tell from one with a
+dash, is left out.
 
 A ``WSGI`` application blocks, and it runs in the event loop, which waits for
 it, so that the workers of :mod:`Pyjo.Server.Prefork` and

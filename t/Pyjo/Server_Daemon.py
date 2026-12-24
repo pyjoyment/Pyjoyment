@@ -13,6 +13,7 @@ import Pyjo.Transaction.HTTP
 import Pyjo.URL
 import Pyjo.UserAgent
 import Pyjoyment
+import Pyjoyment.HelloWorld
 
 from Pyjo.File import tempdir
 from Pyjo.Test import *
@@ -380,6 +381,233 @@ with subtest('Pipelined'):
     # Unlike Mojolicious: Pyjo.HelloWorld answers "Your Pyjo is working!"
     like_ok(buffer, rb'Pyjo$', 'transactions were pipelined')
 
+with subtest('Pipelined with invalid header'):
+    daemon = Pyjo.Server.Daemon.new(listen=['http://127.0.0.1'], silent=True)
+    port = daemon.start().ports()[0]
+    buffer = b''
+
+    @Pyjo.IOLoop.client(port=port)
+    def invalid_header_client(loop, err, stream):
+        @stream.on('read')
+        def read(stream, chunk):
+            global buffer
+            buffer += chunk
+
+        stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+        stream.write(b'GET /pipeline1/ HTTP/1.1\x0d\x0a \x0d\x0aGET /pipeline2/ HTTP/1.1\x0d\x0a\x0d\x0a')
+
+    Pyjo.IOLoop.start()
+    is_ok(len(re.findall(rb'HTTP/1\.1 \d+', buffer)), 1, 'one response')
+    like_ok(buffer, rb'Connection: close', 'connection has been closed')
+
+with subtest('Pipelined with chunked HTTP/1.0 request'):
+    daemon = Pyjo.Server.Daemon.new(listen=['http://127.0.0.1'], silent=True)
+    port = daemon.start().ports()[0]
+    requests = []
+    daemon.on('request', lambda daemon, tx: requests.append([str(tx.req.url.path), tx.req.body]))
+    closed = []
+
+    @Pyjo.IOLoop.client(port=port)
+    def chunked_client(loop, err, stream):
+        @stream.on('close')
+        def close(stream):
+            closed.append(True)
+            Pyjo.IOLoop.stop()
+
+        stream.write(
+            b'POST /pipeline1/ HTTP/1.0\x0d\x0aConnection: keep-alive\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a'
+            b'3\x0d\x0aabc\x0d\x0a0\x0d\x0a\x0d\x0aGET /pipeline2/ HTTP/1.1\x0d\x0a\x0d\x0a'
+        )
+
+    timer = Pyjo.IOLoop.timer(3, lambda loop: Pyjo.IOLoop.stop())
+    Pyjo.IOLoop.start()
+    Pyjo.IOLoop.remove(timer)
+    is_deeply_ok(requests, [['/pipeline1/', b'abc']], 'one request')
+    ok(closed, 'connection has been closed')
+
+with subtest('Chunked HTTP/1.0 response'):
+    tx = Pyjo.Transaction.HTTP.new()
+    tx.res.parse(b'HTTP/1.0 200 OK\x0d\x0aConnection: keep-alive\x0d\x0aContent-Length: 3\x0d\x0a\x0d\x0aabc')
+    ok(tx.keep_alive, 'will be kept alive')
+
+    tx = Pyjo.Transaction.HTTP.new()
+    tx.res.parse(b'HTTP/1.0 200 OK\x0d\x0aConnection: keep-alive\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    ok(not tx.keep_alive, 'will not be kept alive')
+    tx.res.parse(b'3\x0d\x0aabc\x0d\x0a0\x0d\x0a\x0d\x0a')
+    ok(tx.res.is_finished, 'response is finished')
+    is_ok(tx.res.body, b'abc', 'right content')
+    ok(not tx.keep_alive, 'will not be kept alive')
+
+with subtest('Empty lines between requests'):
+    daemon = Pyjo.Server.Daemon.new(listen=['http://127.0.0.1'], silent=True)
+    port = daemon.start().ports()[0]
+    buffer = b''
+
+    @Pyjo.IOLoop.client(port=port)
+    def empty_lines_client(loop, err, stream):
+        @stream.on('read')
+        def read(stream, chunk):
+            global buffer
+            buffer += chunk
+
+        stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+        stream.write(b'GET /1 HTTP/1.1\x0d\x0a\x0d\x0a')
+        Pyjo.IOLoop.timer(0.25, lambda loop: stream.write(b'\x0d\x0a'))
+        Pyjo.IOLoop.timer(0.5, lambda loop: stream.write(b'GET /2 HTTP/1.1\x0d\x0aConnection: close\x0d\x0a\x0d\x0a'))
+
+    Pyjo.IOLoop.start()
+    is_deeply_ok(re.findall(rb'HTTP/1\.1 \d+', buffer), [b'HTTP/1.1 200', b'HTTP/1.1 200'], 'two successful responses')
+
+with subtest('Bad requests'):
+    # Unlike Mojolicious: Pyjo.HelloWorld, the default application, has no hooks
+    daemon = Pyjo.Server.Daemon.new(app=Pyjoyment.HelloWorld.new(), listen=['http://127.0.0.1'], silent=True)
+    daemon.app.log.level = 'fatal'
+    daemon.app.max_request_size = 1024
+    port = daemon.start().ports()[0]
+    requests = []
+    daemon.on('request', lambda daemon, tx: requests.append(str(tx.req.url.path)))
+
+    def bad_request(data):
+        buffer = []
+
+        @Pyjo.IOLoop.client(port=port)
+        def client(loop, err, stream):
+            stream.on('read', lambda stream, chunk: buffer.append(chunk))
+            stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+            stream.write(data)
+
+        Pyjo.IOLoop.start()
+        return b''.join(buffer)
+
+    with subtest('Too many headers'):
+        buffer = bad_request(b'GET /headers HTTP/1.1\x0d\x0a' + b'X-Test: 1\x0d\x0a' * 100 + b'\x0d\x0a')
+        like_ok(buffer, rb'^HTTP/1\.1 400 Bad Request', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, [], 'application has not been reached')
+
+    with subtest('Invalid header'):
+        buffer = bad_request(b'GET /invalid HTTP/1.1\x0d\x0a \x0d\x0a')
+        like_ok(buffer, rb'^HTTP/1\.1 400 Bad Request', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, [], 'application has not been reached')
+
+    with subtest('Ambiguous framing'):
+        buffer = bad_request(
+            b'POST /framing HTTP/1.1\x0d\x0aContent-Length: 1\x0d\x0aContent-Length: 2\x0d\x0a\x0d\x0aab'
+        )
+        like_ok(buffer, rb'^HTTP/1\.1 400 Bad Request', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, [], 'application has not been reached')
+
+    with subtest('Invalid start-line'):
+        buffer = bad_request(b'GET /start-line\x0d\x0a\x0d\x0a')
+        like_ok(buffer, rb'^HTTP/1\.1 400 Bad Request', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, [], 'application has not been reached')
+
+    with subtest('Start-line too long'):
+        # Unlike Mojolicious: the limit of a line is 64KiB, where Mojo has 8KiB
+        buffer = bad_request(b'GET /' + b'a' * 65536 + b' HTTP/1.1\x0d\x0a\x0d\x0a')
+        like_ok(buffer, rb'^HTTP/1\.1 400 Bad Request', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, [], 'application has not been reached')
+
+    with subtest('Body too large with invalid header'):
+        buffer = bad_request(
+            b'POST /invalid HTTP/1.1\x0d\x0a \x0d\x0aContent-Length: 2048\x0d\x0a\x0d\x0a' + b'a' * 2048
+        )
+        like_ok(buffer, rb'^HTTP/1\.1 400 Bad Request', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, [], 'application has not been reached')
+
+    with subtest('Body too large with ambiguous framing'):
+        head = b'POST /framing HTTP/1.1\x0d\x0aContent-Length: 2048\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a'
+        buffer = bad_request(head + b'800\x0d\x0a' + b'a' * 2048)
+        like_ok(buffer, rb'^HTTP/1\.1 400 Bad Request', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, [], 'application has not been reached')
+
+    with subtest('Custom error'):
+
+        @daemon.app.hook('after_build_tx')
+        def custom_error(tx, app):
+            tx.req.content.on('body', lambda content: setattr(tx.req, 'error', {'message': 'Custom error'}))
+
+        buffer = bad_request(b'GET /custom HTTP/1.1\x0d\x0a\x0d\x0a')
+        like_ok(buffer, rb'^HTTP/1\.1 200 OK', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, ['/custom'], 'application has been reached')
+        requests.clear()
+
+    with subtest('Body too large'):
+        buffer = bad_request(b'POST /body HTTP/1.1\x0d\x0aContent-Length: 2048\x0d\x0a\x0d\x0a' + b'a' * 2048)
+        like_ok(buffer, rb'^HTTP/1\.1 200 OK', 'right status')
+        like_ok(buffer, rb'Connection: close', 'connection has been closed')
+        is_deeply_ok(requests, ['/body'], 'application has been reached')
+
+with subtest('Body does not match "Content-Length"'):
+    dir = tempdir()
+    file = dir.child('body.txt')
+    app_ = Pyjoyment.new()
+    app_.log.level = 'fatal'
+    change = None
+
+    @app_.routes.get('/file')
+    def reply_file(c):
+        c.helpers.reply.file(file.spew(b'a' * 300000))
+        c.res.on('progress', lambda res, state, offset: change() if state == 'body' and offset == 131072 else None)
+
+    @app_.routes.get('/dynamic')
+    def reply_dynamic(c):
+        c.res.headers.content_length = 5
+        c.write(c.param('body').encode(), lambda c: c.finish())
+
+    daemon = Pyjo.Server.Daemon.new(app=app_, listen=['http://127.0.0.1'], silent=True).start()
+    port = daemon.ports()[0]
+
+    def get_next(path):
+        buffer = []
+
+        @Pyjo.IOLoop.client(port=port)
+        def client(loop, err, stream):
+            stream.on('read', lambda stream, chunk: buffer.append(chunk))
+            stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+            stream.write(
+                b'GET ' + path + b' HTTP/1.1\x0d\x0a\x0d\x0aGET /next HTTP/1.1\x0d\x0aConnection: close\x0d\x0a\x0d\x0a'
+            )
+
+        Pyjo.IOLoop.start()
+        response = b''.join(buffer)
+        body = re.search(rb'\x0d\x0a\x0d\x0a(.*?)(?=HTTP/|\Z)', response, re.S)[1]
+        return [body, b'404 Not Found' in response]
+
+    with subtest('File is growing'):
+
+        def change():
+            file.spew(b'a' * 300000 + b'b' * 100)
+
+        body, next_ok = get_next(b'/file')
+        ok(body == b'a' * 300000, 'right content')
+        ok(next_ok, 'connection has been kept alive')
+
+    with subtest('File is shrinking'):
+
+        def change():
+            os.truncate(str(file), 200000)
+
+        body, next_ok = get_next(b'/file')
+        ok(body == b'a' * 200000, 'right content')
+        ok(not next_ok, 'connection has been closed')
+
+    with subtest('Dynamic content'):
+        is_deeply_ok(
+            get_next(b'/dynamic?body=Hello'), [b'Hello', True], 'right content and connection has been kept alive'
+        )
+        is_deeply_ok(
+            get_next(b'/dynamic?body=Hello!'), [b'Hello', True], 'right content and connection has been kept alive'
+        )
+        is_deeply_ok(get_next(b'/dynamic?body=Hell'), [b'Hell', False], 'right content and connection has been closed')
+
 with subtest('Throttling'):
     daemon = Pyjo.Server.Daemon.new(app=app, listen=['http://127.0.0.1'], max_clients=23, silent=True)
     is_ok(len(daemon.acceptors), 0, 'no active acceptors')
@@ -457,6 +685,39 @@ with subtest('Destroy daemon while writing'):
     ok(not timeout, 'no timeout')
     ok(finished, 'transaction has been finished')
     is_deeply_ok([e for e in errors if 'I/O watcher failed' in e], [], 'no exceptions')
+
+with subtest('Connection closed before WebSocket handshake response'):
+    loop = Pyjo.IOLoop.new()
+    app_ = Pyjoyment.new()
+    app_.log.level = 'fatal'
+    finish = []
+
+    @app_.routes.websocket('/')
+    def closed_websocket(c):
+        c.render_later()
+
+        @c.tx.on('finish')
+        def finished_ws(ws, code, reason):
+            finish.append(code)
+            loop.stop()
+
+    daemon = Pyjo.Server.Daemon.new(app=app_, ioloop=loop, listen=['http://127.0.0.1'], silent=True)
+    port = loop.acceptor(daemon.start().acceptors[0]).port
+
+    @loop.client(port=port)
+    def websocket_client(loop, err, stream):
+        stream.write(
+            b'GET / HTTP/1.1\x0d\x0a'
+            b'Connection: Upgrade\x0d\x0a'
+            b'Upgrade: websocket\x0d\x0a'
+            b'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\x0d\x0a'
+            b'Sec-WebSocket-Version: 13\x0d\x0a\x0d\x0a',
+            lambda stream: stream.close(),
+        )
+
+    loop.timer(5, lambda loop: loop.stop())
+    loop.start()
+    is_deeply_ok(finish, [1006], 'WebSocket has been closed')
 
 # Not in Mojolicious: the rest of a request that has its response already, which the server reads before it closes the
 # connection, so that the client gets the response

@@ -199,6 +199,26 @@ Foo: first again
     d = {'Content-Type': 'text/plain', 'Foo': 'first second third, first again second ":again"', 'Foo Bar': 'baz'}
     is_deeply_ok(headers.to_dict(), d, 'right structure')
 
+with subtest('Parse multi-line headers exceeding line limit'):
+    headers = Pyjo.Headers.new(max_lines=4)
+
+    with subtest('Within limit'):
+        headers.parse('Foo: a\x0d\x0a b\x0d\x0a c\x0d\x0a\x0d\x0a')
+        ok(headers.is_finished, 'parser is finished')
+        ok(not headers.is_limit_exceeded, 'limit is not exceeded')
+        is_ok(headers.header('Foo'), 'a b c', 'right value')
+
+    with subtest('Limit is per message'):
+        headers.parse('Bar: a\x0d\x0a b\x0d\x0a c\x0d\x0a\x0d\x0a')
+        ok(not headers.is_limit_exceeded, 'limit is not exceeded')
+        is_ok(headers.header('Bar'), 'a b c', 'right value')
+
+    with subtest('Exceeding limit'):
+        headers.parse('Baz: a\x0d\x0a b\x0d\x0a c\x0d\x0a d\x0d\x0a e\x0d\x0a\x0d\x0a')
+        ok(headers.is_finished, 'parser is finished')
+        ok(headers.is_limit_exceeded, 'limit is exceeded')
+        is_ok(headers.header('Baz'), None, 'no value')
+
 with subtest('Set headers from hash'):
     headers = Pyjo.Headers.new()
     headers.from_dict({'Connection': 'close', 'Content-Type': 'text/html'})
@@ -293,6 +313,14 @@ with subtest('Links'):
     }
     is_deeply_ok(headers.links, links, 'right structure')
 
+    headers.link = '</a>; title="b, <c>"; rel=a,, </b>; rel="b" , </c>;rel=c </d>; rel=d'
+    links = {
+        'a': {'link': '/a', 'rel': 'a', 'title': 'b, <c>'},
+        'b': {'link': '/b', 'rel': 'b'},
+        'c': {'link': '/c', 'rel': 'c'},
+    }
+    is_deeply_ok(headers.links, links, 'right structure')
+
     is_deeply_ok(headers.set(link='</foo>').links, {}, 'right structure')
     is_deeply_ok(headers.set(link='</foo>;').links, {}, 'right structure')
     is_deeply_ok(headers.set(link='</foo>; test=failed').links, {}, 'right structure')
@@ -315,5 +343,26 @@ with subtest('Invalid characters'):
     throws_ok(
         lambda: headers.header('Bar', '\x0a\x0dtest'), re.compile(r'Invalid characters in Bar header'), 'right error'
     )
+    throws_ok(
+        lambda: headers.set(location='/\x0d\x0aFoo: bar'),
+        re.compile(r'Invalid characters in Location header'),
+        'right error',
+    )
+    is_ok(headers.location, None, 'no value')
+
+with subtest('Parse headers with bare carriage returns'):
+    headers = Pyjo.Headers.new()
+    headers.parse('Foo: a\x0db\x0d\x0aBar\x0dBaz: c\x0d\x0aYada: d\x0d\x0a e\x0df\x0d\x0a\x0d\x0a')
+    ok(headers.is_finished, 'parser is finished')
+    is_ok(headers.header('Foo'), 'a b', 'right value')
+    is_ok(headers.header('Bar Baz'), 'c', 'right value')
+    is_ok(headers.header('Yada'), 'd e f', 'right value')
+
+    with subtest('After whitespace'):
+        headers = Pyjo.Headers.new()
+        headers.parse('Foo: \t \x0dbar\x0d\x0aBaz: \t \x0d\x0a\x0d\x0a')
+        ok(headers.is_finished, 'parser is finished')
+        is_ok(headers.header('Foo'), 'bar', 'right value')
+        is_ok(headers.header('Baz'), '', 'right value')
 
 done_testing()

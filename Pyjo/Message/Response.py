@@ -50,8 +50,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Message::Response <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Message/Response.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Message::Response <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Message/Response.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Cookie
@@ -404,6 +404,23 @@ class Pyjo_Message_Response(Pyjo.Message.object):
         response.
         """
         return len(self._start_line())
+
+    @property
+    def text(self) -> str:
+        """::
+
+            string = res.text
+
+        Retrieve :attr:`Pyjo.Message.Pyjo_Message.body` and try to decode it with
+        :attr:`Pyjo.Content.Pyjo_Content.charset` or
+        :attr:`Pyjo.Message.Pyjo_Message.default_charset`. A body that does not
+        decode is a string of the characters 0-255, one for each byte.
+        """
+        return super().text
+
+    @property
+    def _charset(self) -> str | None:
+        return self.content.charset
 
     # Not in Mojolicious: a response of urllib
     def to_urllib(self, *, method: str | None = None, url: str | None = None) -> http.client.HTTPResponse:

@@ -228,6 +228,19 @@ with subtest('Request information'):
     is_ok(data['remote'], None, 'no remote address')
     is_ok(data['url'], 'http://my-alb-123.eu-central-1.elb.amazonaws.com/info', 'URL')
 
+with subtest('Trusted proxies'):
+
+    def proxied(networks, headers):
+        server = Pyjo.Server.Lambda.new(app=app, reverse_proxy=True, trusted_proxies=networks)
+        data = decode_json(server.to_lambda_app()(http_api(path='/info', headers=headers), None)['body'])
+        return data['remote'], data['agent']
+
+    headers = {'X-Forwarded-For': '10.10.10.10'}
+    is_deeply_ok(proxied(['192.0.2.0/24'], headers), ('10.10.10.10', None), 'trusted proxy')
+    is_deeply_ok(proxied(['127.0.0.0/8'], headers), ('192.0.2.1', None), 'not a trusted proxy')
+    headers = {'x_forwarded_for': '10.10.10.10', 'user_agent': 'Bender'}
+    is_deeply_ok(proxied(['192.0.2.0/24'], headers), ('192.0.2.1', None), 'names with underscores')
+
 with subtest('Application Load Balancer'):
     res = handler(alb(path='/cookies'), None)
     is_ok(res['statusCode'], 200, 'status')

@@ -27,8 +27,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Cookie::Request <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Cookie/Request.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Cookie::Request <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Cookie/Request.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -36,7 +36,7 @@ Classes
 
 import Pyjo.Cookie
 
-from Pyjo.Util import quote, split_header
+from Pyjo.Util import quote, unquote
 
 import re
 
@@ -64,11 +64,11 @@ class Pyjo_Cookie_Request(Pyjo.Cookie.object):
             return [cls.new(morsel) for morsel in string.values()]
 
         cookies: list[C] = []
-        tree = split_header(string or '')
-        for name, value in (pair for pairs in tree for pair in pairs):
-            if name.startswith('$'):
-                continue
-            cookies.append(cls.new(name=name, value=value or ''))
+        for pair in (string or '').split(';'):
+            name, _, value = pair.partition('=')
+            name, value = name.strip(' \t'), value.strip(' \t')
+            if len(name) and not name.startswith('$'):
+                cookies.append(cls.new(name=name, value=unquote(value)))
         return cookies
 
     def to_str(self) -> str:
@@ -81,7 +81,12 @@ class Pyjo_Cookie_Request(Pyjo.Cookie.object):
         if not (name := self.name or ''):
             return ''
         value = self.value or ''
-        return '='.join([name, quote(value) if re.search(r'[,;" ]', value) else value])
+
+        # Quotes do not protect semicolons
+        if ';' in name or ';' in value:
+            raise ValueError(f'Invalid characters in cookie "{name}"')
+
+        return '='.join([name, quote(value) if re.search(r'[," ]', value) else value])
 
 
 parse = Pyjo_Cookie_Request.parse

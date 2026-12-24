@@ -1,6 +1,8 @@
 from Pyjo.SSE import build_event, parse_event
 from Pyjo.Test import *
 
+import re
+
 
 with subtest('Simple event roundtrip'):
     data = build_event({'type': 'foo', 'text': 'bar', 'id': 23})
@@ -94,7 +96,7 @@ with subtest('Events with comment'):
     is_ok(event2['id'], None, 'no event id')
     event3 = parse_event(buffer)
     is_ok(event3['type'], 'message', 'right event type')
-    is_ok(event3['text'], 'third event', 'right event text')
+    is_ok(event3['text'], ' third event', 'right event text')
     is_ok(event3['id'], None, 'no event id')
     is_ok(parse_event(buffer), None, 'no more events')
 
@@ -125,6 +127,33 @@ with subtest('Comments'):
     is_ok(parse_event(buffer), None, 'no event')
     is_ok(bytes(buffer), b'', 'buffer is empty')
 
+with subtest('Event starting with a comment'):
+    event = parse_event(bytearray(b': test\x0aevent: foo\x0adata: bar\x0a\x0a'))
+    is_ok(event['type'], 'foo', 'right event type')
+    is_ok(event['text'], 'bar', 'right event text')
+
+with subtest('Whitespace after colon'):
+    event = parse_event(bytearray(b'event:  foo\x0adata:   bar\x0adata:baz\x0adata: \x09yada \x0aid:  1\x0a\x0a'))
+    is_ok(event['type'], ' foo', 'right event type')
+    is_ok(event['text'], '  bar\nbaz\n\x09yada ', 'right event text')
+    is_ok(event['id'], ' 1', 'right event id')
+    event = parse_event(bytearray(b'event: \x0adata: foo\x0a\x0a'))
+    is_ok(event['type'], 'message', 'default event type')
+    is_ok(event['text'], 'foo', 'right event text')
+
+with subtest('Events without data'):
+    buffer = bytearray(
+        b'event: foo\x0aid: 1\x0a\x0a\x0a\x0a\x0a\x0d\x0a\x0did: 2\x0d\x0a\x0d\x0adata: bar\x0a\x0adata\x0a\x0a\x0a'
+    )
+    event = parse_event(buffer)
+    is_ok(event['type'], 'message', 'default event type')
+    is_ok(event['text'], 'bar', 'right event text')
+    is_ok(event['id'], None, 'no event id')
+    event = parse_event(buffer)
+    is_ok(event['type'], 'message', 'default event type')
+    is_ok(event['text'], '', 'empty event text')
+    is_ok(parse_event(buffer), None, 'no event')
+
 with subtest('Unallowed characters'):
     buffer = bytearray(build_event({'type': 'foo', 'text': 'bar\x0abaz'}))
     is_ok(bytes(buffer), b'event: foo\x0d\x0adata: bar\x0d\x0adata: baz\x0d\x0a\x0d\x0a', 'right event')
@@ -149,5 +178,9 @@ with subtest('Unallowed characters'):
     is_ok(event['text'], 'bar\nbaz', 'right event text')
     is_ok(event['id'], None, 'no event id')
     is_ok(bytes(buffer), b'', 'buffer is empty')
+
+    error = re.compile(r'^Invalid characters in server-sent event')
+    throws_ok(lambda: build_event({'type': 'foo\x0adata: bar', 'text': 'baz'}), error, 'right error')
+    throws_ok(lambda: build_event({'id': '1\x0d', 'text': 'baz'}), error, 'right error')
 
 done_testing()

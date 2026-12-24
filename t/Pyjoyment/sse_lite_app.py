@@ -38,10 +38,20 @@ def redirect(c):
     c.redirect_to('/infinite')
 
 
-# Not in Mojolicious: a stream of one event, which stays open without another one, as sse_finish_ok of Mojo waits for
-# the next event
-@get('/quiet')
-def quiet(c):
+@get('/chunked')
+def chunked(c):
+    c.res.headers.content_type = 'text/event-stream'
+    c.write_chunk(b'data: One\n\nda', lambda c: c.write_chunk(b'ta: Two\n\n', lambda c: c.write_chunk(b'')))
+
+
+@get('/compressed')
+def compressed(c):
+    c.res.headers.content_type = 'text/event-stream'
+    c.render(data=b''.join(b'data: %d\n\n' % i for i in range(1, 4)))
+
+
+@get('/silent')
+def silent(c):
     c.helpers.inactivity_timeout(0)
     c.write_sse({'text': 'One'})
 
@@ -111,6 +121,17 @@ with subtest('Infinite stream of events'):
 with subtest('Early finish'):
     t.get_sse_ok('/events').status_is(200).sse_ok().sse_type_is('message').sse_text_is('One').sse_finish_ok()
 
+with subtest('Early finish without more events'):
+    timeout = t.ua.inactivity_timeout
+    t.ua.inactivity_timeout = 5
+    # Not in Mojolicious: sse_finish_ok closes the stream at once
+    started = time.monotonic()
+    t.get_sse_ok('/silent').status_is(200).sse_ok().sse_text_is('One').sse_finish_ok()
+    ok(time.monotonic() - started < 4, 'closed at once')
+    # Renamed from Mojolicious: Test::Mojo is Pyjo.Test.Pyjo
+    is_ok(t.tx.error['message'], 'Interrupted by Pyjo.Test.Pyjo', 'right error')
+    t.ua.inactivity_timeout = timeout
+
 with subtest('Follow redirect'):
     (
         t.get_sse_ok('/redirect')
@@ -124,12 +145,24 @@ with subtest('Follow redirect'):
         .sse_finish_ok()
     )
 
-# Not in Mojolicious: sse_finish_ok of a stream without events closes it at once
-with subtest('Finish without events'):
-    t.ua.inactivity_timeout = 30
-    started = time.monotonic()
-    t.get_sse_ok('/quiet').status_is(200).sse_ok().sse_text_is('One').sse_finish_ok()
-    ok(time.monotonic() - started < 5, 'closed at once')
-    is_ok(t.tx.error['message'], 'Interrupted by Pyjo.Test.Pyjo', 'right error')
+with subtest('Chunked stream of events'):
+    t.get_sse_ok('/chunked').status_is(200).sse_ok().sse_text_is('One').sse_ok().sse_text_is('Two').sse_finished_ok()
+
+with subtest('Compressed stream of events'):
+    size = t.app.renderer.min_compress_size
+    t.app.renderer.min_compress_size = 1
+    (
+        t.get_sse_ok('/compressed')
+        .status_is(200)
+        .header_is('Vary', 'Accept-Encoding')
+        .sse_ok()
+        .sse_text_is('1')
+        .sse_ok()
+        .sse_text_is('2')
+        .sse_ok()
+        .sse_text_is('3')
+        .sse_finished_ok()
+    )
+    t.app.renderer.min_compress_size = size
 
 done_testing()

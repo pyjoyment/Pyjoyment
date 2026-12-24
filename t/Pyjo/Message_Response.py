@@ -309,6 +309,17 @@ with subtest('Parse full HTTP 1.1 response (broken Content-Length)'):
     is_ok(res.body, b'', 'no content')
     is_ok(res.content.leftovers(), b'Hello World!', 'content in leftovers')
 
+with subtest('Parse full HTTP 1.1 response (bare carriage return)'):
+    res = Pyjo.Message.Response.new()
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'X-Foo: a\x0db\x0d\x0aContent-Length: 12\x0d\x0a\x0d\x0a')
+    res.parse(b'Hello World!')
+    ok(res.is_finished, 'response is finished')
+    ok(not res.error, 'no error')
+    is_ok(res.code, 200, 'right status')
+    is_ok(res.headers.header('X-Foo'), 'a b', 'right "X-Foo" value')
+    is_ok(res.body, b'Hello World!', 'right content')
+
 with subtest('Parse full HTTP 1.1 response (100 Continue)'):
     res = Pyjo.Message.Response.new()
     res.content.on('body', lambda content: content.headers.header('X-Body', 'one'))
@@ -461,6 +472,24 @@ with subtest('Parse HTTP 1.1 gzip compressed response (decompressed content exce
     ok(res.is_finished, 'response is finished')
     is_ok(res.error['message'], 'Maximum message size exceeded', 'right error')
 
+with subtest('Parse HTTP 1.1 gzip compressed response (decompression stops at limit)'):
+    compressed = gzip(b'a' * 10000000)
+    head = b'HTTP/1.1 200 OK\x0d\x0aContent-Encoding: gzip\x0d\x0aContent-Length: %d\x0d\x0a' % len(compressed)
+
+    with subtest('Message size'):
+        res = Pyjo.Message.Response.new(max_message_size=500000)
+        res.parse(head + b'\x0d\x0a' + compressed)
+        ok(res.is_limit_exceeded, 'limit is exceeded')
+        is_ok(res.error['message'], 'Maximum message size exceeded', 'right error')
+        ok(len(res.body) < 1000000, 'only partially decompressed')
+
+    with subtest('Buffer size'):
+        res = Pyjo.Message.Response.new()
+        res.content.on('sse', lambda content, event: None)
+        res.parse(head + b'Content-Type: text/event-stream\x0d\x0a\x0d\x0a' + compressed)
+        ok(res.is_limit_exceeded, 'limit is exceeded')
+        is_ok(res.error['message'], 'Maximum buffer size exceeded', 'right error')
+
 with subtest('Parse HTTP 1.1 chunked response'):
     res = Pyjo.Message.Response.new()
     res.parse(b'HTTP/1.1 500 Internal Server Error\x0d\x0a')
@@ -517,6 +546,23 @@ with subtest('Parse HTTP 1.1 multipart response'):
     dir = tempdir()
     file = dir.child('multipart.html')
     throws_ok(lambda: res.save_to(file), re.compile(r'^Multipart content cannot be saved to files'), 'right error')
+
+with subtest('Parse HTTP 1.1 chunked response with leftovers (in multiple small chunks)'):
+    res = Pyjo.Message.Response.new()
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    res.parse(b'4\x0d\x0a')
+    ok(not res.content.relaxed, 'content is not relaxed')
+    res.parse(b'abcd\x0d\x0a')
+    res.parse(b'0\x0d\x0a')
+    ok(not res.is_finished, 'response is not finished')
+    res.parse(b'\x0d\x0a')
+    ok(res.is_finished, 'response is finished')
+    res.parse(b'HTTP/1.1 204 No Content\x0d\x0a\x0d\x0a')
+    is_ok(res.code, 200, 'right status')
+    is_ok(res.headers.content_length, '4', 'right "Content-Length" value')
+    is_ok(res.body, b'abcd', 'right content')
+    is_ok(res.content.leftovers(), b'HTTP/1.1 204 No Content\x0d\x0a\x0d\x0a', 'right leftovers')
 
 with subtest('Parse HTTP 1.1 chunked multipart response with leftovers (at once)'):
     res = Pyjo.Message.Response.new()
@@ -662,6 +708,19 @@ with subtest('Parse HTTP 1.1 gzip compressed response'):
     is_ok(res.headers.content_encoding, None, 'no "Content-Encoding" value')
     is_ok(res.body, uncompressed, 'right content')
 
+with subtest('Parse HTTP 1.1 gzip compressed response (compressed content smaller than "Content-Length")'):
+    res = Pyjo.Message.Response.new()
+    compressed = gzip(b'abc')
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'Content-Length: %d\x0d\x0a' % (len(compressed) + 2))
+    res.parse(b'Content-Encoding: gzip\x0d\x0a\x0d\x0a')
+    res.parse(compressed)
+    ok(not res.is_finished, 'response is not finished')
+    res.parse(b'a')
+    ok(not res.is_finished, 'response is not finished')
+    res.parse(b'b')
+    ok(res.is_finished, 'response is finished')
+
 with subtest('Parse HTTP 1.1 chunked gzip compressed response'):
     uncompressed = b'abc' * 1000
     compressed = None
@@ -694,8 +753,127 @@ with subtest('Parse HTTP 1.1 chunked gzip compressed response'):
     is_ok(res.headers.content_encoding, None, 'no "Content-Encoding" value')
     is_ok(res.body, uncompressed, 'right content')
 
-# Not in Mojolicious: the events of a gzip compressed stream of events, which Mojo parses from the compressed bytes
+with subtest('Parse pipelined HTTP 1.1 chunked gzip compressed responses'):
+    uncompressed = b'abc' * 1000
+    compressed = gzip(uncompressed)
+    res = Pyjo.Message.Response.new()
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'Connection: keep-alive\x0d\x0a')
+    res.parse(b'Content-Encoding: gzip\x0d\x0a')
+    res.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    res.parse(b'%x\x0d\x0a%s\x0d\x0a' % (len(compressed), compressed))
+    res.parse(b'0\x0d\x0a\x0d\x0aHTTP/1.1 404 Not Found\x0d\x0a\x0d\x0a')
+    ok(res.is_finished, 'response is finished')
+    ok(not res.error, 'no error')
+    is_ok(res.code, 200, 'right status')
+    is_ok(res.headers.content_length, str(len(uncompressed)), 'right "Content-Length" value')
+    is_ok(res.body, uncompressed, 'right content')
+    is_ok(res.content.leftovers(), b'HTTP/1.1 404 Not Found\x0d\x0a\x0d\x0a', 'right leftovers')
+
+with subtest('Parse pipelined HTTP 1.1 chunked responses with "Content-Length" header'):
+    res = Pyjo.Message.Response.new()
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'Transfer-Encoding: chunked\x0d\x0a')
+    res.parse(b'Content-Length: 30\x0d\x0a\x0d\x0a')
+    res.parse(b'5\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0aHTTP/1.1 404 Not Found\x0d\x0a\x0d\x0a')
+    ok(res.is_finished, 'response is finished')
+    ok(not res.error, 'no error')
+    is_ok(res.code, 200, 'right status')
+    is_ok(res.body, b'Hello', 'right content')
+    is_ok(res.content.leftovers(), b'HTTP/1.1 404 Not Found\x0d\x0a\x0d\x0a', 'right leftovers')
+
+with subtest('Parse HTTP 1.1 chunked SSE response'):
+    res = Pyjo.Message.Response.new()
+    events = []
+    res.content.on('sse', lambda content, event: events.append(event))
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'Content-Type: text/event-stream\x0d\x0a')
+    res.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    is_deeply_ok(events, [None], 'connection established')
+    res.parse(b'd\x0d\x0adata: One\x0a\x0aid\x0d\x0a')
+    res.parse(b'f\x0d\x0a: 2\x0adata: Two\x0a\x0a\x0d\x0a')
+    res.parse(b'0\x0d\x0a\x0d\x0a')
+    ok(res.is_finished, 'response is finished')
+    ok(not res.error, 'no error')
+    is_deeply_ok(
+        events,
+        [None, {'id': None, 'type': 'message', 'text': 'One'}, {'id': '2', 'type': 'message', 'text': 'Two'}],
+        'right events',
+    )
+    is_ok(res.body, b'', 'no content')
+
+with subtest('Parse HTTP 1.1 SSE response (one byte at a time)'):
+    for newline in (b'\x0a', b'\x0d\x0a'):
+        res = Pyjo.Message.Response.new()
+        events = []
+        res.content.on('sse', lambda content, event, events=events: events.append(event))
+        res.parse(b'HTTP/1.1 200 OK\x0d\x0aContent-Type: text/event-stream\x0d\x0a\x0d\x0a')
+        for char in newline.join([b'data: One', b'', b'data: Two', b'data: Three', b'', b'']):
+            res.parse(bytes([char]))
+        is_deeply_ok([event and event['text'] for event in events], [None, 'One', 'Two\nThree'], 'right events')
+
 with subtest('Parse HTTP 1.1 gzip compressed SSE response'):
+    compressed = gzip(b'data: One\x0a\x0adata: Two\x0a\x0a')
+    res = Pyjo.Message.Response.new()
+    events = []
+    res.content.on('sse', lambda content, event: events.append(event))
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'Content-Type: text/event-stream\x0d\x0a')
+    res.parse(b'Content-Length: %d\x0d\x0a' % len(compressed))
+    res.parse(b'Content-Encoding: gzip\x0d\x0a\x0d\x0a')
+    res.parse(compressed[:10])
+    res.parse(compressed[10:])
+    ok(res.is_finished, 'response is finished')
+    ok(not res.error, 'no error')
+    is_deeply_ok([event and event['text'] for event in events], [None, 'One', 'Two'], 'right events')
+    is_ok(res.body, b'', 'no content')
+
+with subtest('Parse HTTP 1.1 gzip compressed SSE response (many events)'):
+    compressed = gzip(b'data: One\x0a\x0a' * 50000)
+    head = b'HTTP/1.1 200 OK\x0d\x0aContent-Type: text/event-stream\x0d\x0aContent-Encoding: gzip\x0d\x0a\x0d\x0a'
+
+    with subtest('One read'):
+        res = Pyjo.Message.Response.new()
+        events = []
+        res.content.on('sse', lambda content, event: events.append(event))
+        res.parse(head + compressed)
+        is_ok(res.error, None, 'no error')
+        is_ok(len(events), 50001, 'right number of events')
+
+    with subtest('Multiple reads'):
+        res = Pyjo.Message.Response.new()
+        events = []
+        res.content.on('sse', lambda content, event: events.append(event))
+        res.parse(head)
+        for i in range(0, len(compressed), 500):
+            res.parse(compressed[i : i + 500])
+        is_ok(res.error, None, 'no error')
+        is_ok(len(events), 50001, 'right number of events')
+
+    with subtest('No subscribers'):
+        res = Pyjo.Message.Response.new()
+        res.parse(head + compressed)
+        is_ok(res.error, None, 'no error')
+        is_ok(res.content.asset.size, 550000, 'right size')
+
+with subtest('Parse HTTP 1.1 chunked gzip compressed SSE response'):
+    compressed = gzip(b'data: One\x0a\x0adata: Two\x0a\x0a')
+    res = Pyjo.Message.Response.new()
+    events = []
+    res.content.on('sse', lambda content, event: events.append(event))
+    res.parse(b'HTTP/1.1 200 OK\x0d\x0a')
+    res.parse(b'Content-Type: text/event-stream\x0d\x0a')
+    res.parse(b'Content-Encoding: gzip\x0d\x0a')
+    res.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    res.parse(b'%x\x0d\x0a%s\x0d\x0a' % (len(compressed), compressed))
+    res.parse(b'0\x0d\x0a\x0d\x0a')
+    ok(res.is_finished, 'response is finished')
+    ok(not res.error, 'no error')
+    is_deeply_ok([event and event['text'] for event in events], [None, 'One', 'Two'], 'right events')
+    is_ok(res.body, b'', 'no content')
+
+# Not in Mojolicious: the first event in a part of the compressed content
+with subtest('Parse HTTP 1.1 gzip compressed SSE response (split in the stream)'):
     uncompressed = b''.join(b'data: %d %s\x0a\x0a' % (i, b'x' * 50) for i in range(40))
     compressed = gzip(uncompressed)
     res = Pyjo.Message.Response.new()
@@ -718,9 +896,8 @@ with subtest('Parse HTTP 1.1 gzip compressed SSE response'):
     is_ok(events[40]['text'], '39 ' + 'x' * 50, 'right event')
     is_ok(res.body, b'', 'no content')
 
-# Unlike Mojolicious: the events of a chunked stream of events, as uvicorn and Pyjo.App.ASGI send it, which Mojo does not
-# parse
-with subtest('Parse HTTP 1.1 chunked SSE response'):
+# Not in Mojolicious: the events in parts of chunks, as uvicorn and Pyjo.App.ASGI send them, with leftovers
+with subtest('Parse HTTP 1.1 chunked SSE response (parts of chunks)'):
 
     def chunk(data):
         return b'%x\x0d\x0a%s\x0d\x0a' % (len(data), data)
@@ -736,7 +913,11 @@ with subtest('Parse HTTP 1.1 chunked SSE response'):
     res.parse(chunk(b'data: event 0\x0a\x0a'))
     is_deeply_ok(events[1:], [{'type': 'message', 'text': 'event 0', 'id': None}], 'event of one chunk')
     # An event in two chunks, the second of them split, and three events in one chunk
-    stream = chunk(b'data: ') + chunk(b'event 1\x0a\x0a') + chunk(b'event: foo\x0adata: event 2\x0a\x0aid: 3\x0a\x0a')
+    stream = (
+        chunk(b'data: ')
+        + chunk(b'event 1\x0a\x0a')
+        + chunk(b'event: foo\x0adata: event 2\x0a\x0aid: 3\x0adata\x0a\x0a')
+    )
     split = stream.index(b'nt 1')
     res.parse(stream[:split])
     is_ok(len(events), 2, 'no event of a part')
@@ -832,9 +1013,9 @@ with subtest('Parse HTTP 1.1 SSE response with a byte order mark'):
     is_deeply_ok(
         texts(b'\xef', b'\xbb', b'\xbfdata: one\x0a\x0a', b'data: two\x0a\x0a'), ['one', 'two'], 'byte order mark split'
     )
-    # A byte order mark after the start is a part of the name of a field, which is not known
+    # A byte order mark after the start is a part of the name of a field, which is not known, so the event has no data
     is_deeply_ok(
-        texts(b'data: one\x0a\x0a', b'\xef\xbb\xbfdata: two\x0a\x0a'), ['one', ''], 'byte order mark after the start'
+        texts(b'data: one\x0a\x0a', b'\xef\xbb\xbfdata: two\x0a\x0a'), ['one'], 'byte order mark after the start'
     )
 
 with subtest('Build HTTP 1.1 response start-line with minimal headers'):

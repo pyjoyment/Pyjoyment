@@ -52,8 +52,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Headers <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojo/Headers.pm>`_
-of Mojolicious 9.52.
+Ported from `Mojo::Headers <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Headers.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -62,7 +62,7 @@ Classes
 import Pyjo.Base
 import Pyjo.String.Mixin
 
-from Pyjo.Util import header_params
+from Pyjo.Util import _header_params  # pyright: ignore[reportPrivateUsage]
 
 import builtins
 import os
@@ -112,6 +112,13 @@ HOP_BY_HOP = [
     )
 ]
 
+
+# A header, whose name and value are without the whitespace of ASCII around the colon, and one that is not valid, with
+# whitespace before the colon or a bare carriage return, which has been replaced with a space
+HEADER_RE = re.compile(r'(\S[^:\x0d]*)(?<!\s):[ \t]*+([^\x0d]*+)', re.A)
+INVALID_HEADER_RE = re.compile(r'(\S[^:]*):[ \t]*(.*)', re.A)
+
+LINK_RE = re.compile(r'[,\s]*<(.+?)>')
 
 # Not in Mojolicious: the specification of the shortcuts of the headers of CORS
 _CORS = ' from the `CORS protocol <https://fetch.spec.whatwg.org/#http-cors-protocol>`_ of Fetch'
@@ -177,6 +184,8 @@ class Pyjo_Headers(Pyjo.Base.object, Pyjo.String.Mixin.object):
         self._names: dict[str, str] = {}
         self._buffer = bytearray()
         self._cache: list[list[str]] = []
+        self._invalid = False
+        self._lines = 0
         self._state: str | None = None
         self._limit = False
 
@@ -577,9 +586,10 @@ class Pyjo_Headers(Pyjo.Base.object, Pyjo.String.Mixin.object):
         """
         header = self.link or ''
         data: dict[str, dict[str, str]] = {}
-        while m := re.match(r'[,\s]*<(.+?)>', header):
+        pos = 0
+        while m := LINK_RE.match(header, pos):
             target = m[1]
-            params, header = header_params(header[m.end() :])
+            params, pos = _header_params(header, m.end())
             if (rel := params.get('rel')) is not None:
                 data.setdefault(rel, {**params, 'link': target})
 
@@ -625,23 +635,33 @@ class Pyjo_Headers(Pyjo.Base.object, Pyjo.String.Mixin.object):
             line = (raw[:-1] if raw.endswith(b'\x0d') else raw).decode('latin-1')
 
             # Check line size limit
-            if length > size or len(headers) >= lines:
+            self._lines += 1
+            if length > size or self._lines > lines:
                 self._state, self._limit = 'finished', True
                 return self
 
             # New header
-            if header := re.match(r'^(\S[^:]*):\s*(.*)$', line):
+            if header := HEADER_RE.fullmatch(line):
                 headers.append([header[1], header[2]])
 
-            # Multi-line
-            elif (space := re.match(r'\s+', line)) and headers:
-                headers[-1][1] += ' ' + line[space.end() :]
+            # New header (invalid whitespace before colon or bare carriage return)
+            elif header := INVALID_HEADER_RE.fullmatch(line.replace('\x0d', ' ')):
+                headers.append([header[1], header[2]])
+                self._invalid = True
 
-            # Empty line
+            # Multi-line
+            elif headers and (space := re.match(r'[ \t]+', line)):
+                if '\x0d' in line:
+                    self._invalid = True
+                headers[-1][1] += ' ' + line[space.end() :].replace('\x0d', ' ')
+
+            # Empty line (or invalid line)
             else:
+                if len(line):
+                    self._invalid = True
                 for name, value in headers:
                     self.add(name, value)
-                self._state, self._cache = 'finished', []
+                self._state, self._cache, self._lines = 'finished', [], 0
                 return self
 
         # Check line size limit

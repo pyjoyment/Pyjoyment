@@ -82,8 +82,7 @@ The trailers of a response,
 as the last HEADERS frame, after any body, chunked or not, and a response
 without a body has them with its headers, in one HEADERS frame that ends the
 stream, as the Trailers-Only response of gRPC. The trailers of a request are
-the trailers of its content, and are merged into its headers, as those of
-chunked content of HTTP/1.1 are. ::
+the trailers of its content, as those of chunked content of HTTP/1.1 are. ::
 
     # The status of gRPC after the messages of a stream
     tx.res.content.write_chunk(message)
@@ -169,10 +168,11 @@ from Pyjo.HTTP2.Frame import (
 )
 from Pyjo.WebSocket import server_handshake
 
+import re
 import time
 import weakref
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 
 if TYPE_CHECKING:
@@ -645,8 +645,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 return self.goaway(Pyjo.HTTP2.Frame.COMPRESSION_ERROR, e.message)
             fields, too_large = [], True
 
-        # Trailers of a request, which end its stream, in the trailers of its content, and merged into its headers, as
-        # those of chunked content are
+        # Trailers of a request, which end its stream, in the trailers of its content, as those of chunked content are
         if (current := self._streams.get(id)) is not None:
             if current['remote'] or not end:
                 return self._reset(id, PROTOCOL_ERROR, f'HEADERS frame on stream {id} without the end of the stream')
@@ -664,7 +663,6 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                     return self._respond(current)
                 for name, value in fields:
                     tx.req.content.trailers.add(name, value)
-                    tx.req.headers.add(name, value)
             return self._body(current, b'', True)
 
         if id % 2 == 0 or id <= self._last_stream:
@@ -769,8 +767,10 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             except OSError:
                 local = remote = None
             if isinstance(local, tuple) and isinstance(remote, tuple):
+                address = cast(str, remote[0])
                 tx.local_address, tx.local_port = local[0], local[1]
-                tx.remote_address, tx.remote_port = remote[0], remote[1]
+                daemon._remote_address(tx, address)  # pyright: ignore[reportPrivateUsage]
+                tx.remote_port = remote[1]
         return tx
 
     # The environment of CGI that Pyjo.Message.Request parses, of the pseudo-headers and the headers of a request, or
@@ -808,13 +808,17 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if authority := pseudo.get(':authority'):
             env['HTTP_HOST'] = authority
 
-        # The crumbs of a cookie, which HTTP/2 lets a client send apart, are one header again
+        # The crumbs of a cookie, which HTTP/2 lets a client send apart, are one header again. A name with an underscore
+        # is left out, as nginx does, since it would be the one with a dash, as x_forwarded_for that a client sends
+        # through a proxy that sets X-Forwarded-For
         for name, values in headers.items():
+            if '_' in name:
+                continue
             key = 'HTTP_' + name.upper().replace('-', '_')
             env.setdefault(key, ('; ' if name == 'cookie' else ', ').join(values))
         if 'HTTP_CONTENT_LENGTH' in env:
             length = env.pop('HTTP_CONTENT_LENGTH')
-            if not length.isdigit():
+            if not re.fullmatch(r'[0-9]{1,1024}', length):
                 return None
             env['CONTENT_LENGTH'] = length
         if 'HTTP_CONTENT_TYPE' in env:
@@ -1067,7 +1071,16 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             # No content yet, the resume event comes when there is some
             if chunk is None:
                 return
+
+            # Never more than announced, since files might still be growing, and no end of a body with less of it, as in
+            # Pyjo.Transaction.HTTP
+            length = None if stream['unchunk'] is not None else res.content._number(res.headers.content_length)  # pyright: ignore[reportPrivateUsage]
+            if length is not None:
+                chunk = chunk[: length - stream['offset']]
             stream['offset'] += len(chunk)
+            if not len(chunk) and length is not None and stream['offset'] < length:
+                res.error = {'message': 'Premature end of body'}
+                return self._reset(id, Pyjo.HTTP2.Frame.INTERNAL_ERROR, f'Premature end of body on stream {id}')
             if not len(chunk):
                 self._send(
                     self._trailers(stream) or Pyjo.HTTP2.Frame.new(type=DATA, stream=id, flags=END_STREAM).to_bytes()

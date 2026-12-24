@@ -111,8 +111,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Content <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/Content.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojo::Content <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Content.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Asset.Memory
@@ -131,7 +131,7 @@ import weakref
 import zlib
 
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, Self
 
 
@@ -140,7 +140,12 @@ type Anything = builtins.object
 # A callback of a write gets the content once all data has been written
 type DrainCallback = Callable[..., Anything]
 
-BOUNDARY_RE = re.compile(r'multipart.*boundary\s*=\s*(?:"([^"]+)"|([\w\'(),.:?\-+/]+))', re.I)
+BOUNDARY_RE = re.compile(r'\s*multipart.*boundary\s*=\s*(?:"([^"]+)"|([\w\'(),.:?\-+/]+))', re.I)
+
+CHUNK_RE = re.compile(rb'(\x0d\x0a)?([0-9a-fA-F]{1,15})(?:[ \t]*;[^\x0d\x0a]*)?\x0d\x0a')
+
+# Unlike Mojolicious: a length of no more digits than int converts, where Mojo takes any number of them
+LENGTH_RE = re.compile(r'([0-9]{1,1024})[ \t]*')
 
 
 class Pyjo_Content(Pyjo.EventEmitter.object):
@@ -212,6 +217,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._headers = headers
 
         # The state of the parser and of the generator, as the keys of Mojo's hash
+        self._ambiguous = False
         self._body = False
         self._body_buffer: bytes | None = None
         self._buffer = bytearray()
@@ -219,14 +225,21 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._chunk_state: str | None = None
         self._chunked = False
         self._chunks = 0
+        self._content_length: str | None = None
+        # The depth of the parts of nested multipart content
+        self._depth = 1
         self._dynamic = False
         self._eof = False
         self._gz: Any = None
         self._gz_total = 0
         self._header_buffer: bytes | None = None
+        # A part of multipart content that has exceeded the limits of its headers
+        self._header_limit = False
         self._header_size: int | None = None
         self._limit = False
         # The count of the parts that nested multipart content shares, as a reference to a scalar in Mojo
+        # The maximum size of the message that has this content, for the decompression
+        self._max_size = 0
         self._part_count: list[int] | None = None
         self._post_buffer = b''
         self._pre_buffer = bytearray()
@@ -235,7 +248,6 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._size = 0
         self._sse = False
         self._sse_buffer = bytearray()
-        self._sse_chunks = bytearray()
         self._sse_start = True
         self._state: str | None = None
         self._too_many_parts = False
@@ -326,7 +338,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             self._chunks_iterator = _Chunks(self)
         return self._chunks_iterator
 
-    # Not in Mojolicious: the trailing headers apart, which Mojolicious only merges into the headers
+    # Not in Mojolicious: the trailing headers apart, which Mojolicious discards
     @property
     def trailers(self) -> Pyjo.Headers.object:
         """::
@@ -336,7 +348,9 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
 
         Trailing headers, which the last chunk of :meth:`write_chunk` sends
         after the body, and which the parser takes from the last chunk of a
-        chunked body, and merges into :attr:`headers` too, as Mojolicious does.
+        chunked body. They are not merged into :attr:`headers`, as they arrive
+        too late to be trusted like normal headers, and more of them than
+        :attr:`Pyjo.Headers.Pyjo_Headers.max_lines` are discarded.
         Content that is not chunked has no place for them in HTTP/1.1, but
         :mod:`Pyjo.Server.HTTP2` sends them after any body, and with the
         headers of a response without a body. ::
@@ -382,7 +396,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
 
         Extract multipart boundary from ``Content-Type`` header.
         """
-        if m := BOUNDARY_RE.search(self.headers.content_type or ''):
+        if m := BOUNDARY_RE.match(self.headers.content_type or ''):
             return m[1] if m[1] is not None else m[2]
         return None
 
@@ -592,26 +606,24 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         if self._state == 'headers':
             return self
 
+        # SSE connection established, with None for the event that Mojo leaves out
+        # Unlike Mojolicious: for a subscriber only, also one that comes after the beginning of the body
+        if not self._sse and self._takes_sse():
+            self._sse = True
+            self.emit('sse', None)
+
         # Chunked content
         if self._real_size is None:
             self._real_size = 0
         if self.is_chunked:
             self._parse_chunked()
-            # Unlike Mojolicious: the events of a chunked stream are parsed from its payload, where Mojo parses only
-            # the events of a stream that is not chunked, and a server of HTTP/1.1 other than Mojolicious, as uvicorn
-            # or one of Pyjo.App.ASGI, sends a stream of events in chunks
-            if self._takes_sse():
-                self._parse_sse(self._sse_chunks)
             if self._chunk_state == 'finished':
                 self._state = 'finished'
 
-        # SSE
-        elif self._takes_sse():
-            self._parse_sse(self._pre_buffer)
-
         # Not chunked, pass through to second buffer
         else:
-            self._real_size += len(self._pre_buffer)
+            if not self._chunk_state:
+                self._real_size += len(self._pre_buffer)
             limit = self.is_finished and len(self._buffer) > self.max_leftover_size
             if not limit:
                 self._buffer += self._pre_buffer
@@ -624,8 +636,13 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
 
         # Relaxed parsing
         headers = self.headers
-        length = headers.content_length if headers.content_length is not None else ''
-        if self.auto_relax and not len(length):
+        if self._chunk_state:
+            length = str(self._real_size)
+        else:
+            if self._content_length is None:
+                self._content_length = headers.content_length or ''
+            length = self._content_length
+        if self.auto_relax and not len(length) and not self.is_chunked:
             connection = (headers.connection or '').lower()
             if connection == 'close' or not connection:
                 self.relaxed = True
@@ -641,7 +658,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         size = self._number(length) or 0
         if (need := size - self._size) > 0:
             have = len(self._buffer)
-            take = int(need) if need < have else have
+            take = need if need < have else have
             chunk = bytes(self._buffer[:take])
             del self._buffer[:take]
             self._decompress(chunk)
@@ -759,26 +776,41 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         return self.write(build_event(event), cb)
 
     def _build_chunk(self, chunk: bytes) -> bytes:
+        # First chunk has no leading CRLF
+        crlf = b'\x0d\x0a' if self._chunks else b''
+        self._chunks += 1
+
         # End
         if not len(chunk):
             # Not in Mojolicious: the trailing headers
             trailers = self._trailers.to_bytes() if self._trailers is not None else b''
-            return b'\x0d\x0a0\x0d\x0a' + (trailers + b'\x0d\x0a' if trailers else b'') + b'\x0d\x0a'
+            return crlf + b'0\x0d\x0a' + (trailers + b'\x0d\x0a' if trailers else b'') + b'\x0d\x0a'
 
-        # First chunk has no leading CRLF
-        crlf = b'\x0d\x0a' if self._chunks else b''
-        self._chunks += 1
         return crlf + f'{len(chunk):x}'.encode() + b'\x0d\x0a' + chunk
 
     def _decompress(self, chunk: bytes) -> None:
         # No compression
         if not (self.auto_decompress and self.is_compressed):
-            self.emit('read', chunk)
-            return
+            return self._parse_body(chunk)
 
         # Decompress (in small pieces to limit memory usage)
-        for out in self._inflate(chunk):
-            self.emit('read', out)
+        self._post_buffer += chunk
+        if self._gz is None:
+            self._gz = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+        gz = self._gz
+        while len(self._post_buffer) and not gz.eof:
+            try:
+                out = gz.decompress(self._post_buffer, 131072)
+            except zlib.error:
+                break
+            self._post_buffer = gz.unused_data if gz.eof else gz.unconsumed_tail
+            self._gz_total += len(out)
+            if len(out):
+                self._parse_body(out)
+            # Not in Mojolicious: a body that goes to an iterator, which keeps none of it, has no limit
+            exceeded = 0 < self._max_size < self._gz_total and self._chunks_iterator is None
+            if not len(out) or self._limit or exceeded:
+                break
 
         # Replace Content-Encoding with Content-Length
         if self._gz.eof:
@@ -797,17 +829,28 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         return self._header_buffer
 
     def _parse_chunked(self) -> None:
-        # Trailing headers
-        if self._chunk_state == 'trailing_headers':
-            return self._parse_chunked_trailing_headers()
-
         while length := len(self._pre_buffer):
-            # Start new chunk (ignore the chunk extension)
+            if self._chunk_state == 'trailing_headers':
+                break
+
+            # Start new chunk (ignore the chunk extension, and only the first chunk has no leading CRLF)
             if not self._chunk_len:
-                if not (m := re.match(rb'(?:\x0d?\x0a)?([0-9a-fA-F]+).*\x0a', self._pre_buffer)):
+                end = self._pre_buffer.find(b'\x0a', 2) + 1
+                if (m := CHUNK_RE.fullmatch(bytes(self._pre_buffer[:end]))) and bool(m[1]) == bool(self._real_size):
+                    self._chunk_len = int(m[2], 16)
+                    del self._pre_buffer[:end]
+
+                # Invalid chunk (only tolerated in responses)
+                elif self.auto_relax:
+                    line = bytes(self._pre_buffer[: end or None])
+                    if not (m := re.match(rb'(?:\x0d?\x0a)?([0-9a-fA-F]++)[^\x0a]*\x0a', line)):
+                        break
+                    self._ambiguous, self._chunk_len = True, int(m[1], 16)
+                    del self._pre_buffer[: m.end()]
+                else:
+                    if end:
+                        self._ambiguous, self._chunk_state = True, 'finished'
                     break
-                end, self._chunk_len = m.end(), int(m[1], 16)
-                del self._pre_buffer[:end]
                 if self._chunk_len:
                     continue
 
@@ -818,13 +861,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             # Remove as much as possible from payload
             if self._chunk_len < length:
                 length = self._chunk_len
-            # Not in Mojolicious: the payload of a stream of events goes to its events, and counts as the body that is
-            # read, so that what follows the last chunk stays in the leftovers
-            if self._takes_sse():
-                self._sse_chunks += self._pre_buffer[:length]
-                self._size += length
-            else:
-                self._buffer += self._pre_buffer[:length]
+            self._buffer += self._pre_buffer[:length]
             del self._pre_buffer[:length]
             self._real_size = (self._real_size or 0) + length
             self._chunk_len -= length
@@ -838,16 +875,24 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             self._state, self._limit = 'finished', True
 
     def _parse_chunked_trailing_headers(self) -> None:
-        # Not in Mojolicious: the trailing headers apart too
-        self.trailers.parse(self._pre_buffer)
-        headers = self.headers.parse(self._pre_buffer)
-        self._pre_buffer = bytearray()
-        if not headers.is_finished:
+        # Trailing headers do not go into the headers, they arrive too late to be trusted like normal headers
+        # Not in Mojolicious: the trailing headers apart, unless they are not valid or over their limits
+        m = re.search(rb'(?:^|\x0a)\x0d?\x0a', bytes(self._pre_buffer))
+        end = m.end() if m else self._pre_buffer.rfind(b'\x0a') + 1
+        if (end > 2 or self._trailers is not None) and not (trailers := self.trailers).is_finished:
+            trailers.parse(self._pre_buffer[:end])
+            if trailers._invalid:  # pyright: ignore[reportPrivateUsage]
+                for name in trailers.names():
+                    trailers.remove(name)
+        del self._pre_buffer[:end]
+        if not m:
             return
         self._chunk_state = 'finished'
 
         # Take care of leftover and replace Transfer-Encoding with Content-Length
-        self._buffer += headers.leftovers()
+        self._buffer += self._pre_buffer
+        self._pre_buffer = bytearray()
+        headers = self.headers
         headers.remove('Transfer-Encoding')
         if not headers.content_length:
             headers.content_length = self._real_size
@@ -859,53 +904,36 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             return
         self._state = 'body'
 
+        # Ambiguous framing
+        length, encoding = headers.content_length, headers.transfer_encoding
+        if (
+            length is not None
+            and not LENGTH_RE.fullmatch(length)
+            or encoding is not None
+            and (length is not None or not re.fullmatch(r'chunked[ \t]*', encoding, re.I))
+        ):
+            self._ambiguous = True
+
         # Take care of leftovers
         leftovers = headers.leftovers()
         self._pre_buffer = bytearray(leftovers)
         self._header_size = self._raw_size - len(leftovers)
 
-    def _inflate(self, chunk: bytes) -> Iterator[bytes]:
-        # Decompress in pieces of 128KiB, as Compress::Raw::Zlib does with WANT_GZIP, LimitOutput and Bufsize
-        self._post_buffer += chunk
-        if self._gz is None:
-            self._gz = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
-        gz = self._gz
-        while len(self._post_buffer) and not gz.eof:
-            try:
-                out = gz.decompress(self._post_buffer, 131072)
-            except zlib.error:
-                return
-            self._post_buffer = gz.unused_data if gz.eof else gz.unconsumed_tail
-            if not len(out):
-                return
-            self._gz_total += len(out)
-            yield out
-
-    # Unlike Mojolicious: the events are taken from the body only for a subscriber of the event sse, where Mojo takes them
-    # from every stream of events, which loses them for whatever reads the body, as the helpers of the proxy do
+    # Unlike Mojolicious: also once the subscriber is gone, as the rest of a stream of events is not a body
     def _takes_sse(self) -> bool:
         return self.is_sse and (self._sse or self.has_subscribers('sse'))
 
-    def _parse_sse(self, buffer: bytearray) -> None:
-        # Connection established, with None for the event that Mojo leaves out
-        if not self._sse:
-            self.emit('sse', None)
-        self._sse = True
+    def _parse_body(self, chunk: bytes) -> None:
+        # Not SSE (events are only parsed if somebody is interested in them)
+        if not self._takes_sse():
+            self.emit('read', chunk)
+            return
 
-        # Unlike Mojolicious: the events of a compressed stream are parsed from the decompressed bytes, where Mojo parses
-        # the compressed ones and finds no event, each piece before the next one, so that the buffer keeps its limit
-        if not (self.auto_decompress and self.is_compressed):
-            return self._parse_sse_events(buffer)
-        chunk = bytes(buffer)
-        del buffer[:]
-        for out in self._inflate(chunk):
-            self._sse_buffer += out
-            self._parse_sse_events(self._sse_buffer)
-            if self._limit:
-                return
-        self._parse_sse_events(self._sse_buffer)
+        # Parse SSE (without transfer and content encoding)
+        buffer = self._sse_buffer
+        offset = len(buffer) - 3
+        buffer += chunk
 
-    def _parse_sse_events(self, buffer: bytearray) -> None:
         # Unlike Mojolicious: one byte order mark at the start of the stream, which HTML ignores, decided once with the
         # first bytes of the stream, which is UTF-8, where Mojo makes it a part of the name of the first field
         if self._sse_start:
@@ -915,28 +943,18 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
                 del buffer[: len(codecs.BOM_UTF8)]
             self._sse_start = False
 
-        # Parse SSE
-        while event := parse_event(buffer):
+        while event := parse_event(buffer, offset):
+            offset = 0
             self.emit('sse', event)
 
         # Check buffer size
-        if len(buffer) > self.max_buffer_size or len(self._post_buffer) > self.max_buffer_size:
+        if len(buffer) > self.max_buffer_size:
             self._state, self._limit = 'finished', True
 
-    # Perl's looks_like_number and the number of a string
+    # Unlike Mojolicious: the digits of a length only, where Mojo takes any number of Perl, as "1e1"
     @staticmethod
-    def _number(value: str | int | float | None) -> int | float | None:
-        if value is None:
-            return None
-        if isinstance(value, int | float):
-            return value
-        try:
-            return int(value.strip())
-        except ValueError:
-            try:
-                return float(value)
-            except ValueError:
-                return None
+    def _number(value: str | None) -> int | None:
+        return int(m[1]) if value is not None and (m := LENGTH_RE.fullmatch(value)) else None
 
     def _parse_until_body(self, chunk: bytes | None) -> None:
         chunk = chunk if chunk is not None else b''
@@ -951,7 +969,6 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             self.emit('body')
 
 
-# The chunks of a body as they arrive, after the one that the content keeps already, which it keeps no more
 # The chunks of a body as they arrive, after the one that the content keeps already, which it keeps no more, and the
 # backpressure of their size, past the buffer of the content, which the content refers to weakly, as it keeps them
 class _Chunks:

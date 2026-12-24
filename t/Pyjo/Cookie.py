@@ -57,13 +57,29 @@ with subtest('Parse multiple request cookies (Netscape)'):
     is_ok(cookies[1].value, 'ROCKET_LAUNCHER_0001', 'right value')
     is_ok(len(cookies), 2, 'no more cookies')
 
-with subtest('Parse multiple request cookies from multiple header values (Netscape)'):
-    cookies = Pyjo.Cookie.Request.parse('CUSTOMER=WILE_E_COYOTE, PART_NUMBER=ROCKET_LAUNCHER_0001')
-    is_ok(cookies[0].name, 'CUSTOMER', 'right name')
-    is_ok(cookies[0].value, 'WILE_E_COYOTE', 'right value')
-    is_ok(cookies[1].name, 'PART_NUMBER', 'right name')
-    is_ok(cookies[1].value, 'ROCKET_LAUNCHER_0001', 'right value')
-    is_ok(len(cookies), 2, 'no more cookies')
+with subtest('Parse request cookies only separated by semicolons (RFC 6265)'):
+
+    def parse(string):
+        return [[cookie.name, cookie.value] for cookie in Pyjo.Cookie.Request.parse(string)]
+
+    with subtest('Comma and whitespace'):
+        is_deeply_ok(parse('a=b, c=d;e = f g=h ;; i'), [['a', 'b, c=d'], ['e', 'f g=h'], ['i', '']], 'right cookies')
+        is_deeply_ok(parse('\xa0a=b\xa0;\tc=\td\t'), [['\xa0a', 'b\xa0'], ['c', 'd']], 'right cookies')
+
+    with subtest('Quotes'):
+        is_deeply_ok(
+            parse('a="b; c=d"; e="f"g; h="i j"'),
+            [['a', '"b'], ['c', 'd"'], ['e', '"f"g'], ['h', 'i j']],
+            'right cookies',
+        )
+
+    with subtest('Injected cookie in incomplete value'):
+        is_deeply_ok(
+            parse('session=1; theme="x,session=2'), [['session', '1'], ['theme', '"x,session=2']], 'right cookies'
+        )
+
+    with subtest('No name'):
+        is_deeply_ok(parse(' ; =a; ="b";'), [], 'no cookies')
 
 with subtest('Parse request cookie without value (RFC 2965)'):
     cookies = Pyjo.Cookie.Request.parse('$Version=1; foo=; $Path="/test"')
@@ -82,13 +98,13 @@ with subtest('Parse quoted request cookie (RFC 2965)'):
     is_ok(len(cookies), 1, 'no more cookies')
 
 with subtest('Parse quoted request cookie roundtrip (RFC 2965)'):
-    cookies = Pyjo.Cookie.Request.parse('$Version=1; foo="b ,a\\";= r\\"\\\\"; $Path="/test"')
+    cookies = Pyjo.Cookie.Request.parse('$Version=1; foo="b ,a\\"= r\\"\\\\"; $Path="/test"')
     is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ,a";= r"\\', 'right value')
+    is_ok(cookies[0].value, 'b ,a"= r"\\', 'right value')
     is_ok(len(cookies), 1, 'no more cookies')
     cookies = Pyjo.Cookie.Request.parse(cookies[0].to_str())
     is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ,a";= r"\\', 'right value')
+    is_ok(cookies[0].value, 'b ,a"= r"\\', 'right value')
     is_ok(len(cookies), 1, 'no more cookies')
 
 with subtest('Parse quoted request cookie roundtrip (RFC 2965, alternative)'):
@@ -102,16 +118,6 @@ with subtest('Parse quoted request cookie roundtrip (RFC 2965, alternative)'):
     is_ok(len(cookies), 1, 'no more cookies')
 
 with subtest('Parse quoted request cookie roundtrip (RFC 2965, another alternative)'):
-    cookies = Pyjo.Cookie.Request.parse('$Version=1; foo="b ;a\\" r\\"\\\\"; $Path="/test"')
-    is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ;a" r"\\', 'right value')
-    is_ok(len(cookies), 1, 'no more cookies')
-    cookies = Pyjo.Cookie.Request.parse(cookies[0].to_str())
-    is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ;a" r"\\', 'right value')
-    is_ok(len(cookies), 1, 'no more cookies')
-
-with subtest('Parse quoted request cookie roundtrip (RFC 2965, yet another alternative)'):
     cookies = Pyjo.Cookie.Request.parse('$Version=1; foo="\\"b a\\" r\\""; $Path="/test"')
     is_ok(cookies[0].name, 'foo', 'right name')
     is_ok(cookies[0].value, '"b a" r"', 'right value')
@@ -247,7 +253,7 @@ with subtest('Parse quoted response cookie (RFC 6265, alternative)'):
         ' ; expires=Thu, 07 Aug 2008 07:07:59 GMT ; secure'
     )
     is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b a" ;r"\\', 'right value')
+    is_ok(cookies[0].value, 'b a\\', 'right value')
     is_ok(cookies[0].domain, 'example.com', 'right domain')
     is_ok(cookies[0].path, '/test', 'right path')
     is_ok(cookies[0].max_age, 60, 'right max age value')
@@ -257,11 +263,11 @@ with subtest('Parse quoted response cookie (RFC 6265, alternative)'):
 
 with subtest('Parse quoted response cookie roundtrip (RFC 6265)'):
     cookies = Pyjo.Cookie.Response.parse(
-        'foo="b ,a\\";= r\\"\\\\"; Domain=example.com; Path=/test; Max-Age=60;'
+        'foo="b ,a\\"= r\\"\\\\"; Domain=example.com; Path=/test; Max-Age=60;'
         ' Expires=Thu, 07 Aug 2008 07:07:59 GMT; Secure'
     )
     is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ,a";= r"\\', 'right value')
+    is_ok(cookies[0].value, 'b ,a"= r"\\', 'right value')
     is_ok(cookies[0].domain, 'example.com', 'right domain')
     is_ok(cookies[0].path, '/test', 'right path')
     is_ok(cookies[0].max_age, 60, 'right max age value')
@@ -270,7 +276,7 @@ with subtest('Parse quoted response cookie roundtrip (RFC 6265)'):
     is_ok(len(cookies), 1, 'no more cookies')
     cookies = Pyjo.Cookie.Response.parse(cookies[0].to_str())
     is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ,a";= r"\\', 'right value')
+    is_ok(cookies[0].value, 'b ,a"= r"\\', 'right value')
     is_ok(cookies[0].domain, 'example.com', 'right domain')
     is_ok(cookies[0].path, '/test', 'right path')
     is_ok(cookies[0].max_age, 60, 'right max age value')
@@ -301,22 +307,13 @@ with subtest('Parse quoted response cookie roundtrip (RFC 6265, alternative)'):
     is_ok(cookies[0].secure, True, 'right secure flag')
     is_ok(len(cookies), 1, 'no more cookies')
 
-with subtest('Parse quoted response cookie roundtrip (RFC 6265, another alternative)'):
+with subtest('Parse quoted response cookie with semicolon'):
     cookies = Pyjo.Cookie.Response.parse(
         'foo="b ;a\\" r\\"\\\\"; Domain=example.com; Path=/test; Max-Age=60;'
         ' Expires=Thu, 07 Aug 2008 07:07:59 GMT;  Secure'
     )
     is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ;a" r"\\', 'right value')
-    is_ok(cookies[0].domain, 'example.com', 'right domain')
-    is_ok(cookies[0].path, '/test', 'right path')
-    is_ok(cookies[0].max_age, 60, 'right max age value')
-    is_ok(cookies[0].expires, 1218092879, 'right expires value')
-    is_ok(cookies[0].secure, True, 'right secure flag')
-    is_ok(len(cookies), 1, 'no more cookies')
-    cookies = Pyjo.Cookie.Response.parse(cookies[0].to_str())
-    is_ok(cookies[0].name, 'foo', 'right name')
-    is_ok(cookies[0].value, 'b ;a" r"\\', 'right value')
+    is_ok(cookies[0].value, '"b', 'right value')
     is_ok(cookies[0].domain, 'example.com', 'right domain')
     is_ok(cookies[0].path, '/test', 'right path')
     is_ok(cookies[0].max_age, 60, 'right max age value')
@@ -324,7 +321,7 @@ with subtest('Parse quoted response cookie roundtrip (RFC 6265, another alternat
     is_ok(cookies[0].secure, True, 'right secure flag')
     is_ok(len(cookies), 1, 'no more cookies')
 
-with subtest('Parse quoted response cookie roundtrip (RFC 6265, yet another alternative)'):
+with subtest('Parse quoted response cookie roundtrip (RFC 6265, another alternative)'):
     cookies = Pyjo.Cookie.Response.parse(
         'foo="\\"b a\\" r\\""; Domain=example.com; Path=/test; Max-Age=60;'
         ' Expires=Thu, 07 Aug 2008 07:07:59 GMT; Secure'
@@ -449,6 +446,16 @@ with subtest('Parse response cookie with two digit year (RFC 6265)'):
     is_ok(cookies[0].expires, 942189160, 'right expires value')
     is_ok(cookies[0].secure, True, 'right secure flag')
     is_ok(len(cookies), 1, 'no more cookies')
+
+with subtest('Request cookie with semicolon'):
+    for attr in ('name', 'value'):
+        cookie = Pyjo.Cookie.Request.new(**{'name': 'foo', 'value': 'bar', attr: 'a; session=b'})
+        throws_ok(cookie.to_str, re.compile(r'^Invalid characters in cookie ".+"'), 'right error')
+
+with subtest('Response cookie with semicolon'):
+    for attr in ('name', 'value', 'domain', 'path', 'samesite', 'max_age'):
+        cookie = Pyjo.Cookie.Response.new(**{'name': 'foo', 'value': 'bar', attr: 'a; Domain=example.com'})
+        throws_ok(cookie.to_str, re.compile(r'^Invalid characters in cookie ".+"'), 'right error')
 
 with subtest('Abstract methods'):
     throws_ok(

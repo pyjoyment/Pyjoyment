@@ -434,9 +434,13 @@ def _cgi(tx: Any, c: Any) -> dict[str, str]:  # pyright: ignore[reportUnusedFunc
     if (port := tx.remote_port) is not None:
         env['REMOTE_PORT'] = str(port)
 
-    # Headers, joined as CGI has them, and the length of the body, which is whole, as it has been read
+    # Headers, joined as CGI has them, and the length of the body, which is whole, as it has been read. A name with an
+    # underscore is left out, as nginx does, since it would be the one with a dash, as X_Forwarded_For that a client
+    # sends through a proxy that sets X-Forwarded-For
     headers = req.headers
     for name in headers.names():
+        if '_' in name:
+            continue
         key = name.upper().replace('-', '_')
         if key == 'CONTENT_TYPE':
             env[key] = headers.header(name)

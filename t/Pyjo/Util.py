@@ -87,6 +87,7 @@ import re
 import sys
 import tempfile
 import textwrap
+import time
 import traceback
 import types
 import warnings
@@ -208,6 +209,16 @@ with subtest('split_cookie_header'):
         [('a', 'b')],
     ]
     is_deeply_ok(split_cookie_header(header), tree, 'right result')
+
+# Not in Mojolicious: a quoted value with many backslashes and no end, whose time grew exponentially, as Python has no
+# cache of the states of a regular expression, which Perl has
+with subtest('Quoted value without an end'):
+    value = 'a="' + '\\' * 10000
+    started = time.monotonic()
+    is_deeply_ok(split_header(value), [[('a', '"' + '\\' * 10000)]], 'right result of split_header')
+    is_deeply_ok(split_cookie_header(value), [[('a', '"' + '\\' * 10000)]], 'right result of split_cookie_header')
+    is_deeply_ok(header_params(value)[0], {'a': '"' + '\\' * 10000}, 'right result of header_params')
+    ok(time.monotonic() - started < 5, 'at once')
 
 with subtest('header_params'):
     is_deeply_ok(header_params(''), ({}, ''), 'right result')

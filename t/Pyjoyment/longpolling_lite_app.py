@@ -392,7 +392,7 @@ with subtest('Rendering of template'):
 with subtest('Trailing headers'):
     t.get_ok('/trailers').status_is(200).header_is('Trailer', 'Grpc-Status').content_is('one two')
     is_ok(t.tx.res.trailers.header('Grpc-Status'), '0', 'trailing header')
-    is_ok(t.tx.res.headers.header('Grpc-Status'), '0', 'merged into the headers')
+    is_ok(t.tx.res.headers.header('Grpc-Status'), None, 'not merged into the headers')
 
 with subtest('Request timeout'):
     t.ua.request_timeout = 0.5

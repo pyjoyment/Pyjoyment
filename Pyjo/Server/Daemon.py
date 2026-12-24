@@ -113,8 +113,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server::Daemon <https://github.com/mojolicious/mojo/blob/v9.54/lib/Mojo/Server/Daemon.pm>`_
-of Mojolicious 9.54.
+Ported from `Mojo::Server::Daemon <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/Daemon.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -826,7 +826,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         if handle.family != getattr(socket, 'AF_UNIX', None):
             if (addr := c.get('addr')) is None:
                 addr = c['addr'] = (*_address(handle.getsockname), *_address(handle.getpeername))
-            tx.local_address, tx.local_port, tx.remote_address, tx.remote_port = addr
+            tx.local_address, tx.local_port, address, tx.remote_port = addr
+            self._remote_address(tx, address)
         if c.get('tls'):
             tx.req.url.base.scheme = 'https'
         tx.management = self._management(c)
@@ -854,8 +855,13 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
             if error := req.error:
                 this._trace(id, error['message'])
 
+            # Bad request (the application only gets to see requests with errors if all of their headers could be parsed)
+            if req._bad:  # pyright: ignore[reportPrivateUsage]
+                tx.res.code = 400
+                tx.resume()
+
             # WebSocket
-            if req.is_handshake:
+            elif req.is_handshake:
                 ws = this._connections[id]['next'] = Pyjo.Transaction.WebSocket.new(handshake=tx)
                 this.emit('request', server_handshake(ws))
 
@@ -865,7 +871,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
             # Last keep-alive request or corrupted connection
             c = this._connections.get(id, {})
-            if (c.get('requests') or 1) >= (100 if this.max_requests is None else this.max_requests) or req.error:
+            corrupted = req.error or req._bad  # pyright: ignore[reportPrivateUsage]
+            if (c.get('requests') or 1) >= (100 if this.max_requests is None else this.max_requests) or corrupted:
                 tx.res.headers.connection = 'close'
 
             def resume(tx: Pyjo.Transaction.HTTP.object) -> None:

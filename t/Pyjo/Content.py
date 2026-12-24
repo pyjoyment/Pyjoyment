@@ -79,6 +79,8 @@ with subtest('Multipart boundary detection'):
     content.headers.content_type = 'MultiPart/Form-Data; BounDaRy="foo 123"'
     is_ok(content.boundary, 'foo 123', 'right boundary')
     is_ok(content.boundary, content.build_boundary(), 'same boundary')
+    content.headers.content_type = 'text/plain; foo=multipart; boundary=bar'
+    is_ok(content.boundary, None, 'no boundary')
 
 with subtest('Charset detection'):
     content = Pyjo.Content.Single.new()

@@ -104,6 +104,183 @@ with subtest('Parse broken start-line'):
     is_ok(req.error['message'], 'Bad request start-line', 'right error')
     ok(not req.is_limit_exceeded, 'limit is not exceeded')
 
+with subtest('Parse broken HTTP 1.1 message with invalid header'):
+    with subtest('Missing colon'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aFoo\x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0aHello')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request header', 'right error')
+        ok(not req.is_limit_exceeded, 'limit is not exceeded')
+
+    with subtest('Whitespace before colon'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Length : 5\x0d\x0a\x0d\x0aHello')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request header', 'right error')
+
+    with subtest('Whitespace before first header'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0a \x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0aHello')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request header', 'right error')
+
+    with subtest('Bare carriage return'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aFoo: a\x0dContent-Length: 5\x0d\x0a\x0d\x0aHello')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request header', 'right error')
+        is_ok(req.headers.header('Foo'), 'a Content-Length: 5', 'right "Foo" value')
+
+with subtest('Parse HTTP 1.1 multipart request with bare carriage return in part header'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/form-data; boundary=xx\x0d\x0a')
+    req.parse(b'Content-Length: 71\x0d\x0a\x0d\x0a--xx\x0d\x0aContent-Disposition: form-data; name="a"\x0d\x0a')
+    req.parse(b'Foo: b\x0dc\x0d\x0a\x0d\x0ad\x0d\x0a--xx--\x0d\x0a')
+    ok(req.is_finished, 'request is finished')
+    ok(not req.error, 'no error')
+    is_ok(req.param('a'), 'd', 'right value')
+    is_ok(req.content.parts[0].headers.header('Foo'), 'b c', 'right "Foo" value')
+
+with subtest('Parse broken HTTP 1.1 message with invalid Content-Length'):
+    with subtest('Negative'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Length: -5\x0d\x0a\x0d\x0aHello')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request framing', 'right error')
+        ok(not req.is_limit_exceeded, 'limit is not exceeded')
+
+    with subtest('Not an integer'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Length: 1e1\x0d\x0a\x0d\x0aHelloWorld')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request framing', 'right error')
+
+    with subtest('Multiple values'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Length: 5\x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0aHello')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request framing', 'right error')
+
+    # Not in Mojolicious: what int() of Python takes and HTTP does not
+    with subtest('Integer of Python'):
+        for value in (b'1_0', b'+3', b'\xb2', b'\xa05', b'0x5', b'5.0', b'5, 5'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Length: ' + value + b'\x0d\x0a\x0d\x0aHelloWorld')
+            ok(req.is_finished, f'request is finished ({value!r})')
+            is_ok(req.error['message'], 'Bad request framing', f'right error ({value!r})')
+
+with subtest('Parse broken HTTP 1.1 message with invalid Transfer-Encoding'):
+    chunks = b'5\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a'
+
+    with subtest('Unsupported'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: xchunked\x0d\x0a\x0d\x0a' + chunks)
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request framing', 'right error')
+        ok(not req.is_limit_exceeded, 'limit is not exceeded')
+
+    with subtest('Not chunked last'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked, gzip\x0d\x0a\x0d\x0a' + chunks)
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request framing', 'right error')
+
+    with subtest('Unsupported whitespace'):
+        for value in (b'\x0bchunked', b'\x0cchunked', b'\x85chunked', b'\xa0chunked', b'chunked\x0b', b'chunked\xa0'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: ' + value + b'\x0d\x0a\x0d\x0a' + chunks)
+            ok(req.is_finished, 'request is finished')
+            is_ok(req.error['message'], 'Bad request framing', 'right error')
+
+    with subtest('With Content-Length'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked\x0d\x0aContent-Length: 30\x0d\x0a\x0d\x0a')
+        req.parse(chunks + b'GET /foo HTTP/1.1\x0d\x0a\x0d\x0a')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error['message'], 'Bad request framing', 'right error')
+        is_ok(req.body, b'Hello', 'right content')
+
+    with subtest('With Content-Length (multipart)'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/form-data; boundary=xx\x0d\x0a')
+        req.parse(b'Transfer-Encoding: chunked\x0d\x0aContent-Length: 30\x0d\x0a\x0d\x0a')
+        req.parse(b'3d\x0d\x0a--xx\x0d\x0aContent-Disposition: form-data; name="a"\x0d\x0a\x0d\x0a')
+        req.parse(b'b\x0d\x0a--xx--\x0d\x0a\x0d\x0a0\x0d\x0a\x0d\x0a')
+        ok(req.is_finished, 'request is finished')
+        ok(req.content.is_multipart, 'multipart content')
+        is_ok(req.error['message'], 'Bad request framing', 'right error')
+
+    with subtest('Different case'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: Chunked\x0d\x0a\x0d\x0a' + chunks)
+        ok(req.is_finished, 'request is finished')
+        ok(not req.error, 'no error')
+        is_ok(req.body, b'Hello', 'right content')
+
+with subtest('Parse broken HTTP 1.1 message with invalid chunks'):
+    head = b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a'
+    next_req = b'GET /foo HTTP/1.1\x0d\x0a\x0d\x0a'
+
+    with subtest('Invalid'):
+        tests = {
+            'hexadecimal prefix': b'0xA\x0d\x0a\x0d\x0a',
+            'not hexadecimal': b'Hello\x0d\x0a',
+            'size too large': b'10000000000000005\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a',
+            'garbage after size': b'5 a\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a',
+            'solitary LF': b'5;a\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a',
+            'LF after data': b'5\x0d\x0aHello\x0a0\x0d\x0a\x0d\x0a',
+            'nothing after data': b'5\x0d\x0aHello0\x0d\x0a\x0d\x0a',
+            'CR in extension': b'5;a\x0db\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a',
+            'empty line at start': b'\x0d\x0a5\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a',
+            # Not in Mojolicious: what int(..., 16) of Python takes and HTTP does not
+            'underscore': b'1_0\x0d\x0a0123456789abcdef\x0d\x0a0\x0d\x0a\x0d\x0a',
+            'sign': b'+5\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a',
+        }
+        for name in sorted(tests):
+            req = Pyjo.Message.Request.new().parse(head + tests[name] + next_req)
+            ok(req.is_finished, f'request is finished ({name})')
+            is_ok(req.error['message'], 'Bad request framing', f'right error ({name})')
+
+    with subtest('Valid'):
+        body = b'5\x0d\x0aHello\x0d\x0a00A;foo="bar"\x0d\x0a0123456789\x0d\x0a1 ;foo\x0d\x0a!\x0d\x0a0\x0d\x0a\x0d\x0a'
+        req = Pyjo.Message.Request.new().parse(head + body + next_req)
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error, None, 'no error')
+        is_ok(req.body, b'Hello0123456789!', 'right content')
+        is_ok(req.content.leftovers(), next_req, 'right leftovers')
+
+        req = Pyjo.Message.Request.new()
+        for char in head + body:
+            req.parse(bytes([char]))
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.error, None, 'no error')
+        is_ok(req.body, b'Hello0123456789!', 'right content')
+
+with subtest('Parse HTTP 1.1 request with leading empty lines'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'\x0d\x0a')
+    ok(not req.is_finished, 'request is not finished')
+    ok(not req.error, 'no error')
+    req.parse(b'\x0d\x0a\x0a')
+    ok(not req.is_finished, 'request is not finished')
+    ok(not req.error, 'no error')
+    req.parse(b'GET /foo HTTP/1.1\x0d\x0aHost: example.com\x0d\x0a\x0d\x0a')
+    ok(req.is_finished, 'request is finished')
+    ok(not req.error, 'no error')
+    is_ok(req.method, 'GET', 'right method')
+    is_ok(req.url, '/foo', 'right URL')
+    is_ok(req.headers.host, 'example.com', 'right "Host" value')
+
+with subtest('Parse pipelined HTTP 1.1 chunked messages with "Content-Length" trailing header'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    req.parse(b'5\x0d\x0aHello\x0d\x0a0\x0d\x0aContent-Length: 30\x0d\x0a\x0d\x0a')
+    req.parse(b'GET /foo HTTP/1.1\x0d\x0a\x0d\x0a')
+    ok(req.is_finished, 'request is finished')
+    ok(not req.error, 'no error')
+    is_ok(req.body, b'Hello', 'right content')
+    is_ok(req.content.leftovers(), b'GET /foo HTTP/1.1\x0d\x0a\x0d\x0a', 'right leftovers')
+
 with subtest('Parse broken HTTP 1.1 message with header exceeding line limit'):
     req = Pyjo.Message.Request.new()
     req.parse(b'GET / HTTP/1.1\x0d\x0a')
@@ -145,6 +322,13 @@ with subtest('Parse broken HTTP 1.1 message with start-line exceeding line limit
     is_ok(req.url, '', 'no URL')
     is_ok(req.cookie('a'), None, 'no value')
     is_ok(req.body, b'', 'no content')
+
+with subtest('Parse broken HTTP 1.1 message with start-line exceeding line limit (leading empty lines)'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'\x0d\x0a\x0d\x0aGET /' + b'abcd' * 131072 + b' HTTP/1.1\x0d\x0a\x0d\x0a')
+    ok(req.is_finished, 'request is finished')
+    is_ok(req.error['message'], 'Maximum start-line size exceeded', 'right error')
+    ok(req.is_limit_exceeded, 'limit is exceeded')
 
 with subtest('Parse pipelined HTTP 1.1 messages exceeding leftover limit'):
     req = Pyjo.Message.Request.new()
@@ -224,6 +408,7 @@ with subtest('Parse HTTP 1.1 multipart request exceeding part limit'):
             ok(req.is_finished, 'request is finished')
             ok(req.is_limit_exceeded, 'limit is exceeded')
             is_ok(req.error['message'], 'Maximum number of parts exceeded', 'right error')
+            is_ok(len(req.content.parts), 3, 'no unnecessary parts')
 
         with subtest('Nested multipart content shares the limit'):
             req = Pyjo.Message.Request.new()
@@ -240,6 +425,118 @@ with subtest('Parse HTTP 1.1 multipart request exceeding part limit'):
             is_ok(req.error['message'], 'Maximum number of parts exceeded', 'right error')
     finally:
         del os.environ['PYJO_MAX_PARTS']
+
+with subtest('Parse HTTP 1.1 multipart request with part exceeding limits'):
+    head = b'POST / HTTP/1.1\x0d\x0aContent-Length: 1000\x0d\x0aContent-Type: multipart/form-data; boundary=x\x0d\x0a'
+
+    with subtest('Buffer size'):
+        os.environ['PYJO_MAX_BUFFER_SIZE'] = '50'
+        try:
+            req = Pyjo.Message.Request.new()
+            req.parse(head + b'\x0d\x0a--x\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+            ok(not req.is_finished, 'request is not finished')
+            req.parse(b'a' * 100)
+            ok(req.is_finished, 'request is finished')
+            ok(req.is_limit_exceeded, 'limit is exceeded')
+            is_ok(req.error['message'], 'Maximum buffer size exceeded', 'right error')
+        finally:
+            del os.environ['PYJO_MAX_BUFFER_SIZE']
+
+    with subtest('Number of header lines'):
+        os.environ['PYJO_MAX_LINES'] = '5'
+        try:
+            req = Pyjo.Message.Request.new()
+            req.parse(head + b'\x0d\x0a--x\x0d\x0a' + b'A: a\x0d\x0a' * 10)
+            ok(req.is_finished, 'request is finished')
+            ok(req.is_limit_exceeded, 'limit is exceeded')
+            is_ok(req.error['message'], 'Maximum header size exceeded', 'right error')
+        finally:
+            del os.environ['PYJO_MAX_LINES']
+
+with subtest('Parse HTTP 1.1 multipart request with deeply nested content'):
+    req = Pyjo.Message.Request.new()
+    body = b''.join(
+        b'--b%d-\x0d\x0aContent-Type: multipart/mixed; boundary=b%d-\x0d\x0a\x0d\x0a' % (i, i + 1) for i in range(1, 21)
+    )
+    req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/mixed; boundary=b1-\x0d\x0a')
+    req.parse(b'Content-Length: 10000\x0d\x0a\x0d\x0a' + body + b'a' * 1000)
+    content, depth = req.content, 0
+    while content.is_multipart:
+        content, depth = content.parts[-1], depth + 1
+    is_ok(depth, 10, 'right depth')
+    is_ok(req.error, None, 'no error')
+    like_ok(content.asset.slurp(), rb'^--b11-\x0d\x0a', 'right content')
+
+with subtest('Parse HTTP 1.1 request with event stream'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: text/event-stream\x0d\x0aContent-Length: 11\x0d\x0a\x0d\x0a')
+    req.parse(b'data: One\x0a\x0a')
+    ok(req.is_finished, 'request is finished')
+    is_ok(req.body, b'data: One\x0a\x0a', 'right content')
+
+with subtest('Parse HTTP 1.1 urlencoded request exceeding parameter limit'):
+    os.environ['PYJO_MAX_PARAMS'] = '3'
+    try:
+        head = b'POST / HTTP/1.1\x0d\x0aContent-Type: application/x-www-form-urlencoded\x0d\x0a'
+
+        with subtest('Within limit'):
+            req = Pyjo.Message.Request.new()
+            req.parse(head + b'Content-Length: 11\x0d\x0a\x0d\x0aa=1&b=2&c=3')
+            ok(req.is_finished, 'request is finished')
+            is_deeply_ok(req.body_params.names(), ['a', 'b', 'c'], 'right names')
+            ok(not req.is_limit_exceeded, 'limit is not exceeded')
+            is_ok(req.error, None, 'no error')
+
+        with subtest('Exceeding limit'):
+            req = Pyjo.Message.Request.new()
+            req.parse(head + b'Content-Length: 15\x0d\x0a\x0d\x0aa=1&b=2&c=3&d=4')
+            ok(req.is_finished, 'request is finished')
+            is_ok(req.error, None, 'no error')
+            is_deeply_ok(req.body_params.names(), [], 'no names')
+            ok(req.is_limit_exceeded, 'limit is exceeded')
+            is_ok(req.error['message'], 'Maximum number of parameters exceeded', 'right error')
+            is_ok(req.param('a'), None, 'no value')
+    finally:
+        del os.environ['PYJO_MAX_PARAMS']
+
+with subtest('Parse HTTP 1.1 request exceeding cookie limit'):
+    os.environ['PYJO_MAX_COOKIES'] = '3'
+    try:
+        with subtest('Within limit'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'GET / HTTP/1.1\x0d\x0aCookie: a=1; b=2; c=3\x0d\x0a\x0d\x0a')
+            ok(req.is_finished, 'request is finished')
+            is_deeply_ok([cookie.name for cookie in req.cookies()], ['a', 'b', 'c'], 'right names')
+            ok(not req.is_limit_exceeded, 'limit is not exceeded')
+            is_ok(req.error, None, 'no error')
+
+        with subtest('Exceeding limit'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'GET / HTTP/1.1\x0d\x0aCookie: a=1; b=2\x0d\x0aCookie: c=3; d=4\x0d\x0a\x0d\x0a')
+            ok(req.is_finished, 'request is finished')
+            is_ok(req.error, None, 'no error')
+            is_deeply_ok(req.cookies(), [], 'no cookies')
+            ok(req.is_limit_exceeded, 'limit is exceeded')
+            is_ok(req.error['message'], 'Maximum number of cookies exceeded', 'right error')
+            is_ok(req.cookie('a'), None, 'no cookie')
+
+        with subtest('Multiple headers'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'GET / HTTP/1.1\x0d\x0aCookie: a=1; b=2, 3\x0d\x0aCookie: c=4\x0d\x0a\x0d\x0a')
+            is_deeply_ok(
+                [[cookie.name, cookie.value] for cookie in req.cookies()],
+                [['a', '1'], ['b', '2, 3'], ['c', '4']],
+                'right cookies',
+            )
+            is_ok(req.error, None, 'no error')
+
+        with subtest('Repeated separators'):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'GET / HTTP/1.1\x0d\x0aCookie: a=1;   b=2 ; c=3\x0d\x0a\x0d\x0a')
+            is_deeply_ok([cookie.name for cookie in req.cookies()], ['a', 'b', 'c'], 'right names')
+            is_ok(req.error, None, 'no error')
+    finally:
+        del os.environ['PYJO_MAX_COOKIES']
 
 with subtest('Parse HTTP 1.1 start-line, no headers and body'):
     req = Pyjo.Message.Request.new()
@@ -722,7 +1019,7 @@ with subtest('Parse HTTP 1.1 chunked request with trailing headers'):
     req = Pyjo.Message.Request.new()
     req.parse(b'POST /foo/bar/baz.html?foo=13&bar=23 HTTP/1.1\x0d\x0a')
     req.parse(b'Content-Type: text/plain\x0d\x0a')
-    req.parse(b'Transfer-Encoding: whatever\x0d\x0a')
+    req.parse(b'Transfer-Encoding: chunked\x0d\x0a')
     req.parse(b'Trailer: X-Trailer1; X-Trailer2\x0d\x0a\x0d\x0a')
     req.parse(b'4\x0d\x0a')
     req.parse(b'abcd\x0d\x0a')
@@ -737,8 +1034,8 @@ with subtest('Parse HTTP 1.1 chunked request with trailing headers'):
     is_ok(req.url, '/foo/bar/baz.html?foo=13&bar=23', 'right URL')
     is_ok(req.query_params, 'foo=13&bar=23', 'right parameters')
     is_ok(req.headers.content_type, 'text/plain', 'right "Content-Type" value')
-    is_ok(req.headers.header('X-Trailer1'), 'test', 'right "X-Trailer1" value')
-    is_ok(req.headers.header('X-Trailer2'), '123', 'right "X-Trailer2" value')
+    is_ok(req.headers.header('X-Trailer1'), None, 'no "X-Trailer1" value')
+    is_ok(req.headers.header('X-Trailer2'), None, 'no "X-Trailer2" value')
     is_ok(req.headers.content_length, '13', 'right "Content-Length" value')
     is_ok(req.content.asset.size, 13, 'right size')
     is_ok(req.content.asset.slurp(), b'abcdabcdefghi', 'right content')
@@ -763,7 +1060,7 @@ with subtest('Parse HTTP 1.1 chunked request with trailing headers (different va
     is_ok(req.query_params, 'foo=13&bar=23', 'right parameters')
     ok(req.headers.transfer_encoding is None, 'no "Transfer-Encoding" value')
     is_ok(req.headers.content_type, 'text/plain', 'right "Content-Type" value')
-    is_ok(req.headers.header('X-Trailer'), '777', 'right "X-Trailer" value')
+    is_ok(req.headers.header('X-Trailer'), None, 'no "X-Trailer" value')
     is_ok(req.headers.content_length, '13', 'right "Content-Length" value')
     is_ok(req.content.asset.size, 13, 'right size')
     is_ok(req.content.asset.slurp(), b'abcdabcdefghi', 'right content')
@@ -785,8 +1082,8 @@ with subtest('Parse HTTP 1.1 chunked request with trailing headers (different va
     is_ok(req.url, '/foo/bar/baz.html?foo=13&bar=23', 'right URL')
     is_ok(req.query_params, 'foo=13&bar=23', 'right parameters')
     is_ok(req.headers.content_type, 'text/plain', 'right "Content-Type" value')
-    is_ok(req.headers.header('X-Trailer1'), 'test', 'right "X-Trailer1" value')
-    is_ok(req.headers.header('X-Trailer2'), '123', 'right "X-Trailer2" value')
+    is_ok(req.headers.header('X-Trailer1'), None, 'no "X-Trailer1" value')
+    is_ok(req.headers.header('X-Trailer2'), None, 'no "X-Trailer2" value')
     is_ok(req.headers.content_length, '13', 'right "Content-Length" value')
     is_ok(req.content.asset.size, 13, 'right size')
     is_ok(req.content.asset.slurp(), b'abcdabcdefghi', 'right content')
@@ -807,11 +1104,66 @@ with subtest('Parse HTTP 1.1 chunked request with trailing headers (no Trailer h
     is_ok(req.url, '/foo/bar/baz.html?foo=13&bar=23', 'right URL')
     is_ok(req.query_params, 'foo=13&bar=23', 'right parameters')
     is_ok(req.headers.content_type, 'text/plain', 'right "Content-Type" value')
-    is_ok(req.headers.header('X-Trailer1'), 'test', 'right "X-Trailer1" value')
-    is_ok(req.headers.header('X-Trailer2'), '123', 'right "X-Trailer2" value')
+    is_ok(req.headers.header('X-Trailer1'), None, 'no "X-Trailer1" value')
+    is_ok(req.headers.header('X-Trailer2'), None, 'no "X-Trailer2" value')
     is_ok(req.headers.content_length, '13', 'right "Content-Length" value')
     is_ok(req.content.asset.size, 13, 'right size')
     is_ok(req.content.asset.slurp(), b'abcdabcdefghi', 'right content')
+
+with subtest('Parse HTTP 1.1 chunked request with trailing headers (existing header)'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'POST / HTTP/1.1\x0d\x0a')
+    req.parse(b'X-Forwarded-For: 192.168.2.1\x0d\x0a')
+    req.parse(b'Transfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    req.parse(b'4\x0d\x0a')
+    req.parse(b'abcd\x0d\x0a')
+    req.parse(b'0\x0d\x0aX-Forwarded-For: 127.0.0.1\x0d\x0aX-Trailer: test\x0d\x0a\x0d\x0a')
+    ok(req.is_finished, 'request is finished')
+    ok(not req.error, 'no error')
+    is_ok(req.headers.header('X-Forwarded-For'), '192.168.2.1', 'right "X-Forwarded-For" value')
+    is_ok(req.headers.header('X-Trailer'), None, 'no "X-Trailer" value')
+    is_ok(req.body, b'abcd', 'right content')
+    # Not in Mojolicious: the trailing headers on their own
+    is_deeply_ok(req.trailers.to_dict(), {'X-Forwarded-For': '127.0.0.1', 'X-Trailer': 'test'}, 'right trailers')
+
+with subtest('Parse HTTP 1.1 chunked request with many trailing headers'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    req.parse(b'4\x0d\x0aabcd\x0d\x0a0\x0d\x0a' + b'X-Trailer: test\x0d\x0a' * 5000 + b'broken\x0d')
+    ok(not req.is_finished, 'request is not finished')
+    req.parse(b'\x0a\x0d')
+    ok(not req.is_finished, 'request is not finished')
+    req.parse(b'\x0aGET / HTTP/1.1\x0d\x0a\x0d\x0a')
+    ok(req.is_finished, 'request is finished')
+    ok(not req.error, 'no error')
+    is_ok(req.headers.header('X-Trailer'), None, 'no "X-Trailer" value')
+    is_ok(req.headers.content_length, '4', 'right "Content-Length" value')
+    is_ok(req.body, b'abcd', 'right content')
+    is_ok(req.content.leftovers(), b'GET / HTTP/1.1\x0d\x0a\x0d\x0a', 'right leftovers')
+    # Not in Mojolicious: the trailing headers on their own
+    is_deeply_ok(req.trailers.names(), [], 'no trailers over the limit')
+
+# Not in Mojolicious: an invalid trailing header
+with subtest('Parse HTTP 1.1 chunked request with invalid trailing headers'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    req.parse(b'4\x0d\x0aabcd\x0d\x0a0\x0d\x0aX-Trailer: test\x0d\x0abroken\x0d\x0a\x0d\x0aGET')
+    ok(req.is_finished, 'request is finished')
+    ok(not req.error, 'no error')
+    is_ok(req.body, b'abcd', 'right content')
+    is_ok(req.content.leftovers(), b'GET', 'right leftovers')
+    is_deeply_ok(req.trailers.names(), [], 'no trailers')
+
+with subtest('Parse HTTP 1.1 chunked request with trailing header exceeding buffer limit'):
+    req = Pyjo.Message.Request.new()
+    req.parse(b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a')
+    req.parse(b'4\x0d\x0aabcd\x0d\x0a0\x0d\x0aX-Trailer: ')
+    ok(not req.is_finished, 'request is not finished')
+    for _ in range(3):
+        req.parse(b'a' * 131072)
+    ok(req.is_finished, 'request is finished')
+    is_ok(req.error['message'], 'Maximum buffer size exceeded', 'right error')
+    ok(req.is_limit_exceeded, 'limit is exceeded')
 
 with subtest('Parse HTTP 1.1 multipart request'):
     req = Pyjo.Message.Request.new()
@@ -1756,6 +2108,16 @@ with subtest('Build HTTP 1.1 chunked request'):
     is_ok(req.headers.transfer_encoding, None, 'no "Transfer-Encoding" value')
     is_ok(req.body, b'hello world!hello world2!\n\n', 'right content')
 
+with subtest('Build HTTP 1.1 chunked request (no content)'):
+    req = Pyjo.Message.Request.new()
+    req.method = 'POST'
+    req.url.parse('http://127.0.0.1')
+    req.content.write_chunk(b'')
+    req = Pyjo.Message.Request.new().parse(req.to_bytes())
+    ok(req.is_finished, 'request is finished')
+    is_ok(req.error, None, 'no error')
+    is_ok(req.body, b'', 'no content')
+
 # Not in Mojolicious: the trailing headers of the last chunk
 with subtest('Build HTTP 1.1 chunked request with trailing headers'):
     req = Pyjo.Message.Request.new()
@@ -1771,7 +2133,7 @@ with subtest('Build HTTP 1.1 chunked request with trailing headers'):
     ok(req.is_finished, 'request is finished')
     is_ok(req.body, b'hello world!', 'right content')
     is_deeply_ok(req.trailers.to_dict(), {'X-Checksum': 'abc', 'X-Count': '1'}, 'right trailers')
-    is_ok(req.headers.header('X-Checksum'), 'abc', 'right "X-Checksum" value')
+    is_ok(req.headers.header('X-Checksum'), None, 'no "X-Checksum" value')
     is_ok(req.headers.content_length, '12', 'right "Content-Length" value')
 
 with subtest('Build full HTTP 1.1 request with cookies'):
@@ -1924,6 +2286,7 @@ with subtest('Parse and clone multipart/form-data request (changing size)'):
 with subtest('Parse multipart/form-data request with charset'):
     req = Pyjo.Message.Request.new()
     is_ok(req.default_charset, 'UTF-8', 'default charset is UTF-8')
+    req.default_charset = 'Shift_JIS'
     yatta = 'やった'
     yatta_sjis = encode('Shift_JIS', yatta)
     multipart = (
@@ -1950,6 +2313,29 @@ with subtest('Parse multipart/form-data request with charset'):
     is_ok(req.url, '/example/yatta', 'right URL')
     is_ok(req.param(yatta), yatta, 'right value')
     is_ok(req.content.parts[0].asset.slurp(), yatta_sjis, 'right content')
+
+with subtest('Charset from the client is ignored'):
+    snowman = '☃'.encode()
+
+    with subtest('Text'):
+        req = Pyjo.Message.Request.new()
+        req.headers.content_type = 'text/plain; charset=UTF-16'
+        is_ok(req.content.charset, 'UTF-16', 'right charset')
+        is_ok(req.set(body=snowman).text, '☃', 'right content')
+        is_ok(req.set(body=b'\xe4').text, '\xe4', 'not decoded')
+
+    with subtest('Form'):
+        req = Pyjo.Message.Request.new()
+        # Unlike Mojolicious: a charset of Python, where Mojo has MIME-Header
+        req.headers.content_type = 'application/x-www-form-urlencoded; charset=punycode'
+        is_ok(req.set(body=b'a=' + snowman).param('a'), '☃', 'right value')
+
+    with subtest('Multipart form'):
+        req = Pyjo.Message.Request.new()
+        form = b'--a\x0d\x0aContent-Disposition: form-data; name="b"\x0d\x0a\x0d\x0a' + snowman + b'\x0d\x0a--a--'
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Type: multipart/form-data; charset=hz; boundary=a\x0d\x0a')
+        req.parse(b'Content-Length: %d\x0d\x0a\x0d\x0a' % len(form) + form)
+        is_ok(req.param('b'), '☃', 'right value')
 
 with subtest('WebKit multipart/form-data request'):
     req = Pyjo.Message.Request.new()
@@ -2332,6 +2718,27 @@ with subtest('Parse lots of special characters in URL'):
     is_ok(req.method, 'GET', 'right method')
     is_ok(req.version, '1.1', 'right version')
     is_ok(req.url, "/09azAZ!$%&'()*+,-./:;=?@%5B%5C%5D%5E_%60%7B%7C%7D~%C3%83%C2%9F", 'right URL')
+
+with subtest('Headers from a request with different content'):
+    headers = {'Content-Length': '100', 'Transfer-Encoding': 'chunked'}
+
+    with subtest('No content'):
+        req = Pyjo.Message.Request.new(method='GET')
+        req.headers.from_dict(headers)
+        is_ok(req.fix_headers().headers.content_length, None, 'no "Content-Length" value')
+        is_ok(req.headers.transfer_encoding, None, 'no "Transfer-Encoding" value')
+
+    with subtest('Static content'):
+        req = Pyjo.Message.Request.new(method='PUT')
+        req.headers.from_dict(headers)
+        is_ok(req.set(body=b'Hello').fix_headers().headers.content_length, '5', 'right "Content-Length" value')
+        is_ok(req.headers.transfer_encoding, None, 'no "Transfer-Encoding" value')
+
+    with subtest('Dynamic content'):
+        req = Pyjo.Message.Request.new(method='PUT')
+        req.headers.content_length = 100
+        req.content.write(b'Hello')
+        is_ok(req.fix_headers().headers.content_length, '100', 'right "Content-Length" value')
 
 with subtest('Abstract methods'):
     throws_ok(

@@ -331,6 +331,31 @@ with subtest('Trusted proxies'):
     is_ok(res.headers.content_type, 'text/html;charset=UTF-8', 'right "Content-Type" value')
     is_ok(res.body, b'10.10.10.10:https', 'right content')
 
+with subtest('Trusted proxies (untrusted REMOTE_ADDR)'):
+    with local(
+        {
+            'PATH_INFO': '/proxy',
+            'REQUEST_METHOD': 'GET',
+            'SCRIPT_NAME': '/',
+            'HTTP_HOST': 'localhost:8080',
+            'REMOTE_ADDR': '11.0.0.1',
+            'SERVER_PROTOCOL': 'HTTP/1.0',
+            'HTTP_X_FORWARDED_FOR': '10.10.10.10, 192.0.2.2, 192.0.2.1',
+            'HTTP_X_FORWARDED_PROTO': 'https',
+            'PYJO_TRUSTED_PROXIES': '127.0.0.0/8, 192.0.0.0/8',
+        }
+    ) as stdout:
+        status = Pyjoyment.Command.cgi.new(app=app).run()
+        msg = stdout.getvalue()
+    is_ok(status, 200, 'right status')
+
+    res = Pyjo.Message.Response.new().parse(b'HTTP/1.1 200 OK\x0d\x0a' + msg)
+    is_ok(res.code, 200, 'right status')
+    is_ok(res.headers.status, '200 OK', 'right "Status" value')
+    is_ok(res.headers.content_length, '13', 'right "Content-Length" value')
+    is_ok(res.headers.content_type, 'text/html;charset=UTF-8', 'right "Content-Type" value')
+    is_ok(res.body, b'11.0.0.1:http', 'right content')
+
 with subtest('Trusted proxies (no REMOTE_ADDR)'):
     with local(
         {

@@ -249,6 +249,22 @@ with subtest('Simple request'):
     is_ok(end, (0, REQUEST_COMPLETE), 'request complete')
     ok(client.wait(lambda: client.closed), 'closed without FCGI_KEEP_CONN')
 
+with subtest('Trusted proxies'):
+    daemon.reverse_proxy, daemon.trusted_proxies = True, ['192.0.2.0/24']
+    params = {'HTTP_X_FORWARDED_FOR': '10.10.10.10', 'HTTP_X_FORWARDED_PROTO': 'https'}
+    client = Client(address='127.0.0.1', port=port)
+    client.send(request(params=params, path='/hello'))
+    body = client.response()[1]
+    like_ok(body, re.compile(rb'"remote":\["10\.10\.10\.10"'), 'trusted proxy')
+    like_ok(body, re.compile(rb'"url":"https:'), 'scheme of the client')
+    daemon.trusted_proxies = ['127.0.0.0/8']
+    client = Client(address='127.0.0.1', port=port)
+    client.send(request(params=params, path='/hello'))
+    body = client.response()[1]
+    like_ok(body, re.compile(rb'"remote":\["192\.0\.2\.1"'), 'not a trusted proxy')
+    like_ok(body, re.compile(rb'"url":"http:'), 'scheme of the connection')
+    daemon.reverse_proxy, daemon.trusted_proxies = False, []
+
 with subtest('Transaction that is aborted'):
     client = Client(address='127.0.0.1', port=port)
     client.send(request(keep=True, path='/abort'))

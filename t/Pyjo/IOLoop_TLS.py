@@ -5,6 +5,7 @@ import Pyjo.Promise
 from Pyjo.Test import *
 
 import os
+import socket
 import ssl
 
 
@@ -546,5 +547,75 @@ with subtest('valid certificates with custom verifycn_name'):
     ok(running, 'loop was running')
     ok(not server_err, 'no server error')
     ok(not client_err, 'no client error')
+
+with subtest('TLS handshake timeout'):
+    accepted = []
+    id = Pyjo.IOLoop.server(
+        lambda loop, stream, id: accepted.append(True), address='127.0.0.1', tls=True, tls_timeout=0.5
+    )
+    port = Pyjo.IOLoop.acceptor(id).port
+    idle = socket.create_connection(('127.0.0.1', port))
+    closed = []
+
+    def idle_read(reactor, writable):
+        closed.append(not idle.recv(1))
+        Pyjo.IOLoop.stop()
+
+    Pyjo.IOLoop.singleton.reactor.io(idle, idle_read).watch(idle, True, False)
+    timeout = Pyjo.IOLoop.timer(5, lambda loop: Pyjo.IOLoop.stop())
+    Pyjo.IOLoop.start()
+    Pyjo.IOLoop.remove(timeout)
+    Pyjo.IOLoop.singleton.reactor.remove(idle)
+    Pyjo.IOLoop.remove(id)
+    idle.close()
+    is_deeply_ok(closed, [True], 'connection has been closed')
+    ok(not accepted, 'connection has not been accepted')
+
+with subtest('Connection limit'):
+    loop = Pyjo.IOLoop.new(max_connections=2)
+    accepted = []
+    id = loop.server(lambda loop, stream, id: accepted.append(True), address='127.0.0.1', tls=True)
+    acceptor = loop.acceptor(id)
+    port = acceptor.port
+    timeout = []
+    loop.timer(5, lambda loop: (timeout.append(True), loop.stop()))
+
+    handshakes = []
+    acceptor.on('handshake', lambda acceptor, tls: handshakes.append(tls))
+
+    with subtest('TLS handshakes in progress'):
+        idles = [socket.create_connection(('127.0.0.1', port)) for _ in range(2)]
+        while acceptor.is_accepting and not timeout:
+            loop.one_tick()
+        ok(not acceptor.is_accepting, 'not accepting connections')
+        is_ok(len(accepted), 0, 'no connections accepted')
+        is_ok(len(handshakes), 2, 'two handshakes started')
+        isa_ok(handshakes[0], Pyjo.IOLoop.TLS.object, 'right object')
+        for idle in idles:
+            idle.close()
+
+    with subtest('Failed TLS handshakes'):
+        while not (acceptor.is_accepting or timeout):
+            loop.one_tick()
+        ok(acceptor.is_accepting, 'accepting connections again')
+
+    with subtest('Finished TLS handshake'):
+        errors, streams = [], []
+
+        def limit_client_cb(loop, err, stream):
+            if err:
+                errors.append(err)
+            streams.append(stream)
+            loop.stop()
+
+        loop.client(limit_client_cb, port=port, tls=True, tls_context=unverified())
+        loop.start()
+        ok(not errors, 'no error')
+        while not (accepted or timeout):
+            loop.one_tick()
+        is_ok(len(accepted), 1, 'one connection accepted')
+        ok(acceptor.is_accepting, 'still accepting connections')
+        for stream in streams:
+            stream.close()
 
 done_testing()

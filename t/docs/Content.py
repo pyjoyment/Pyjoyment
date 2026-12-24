@@ -97,7 +97,9 @@ with subtest('sse'):
 
     is_ok(
         output(
-            lambda: content.parse(b'Content-Type: text/event-stream\x0d\x0a\x0d\x0aevent: foo\x0adata: bar\x0a\x0a')
+            lambda: content.parse(
+                b'Content-Type: text/event-stream\x0d\x0aContent-Length: 22\x0d\x0a\x0d\x0aevent: foo\x0adata: bar\x0a\x0a'
+            )
         ),
         'SSE connection established\nType: foo, Data: bar\n',
         'events',
