@@ -1118,10 +1118,10 @@ def steady_time() -> float:
         time = steady_time()
 
     High resolution time elapsed from an arbitrary fixed point in the past,
-    resilient to time jumps if a monotonic clock is available through
-    :func:`time.monotonic`.
+    resilient to time jumps, of :func:`time.perf_counter`.
     """
-    return time.monotonic()
+    # time.monotonic of Windows counts in steps of 15.6 ms before Python 3.13; elsewhere, both are the same clock
+    return time.perf_counter()
 
 
 def tablify(rows: Sequence[Sequence[object]]) -> str:
