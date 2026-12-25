@@ -343,6 +343,9 @@ class Pyjo_Headers(Pyjo.Base.object, Pyjo.String.Mixin.object):
         for value in strings:
             if '\x0d' in value or '\x0a' in value:
                 raise ValueError(f'Invalid characters in {name} header')
+        # Unlike Mojolicious: the name too, where Mojo checks only the values
+        if '\x0d' in name or '\x0a' in name:
+            raise ValueError(f'Invalid characters in header name {name!r}')
 
         # Make sure we have a normal case entry for name
         key = name.lower()
