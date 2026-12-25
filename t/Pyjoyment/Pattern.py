@@ -311,6 +311,77 @@ with subtest('Successive placeholders'):
         pattern = Pyjoyment.Routes.Pattern.new('/<a>-foo', a=re.compile(r'([^/.]+)-([^/.]+)'))
         is_ok((pattern.match('/1-2-foo') or {}).get('a'), '1-2', 'right capture')
 
+# Not in Mojolicious: relaxed and wildcard placeholders are not slow either, where a path of 8000 characters that does not
+# match would take minutes
+with subtest('Successive relaxed and wildcard placeholders'):
+    dashes = '-' * 8000
+
+    with subtest('Relaxed'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<#b>-<#c>')
+        is_deeply_ok(pattern.match('/1.x-2-3-4.y'), {'a': '1.x-2', 'b': '3', 'c': '4.y'}, 'right structure')
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<#b>-<#c>/edit')
+        is_deeply_ok(pattern.match('/1.x-2-3-4.y/edit'), {'a': '1.x-2', 'b': '3', 'c': '4.y'}, 'right structure')
+        is_deeply_ok(pattern.match('/-----/edit'), {'a': '-', 'b': '-', 'c': '-'}, 'right structure')
+        ok(pattern.match('/1-2/edit') is None, 'no result')
+        ok(pattern.match('/1-2/3-4/edit') is None, 'no result')
+        ok(pattern.match(f'/{dashes}/x/edit') is None, 'no result')
+        ok(pattern.match(f'/{dashes}') is None, 'no result')
+
+    with subtest('Format'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<#b>-<#c>', format=['html', 'x.html'])
+        is_deeply_ok(
+            pattern.match('/1.x-2-3-4.x.html', True),
+            {'a': '1.x-2', 'b': '3', 'c': '4.x', 'format': 'html'},
+            'right structure',
+        )
+        ok(pattern.match('/1-2-3.txt', True) is None, 'no result')
+        ok(pattern.match(f'/{dashes}/x.html', True) is None, 'no result')
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<#b>', format=re.compile(r'(\w)\w+'))
+        is_deeply_ok(pattern.match('/1-2-3.txt', True), {'a': '1-2', 'b': '3', 'format': 'txt'}, 'right structure')
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<#b>/<c>', format=re.compile('.+')).set(defaults={'c': '4'})
+        is_deeply_ok(
+            pattern.match('/1-2.x/3', True), {'a': '1', 'b': '2', 'c': '4', 'format': 'x/3'}, 'right structure'
+        )
+
+    with subtest('Different kinds'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<#b>-<c>/edit')
+        is_deeply_ok(pattern.match('/1-2.x-3-4/edit'), {'a': '1', 'b': '2.x-3', 'c': '4'}, 'right structure')
+        ok(pattern.match('/1.x-2-3/edit') is None, 'no result')
+        ok(pattern.match('/1-2-3.x/edit') is None, 'no result')
+        ok(pattern.match(f'/{dashes}.x/edit') is None, 'no result')
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<b>_<#c>-<d>', format=True)
+        is_deeply_ok(
+            pattern.match('/1-2.x-3_4.y-5.txt', True),
+            {'a': '1-2.x', 'b': '3', 'c': '4.y', 'd': '5', 'format': 'txt'},
+            'right structure',
+        )
+        pattern = Pyjoyment.Routes.Pattern.new('/<*a>-<b>-<#c>-')
+        is_deeply_ok(pattern.match('/1/2-3-4.x-'), {'a': '1/2', 'b': '3', 'c': '4.x'}, 'right structure')
+        is_deeply_ok(pattern.match('/1-2-3/4-'), None, 'no result')
+
+    with subtest('Wildcard'):
+        pattern = Pyjoyment.Routes.Pattern.new('/*a/*b/*c/edit')
+        is_deeply_ok(pattern.match('/1/2.x/3/4/edit'), {'a': '1/2.x', 'b': '3', 'c': '4'}, 'right structure')
+        ok(pattern.match('/1/2/edit') is None, 'no result')
+        ok(pattern.match('/' + '/x' * 4000) is None, 'no result')
+
+    with subtest('Optional placeholder'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<#b>-<#c>/edit').set(defaults={'b': 'test'})
+        is_deeply_ok(pattern.match('/1-2-3/edit'), {'a': '1', 'b': '2', 'c': '3'}, 'right structure')
+        is_deeply_ok(pattern.match('/1--3/edit'), {'a': '1', 'b': 'test', 'c': '3'}, 'right structure')
+        pattern = Pyjoyment.Routes.Pattern.new('/<#a>-<#b>-<#c>/<d>', format=['html']).set(defaults={'d': 'test'})
+        is_deeply_ok(
+            pattern.match('/1-2-3.html', True),
+            {'a': '1', 'b': '2', 'c': '3', 'd': 'test', 'format': 'html'},
+            'right structure',
+        )
+        is_deeply_ok(
+            pattern.match('/1-2-3.x/4.html', True),
+            {'a': '1', 'b': '2', 'c': '3.x', 'd': '4', 'format': 'html'},
+            'right structure',
+        )
+        ok(pattern.match(f'/{dashes}/4.txt', True) is None, 'no result')
+
 with subtest('Alternate placeholder characters'):
     pattern = Pyjoyment.Routes.Pattern.new().set(placeholder_start='|').parse('/|test')
     result = pattern.match('/foo')

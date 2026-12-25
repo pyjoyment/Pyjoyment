@@ -50,6 +50,18 @@ type Token = list[Any]
 # expression of a constraint, which can look like one, is left alone
 _STANDARD = '\0'
 
+# Not in Mojolicious: the characters of relaxed and wildcard placeholders
+_RELAXED = '\1'
+_WILDCARD = '\2'
+
+# The characters that a placeholder does not match
+_EXCLUDED = {_STANDARD: '/.', _RELAXED: '/', _WILDCARD: ''}
+
+# Successive placeholders up to the end of the pattern, or within a part of the path, with the text that follows each
+_PLACEHOLDER_RE = re.compile(r'([\0-\2])(\??)((?:[^\0-\2\\()\[\]{}|?*+^$.]|\\.)*)', re.DOTALL)
+_TAIL_RE = re.compile(rf'(?:{_PLACEHOLDER_RE.pattern}){{2,}}\Z', re.DOTALL)
+_PART_RE = re.compile(r'(?:[\0\1]\??(?:[^\0-\2\\/()\[\]{}|?*+^$.]|\\.)*){2,}(?=/|\(\?:/|\)|\Z)', re.DOTALL)
+
 # Successive standard placeholders followed by a slash, a dot or the end of the pattern
 _SUCCESSIVE_RE = re.compile(r'((?:\0\??(?:[^\0\\/.()\[\]{}|?*+^$]|\\[^.])*){2,})(?=/|\\\.|\)|\Z)', re.DOTALL)
 
@@ -327,7 +339,7 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
                     part = _compile_req(types.get(value[1], '?!'))
                 else:
                     type = token[2] if len(token) > 2 else None
-                    part = ('([^/]+)' if type == 'relaxed' else '(.+)') if type else _STANDARD
+                    part = (_RELAXED if type == 'relaxed' else _WILDCARD) if type else _STANDARD
 
                 # Custom regex
                 if c := constraints.get(value[0]):
@@ -345,12 +357,15 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
         if block:
             regex = block + regex
 
+        # Not in Mojolicious: relaxed and wildcard placeholders can end in many places
+        format = constraints.get('format') if detect else None
+        regex = _compile_relaxed(regex, format, 'format' in defaults)
+
         # Successive standard placeholders can only end in one place, so backtracking would be a waste of time
         regex = _SUCCESSIVE_RE.sub(_compile_successive, regex).replace(_STANDARD, '([^/.]+)')
 
         # Format
-        if detect:
-            regex += _compile_format(constraints.get('format'), 'format' in defaults)
+        regex += _compile_format(format, 'format' in defaults)
 
         self.regex = self._compiled = re.compile(f'^{regex}', re.DOTALL)
         return self.regex
@@ -421,18 +436,89 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
         return self
 
 
-def _compile_format(format: Constraint | None, has_default: bool) -> str:
+def _compile_format(format: Constraint | None, has_default: bool, group: str = '(') -> str:
     # No regex
     if not format:
         return ''
 
     # Default regex
     if format is True:
-        return r'/?(?:\.([^/]++))?$'
+        return rf'/?(?:\.{group}[^/]++))?$'
 
     # Compile custom regex
-    regex = r'\.' + _compile_req(format)
+    regex = rf'\.{group}{_compile_req(format)[1:]}'
     return f'/?(?:{regex})?$' if has_default else f'/?{regex}$'
+
+
+# Not in Mojolicious: only try to end a placeholder where everything after it can still match, as each of the relaxed and
+# wildcard placeholders can end at any separator, and a path that does not match would take a time that is a power of
+# their number
+def _compile_relaxed(regex: str, format: Constraint | None, has_default: bool) -> str:
+    # What has to match after the last placeholder, without its group, or None if a custom regex has groups of its own,
+    # which would become captures
+    end = _compile_format(format, has_default, '(?:')
+    if re.compile(end).groups:
+        end = None
+
+    # A custom format can match a slash
+    slash = isinstance(format, (str, re.Pattern)) or (isinstance(format, list) and '/' in ''.join(map(str, format)))
+
+    def tail(m: re.Match[str]) -> str:
+        return m[0] if end is None else _compile_run(m[0], f't{m.start()}', end)
+
+    def part(m: re.Match[str]) -> str:
+        # Only a slash can follow a part, unless everything after it is optional, or a format that starts in it
+        rest = re.sub(r'^\)\?', '', regex[m.end() :])
+        if rest.startswith('/'):
+            return _compile_run(m[0], f'p{m.start()}', '(?=/)')
+        if end is None or (rest and slash):
+            return m[0]
+        return _compile_run(m[0], f'p{m.start()}', f'(?=/|{end})' if rest and end else end)
+
+    regex = _TAIL_RE.sub(tail, regex)
+    regex = _PART_RE.sub(part, regex)
+    return regex.replace(_RELAXED, '([^/]+)').replace(_WILDCARD, '(.+)')
+
+
+# Like _compile_successive, for placeholders of different kinds, and with what has to match after them
+def _compile_run(run: str, prefix: str, end: str) -> str:
+    placeholders = [(m[1], m[2], m[3]) for m in _PLACEHOLDER_RE.finditer(run)]
+
+    # A placeholder has only one end if it cannot match the text that follows it, or if nothing follows it
+    ambiguous = [
+        kind for kind, _, text in placeholders if not any(char in _EXCLUDED[kind] for char in text.replace('\\', ''))
+    ]
+    if not end and not placeholders[-1][2]:
+        ambiguous.pop()
+    if len(ambiguous) < 2 or all(kind == _STANDARD for kind, *_ in placeholders):
+        return run
+
+    regex = again = ''
+    rest: list[tuple[str, str]] = []
+    for num, (kind, optional, text) in reversed([*enumerate(placeholders)]):
+        name = f'{prefix}_{num}'
+        chars = f'[^{_EXCLUDED[kind]}]' if _EXCLUDED[kind] else '.'
+        last = not rest
+        following = ''.join(check for _, check in rest)
+        regex = f'(?P<{name}>{chars}+){optional}{text}' + (end if last else f'(?={following})') + regex
+        again = (f'(?({name})(?P={name}))' if optional else f'(?P={name})') + text + again
+
+        # The first end of a placeholder leaves the most to the ones after it, so there is no need to try another one,
+        # unless one of them matches fewer characters, and is stopped by a character that a later end would skip
+        follow = ''
+        inner = rest[0][0] if rest else kind
+        while rest and len(_EXCLUDED[rest[0][0]]) > len(_EXCLUDED[kind]):
+            follow += rest.pop(0)[1]
+        check = f'{chars}{"*" if optional else "+"}{"" if last else "?"}{text}{end if last else ""}'
+        if follow:
+            # It would be stopped again by the same character from every end ahead of it, so continue after it
+            stop = _EXCLUDED[inner].replace(_EXCLUDED[kind], '')
+            if not any(char in _EXCLUDED[inner] for char in text):
+                check = f'(?>{check})(?:(?!{follow})[^{_EXCLUDED[inner]}]*+[{stop}]{chars}*?{text})*+'
+            check += follow
+        rest.insert(0, (kind, f'(?>{check})'))
+
+    return f'(?={"".join(check for _, check in rest)})(?={regex}){again}'
 
 
 def _compile_req(req: Constraint) -> str:
