@@ -173,6 +173,9 @@ def _host(c: 'Pyjoyment.Controller.object', hosts: _Hosts, url: Pyjo.URL.object)
     host = url.host_port or ''
     if callable(hosts):
         return hosts(c, host)
+    # Not in Mojolicious: a string is one host, not its characters, as a str is iterable in Python
+    if isinstance(hosts, str):
+        hosts = [hosts]
     name, port = (url.host or '').lower(), url.port or _PORTS.get(url.scheme or '')
     for allowed in hosts:
         if isinstance(allowed, re.Pattern):
@@ -194,6 +197,9 @@ def _origin(c: 'Pyjoyment.Controller.object', hosts: _Hosts, origins: _Origins, 
     if callable(origins):
         return origins(c, origin)
     if origins is not None:
+        # Not in Mojolicious: a string is one origin, not its characters, as a str is iterable in Python
+        if isinstance(origins, str):
+            origins = [origins]
         return origin.lower() in (allowed.lower() for allowed in origins)
     # The origins of the hosts, of a page of the application
     url = Pyjo.URL.new(origin)
