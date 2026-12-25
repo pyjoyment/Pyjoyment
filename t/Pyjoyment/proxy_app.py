@@ -146,14 +146,19 @@ def backend_action(c):
 
 
 raw_headers = {}
+raw_finished = Pyjo.Promise.new()
 
 
 @get('/raw')
 def raw_action(c):
+    global raw_finished
+    finished = raw_finished = Pyjo.Promise.new()
+
     @c.tx.on('finish')
     def finish(tx):
         global raw_headers
         raw_headers = tx.res.headers.to_dict()
+        finished.resolve()
 
     c.proxy.get_p(f'http://127.0.0.1:{raw_port}')
 
@@ -351,6 +356,10 @@ with subtest('Chunked response with "Content-Length" header'):
         b'5\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a'
     )
     t.get_ok('/raw').status_is(200).content_is('Hello')
+
+    # Not in Mojolicious: the client can have the whole response before the server finishes the transaction, which depends
+    # on the order in which a reactor handles its events
+    raw_finished.timeout(5, 'Timeout').wait()
     is_ok(raw_headers.get('Transfer-Encoding'), 'chunked', 'right "Transfer-Encoding" value')
     is_ok(raw_headers.get('Content-Length'), None, 'no "Content-Length" value')
 
