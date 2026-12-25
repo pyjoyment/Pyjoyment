@@ -516,12 +516,12 @@ with subtest('Backend with HTTP/2'):
     def fetch(path):
         return ua.get_p(f'http://127.0.0.1:{front.ports()[0]}{path}').then(lambda tx: tx.res.body)
 
-    # A client that does not read its response, and one that goes away
-    clients = []
+    # A client that does not read its response, and one that goes away, which connect in any order
+    clients = {}
 
     def client(id, cb):
         def connected(loop, err, stream):
-            clients.append(stream)
+            clients[id] = stream
             stream.on('read', lambda stream, chunk: cb(stream))
             stream.write(f'GET /h2/endless?id={id} HTTP/1.1\x0d\x0a\x0d\x0a'.encode())
 
@@ -533,8 +533,11 @@ with subtest('Backend with HTTP/2'):
     is_deeply_ok(finished, ['gone'], 'only the request of the client that is gone has been cancelled')
     is_ok(wait(fetch('/h2/res1').timeout(5, 'Timeout')), b'One!', 'the slow client does not stop the others')
     is_ok(len(connections), 1, 'one connection')
-    clients[0].close()
-    Pyjo.Promise.timer(0.25).wait()
+    clients['slow'].close()
+    for _ in range(500):
+        if len(finished) > 1:
+            break
+        Pyjo.Promise.timer(0.01).wait()
     is_deeply_ok(finished, ['gone', 'slow'], 'cancelled')
     is_ok(wait(fetch('/h2/res1').timeout(5, 'Timeout')), b'One!', 'the connection is usable')
     is_ok(len(connections), 1, 'the same connection')
