@@ -199,9 +199,10 @@ _CONNECTION = frozenset(('connection', 'keep-alive', 'proxy-connection', 'transf
 
 # The pseudo-headers of a request, with the one of the extended CONNECT of RFC 8441, and the values that they may have: a
 # token, the scheme and the authority of a URL, with a port of no more digits than int converts, and a path without
-# whitespace, as an application may pass them on with HTTP/1.1, where they would end the line or its part
+# whitespace, as an application may pass them on with HTTP/1.1, where they would end the line or its part. The path of a
+# UNIX domain socket is an authority too, as Pyjo.UserAgent and Mojo::UserAgent send it, with the slashes
 _TOKEN_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
-_AUTHORITY_RE = re.compile(r'(?:\[[^\x00-\x20\x7f/?#@\[\]]+\]|[^\x00-\x20\x7f/?#@:\[\]\\]*)(?::[0-9]{0,5})?')
+_AUTHORITY_RE = re.compile(r'(?:\[[^\x00-\x20\x7f/?#@\[\]]+\]|[^\x00-\x20\x7f?#@:\[\]\\]*)(?::[0-9]{0,5})?')
 _PSEUDO: dict[str, re.Pattern[str]] = {
     ':method': _TOKEN_RE,
     ':scheme': re.compile(r'[A-Za-z][A-Za-z0-9+\-.]*'),
