@@ -28,8 +28,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::DOM::HTML <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojo/DOM/HTML.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojo::DOM::HTML <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/DOM/HTML.pm>`_
+of Mojolicious 9.56.
 
 Functions
 ---------
@@ -72,9 +72,9 @@ _MARKUP = {
     'doctype': re.compile(
         r"""
     <!DOCTYPE(
-    \s+\w+                                        # Doctype
-    (?:(?:\s+\w+)?(?:\s+(?:"[^"]*"|'[^']*'))+)?   # External ID
-    (?:\s+\[.+?\])?                               # Int Subset
+    \s+\w+                                              # Doctype
+    (?:(?:\s+\w+)?(?:\s+(?:"[^"]*"|'[^']*'))+)?         # External ID
+    (?:\s+\[(?:[^<\]]++|<(?!!DOCTYPE)|\](?!\s*>))*\])?   # Int Subset
     \s*)>
 """,
         re.X | re.I | re.S,
@@ -82,6 +82,10 @@ _MARKUP = {
     'comment': re.compile(r'<!--(.*?)(?:--!?|(?<=<!--)-?(?=>))>', re.S),
     'cdata': re.compile(r'<!\[CDATA\[(.*?)\]\]>', re.I | re.S),
     'pi': re.compile(r'<\?(.*?)\?>', re.S),
+    # DOCTYPE, CDATA (outside of foreign content) and processing instructions end at the first ">" in HTML
+    'html_doctype': re.compile(r'<!DOCTYPE([^>]*)>', re.I),
+    'html_cdata': re.compile(r'<!\[CDATA\[([^>]*?)(?:\]\])?>', re.I),
+    'html_pi': re.compile(r'<\?([^>]*?)\??>'),
 }
 _TAG_RE = re.compile(r'<(/\s*)?([^<>\s/0-9.\-][^<>\s/]*)\s*')
 _TEXT_RE = re.compile(r'[^<]+')
@@ -113,15 +117,18 @@ INTEGRATION = {'desc', 'foreignobject', 'mi', 'mn', 'mo', 'ms', 'mtext', 'title'
 TABLE = {'colgroup', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr'}
 
 # HTML elements with optional end tags and scoping rules
-CLOSE: dict[str, tuple[set[str], set[str]]] = {'li': ({'li'}, {'ul', 'ol'}), 'tr': ({'tr'}, {'table'})}
+CLOSE: dict[str, tuple[set[str], set[str]]] = {
+    'li': ({'li'}, {'ul', 'ol', *SCOPE}),
+    'tr': ({'tr'}, {'table', *SCOPE}),
+}
 for _name in ('colgroup', 'tbody', 'tfoot', 'thead'):
-    CLOSE[_name] = (TABLE, {'table'})
+    CLOSE[_name] = (TABLE, {'table', *SCOPE})
 for _name in ('dd', 'dt'):
-    CLOSE[_name] = ({'dd', 'dt'}, {'dl'})
+    CLOSE[_name] = ({'dd', 'dt'}, {'dl', *SCOPE})
 for _name in ('rp', 'rt'):
-    CLOSE[_name] = ({'rp', 'rt'}, {'ruby'})
+    CLOSE[_name] = ({'rp', 'rt'}, {'ruby', *SCOPE})
 for _name in ('td', 'th'):
-    CLOSE[_name] = ({'th', 'td'}, {'table'})
+    CLOSE[_name] = ({'th', 'td'}, {'table', *SCOPE})
 
 # HTML parent elements that signal no more content when closed, but that are also phrasing content
 NO_MORE_CONTENT = {'ruby': ['rt', 'rp'], 'select': ['option', 'optgroup']}
@@ -215,12 +222,16 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
         current = [tree]
         unclosed: set[str] = set()
         depth: dict[int, int] = {}
+        tried: set[int] = set()
+        incomplete = 0
+        # Unlike Mojolicious: the parts of each text until the end, as adding to a string of a list copies it in Python
+        texts: list[Tree] = []
         pos = 0
         while (offset := pos) < len(string):
             # Text
             if m := _TEXT_RE.match(string, offset):
                 pos = m.end()
-                _node(current[0], 'text', html_unescape(m[0]))
+                _text(current[0], html_unescape(m[0]), texts)
                 continue
 
             # DOCTYPE, comment, CDATA and processing instruction (only trying the regex for the opener keeps failures fast)
@@ -239,24 +250,18 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
                     else None
                 )
 
-                if type and type not in unclosed:
-                    if m := _MARKUP[type].match(string, offset):
-                        pos, value = m.end(), m[1]
-
-                        # DOCTYPE, CDATA (outside of foreign content) and processing instructions end at the first ">"
-                        # in HTML
-                        i = -1 if xml or type == 'comment' else value.find('>')
-                        if i >= 0 and not (type == 'cdata' and _foreign(current[0])):
-                            pos = m.start(1) + i + 1
-                            value = value[:i]
-
-                        _node(current[0], type, value)
+                if type:
+                    foreign = xml or type == 'comment' or type == 'cdata' and _foreign(current[0])
+                    markup = type if foreign else f'html_{type}'
+                    if markup not in unclosed and (m := _MARKUP[markup].match(string, offset)):
+                        pos = m.end()
+                        _node(current[0], type, m[1])
                         continue
 
                     # Without an end for this one, there is none for later ones either (DOCTYPE can fail for other
-                    # reasons)
-                    if type != 'doctype':
-                        unclosed.add(type)
+                    # reasons in XML)
+                    if markup != 'doctype':
+                        unclosed.add(markup)
 
             # Tag
             if m := _TAG_RE.match(string, offset):
@@ -267,10 +272,15 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
                 if stray := _STRAY_RE.match(string, pos):
                     pos = stray.end()
 
-                # Attributes
+                # Attributes (only once for "<" characters in the attributes of an incomplete tag)
                 attrs: dict[str, str | None] = {}
                 closing = False
-                while a := _ATTR_RE.match(string, pos):
+                retry = offset < incomplete
+                while not (retry and pos in tried):
+                    if retry:
+                        tried.add(pos)
+                    if (a := _ATTR_RE.match(string, pos)) is None:
+                        break
                     pos = a.end()
                     key = a[1] if xml else a[1].lower()
                     value = a[3] if a[3] is not None else a[4]
@@ -284,6 +294,7 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
 
                 # Incomplete tag
                 if not string.startswith('>', pos):
+                    incomplete = max(incomplete, pos)
                     pos = offset
 
                 # End
@@ -338,16 +349,18 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
                         continue
                     pos = raw.end()
                     if tag in RCDATA:
-                        _node(current[0], 'text', html_unescape(raw[1]))
+                        _text(current[0], html_unescape(raw[1]), texts)
                     else:
                         _node(current[0], 'raw', raw[1])
                     _end(tag, False, current)
                     continue
 
             # Runaway "<"
-            _node(current[0], 'text', '<')
+            _text(current[0], '<', texts)
             pos = offset + 1
 
+        for text in texts:
+            text[1] = ''.join(text[1])
         self.tree = tree
         return self
 
@@ -418,8 +431,16 @@ def _encoding(label: str | None) -> str | None:
         return None
     try:
         name = codecs.lookup(label).name
+    except (LookupError, ValueError):
+        return None
+
+    # Not a codec of Python that is no encoding of text, as zlib
+    try:
+        str(b'    ', name)
     except LookupError:
         return None
+    except UnicodeError:
+        pass
     return 'cp1252' if name in ('ascii', 'iso8859-1') else name
 
 
@@ -607,6 +628,19 @@ def _tag(name: str, content: str | Callable[[], str] | None, attrs: dict[str, An
     for key, value in cast(dict[Any, Any], data).items():
         attrs['data-' + str(key).replace('_', '-').lower()] = value
     return tree
+
+
+# Mojo's _node for the type text
+def _text(current: Tree, content: str, texts: list[Tree]) -> None:
+
+    # Adjacent text belongs to the same node
+    last = current[-1]
+    if isinstance(last, list) and last[0] == 'text':
+        cast(Tree, last)[1].append(content)
+        return
+
+    current.append(new := ['text', [content], current])
+    texts.append(new)
 
 
 new = Pyjo_DOM_HTML.new

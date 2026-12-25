@@ -3,6 +3,18 @@ __DATA__
 @@ hidden
 Unreachable file.
 
+@@ hidden.html.ep
+Unreachable template.
+
+@@ hidden.html+phone.ep
+Unreachable template.
+
+@@ some.dir+test/hidden.html+phone.ep
+Unreachable template.
+
+@@ some.dir+test/visible.txt
+Reachable file.
+
 @@ static.txt (base64)
 dGVzdCAxMjMKbGFsYWxh
 
@@ -444,6 +456,14 @@ with subtest('Partial empty file'):
 
 with subtest('Hidden inline file'):
     t.get_ok('/hidden').status_is(404).content_unlike(r'Unreachable file')
+
+with subtest('Hidden inline templates'):
+    t.get_ok('/hidden.html.ep').status_is(404).content_unlike(r'Unreachable template')
+    t.get_ok('/hidden.html+phone.ep').status_is(404).content_unlike(r'Unreachable template')
+    t.get_ok('/some.dir+test/hidden.html+phone.ep').status_is(404).content_unlike(r'Unreachable template')
+
+with subtest('Inline file in a directory with dots'):
+    t.get_ok('/some.dir+test/visible.txt').status_is(200).content_is('Reachable file.\n\n')
 
 with subtest('Base64 static inline file, If-Modified-Since'):
     # The time the program started, as Perl's $^T

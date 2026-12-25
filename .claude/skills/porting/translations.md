@@ -273,6 +273,14 @@ sub {...}` is `get('/foo', cb)` or the decorator `@get('/foo')`, as a route
 - Perl's `\w` matches the combining marks of scripts such as Devanagari,
   Python's does not, so a regular expression that keeps word characters of
   any script tests the Unicode category of the character as well.
+- An atomic group `(?>...)` and a possessive quantifier are in `re` of Python
+  too, but PyPy loses the groups that an atomic group captures: where the port
+  needs them, a lookahead, which does not backtrack either, captures them, and
+  references to them match the text again. `(*SKIP)(*FAIL)` of Perl is an
+  alternative that takes the rest, whose match has no group.
+- A string that Perl grows in place in a data structure, as a text node with
+  `.=`, is copied by each `+=` on an item of a list or on an attribute in
+  Python: the parts go into a list, which the end joins.
 - Methods that Mojo makes in a loop with `monkey_patch`, such as the
   shortcuts of `Mojo::Headers`, are class attributes, one for each, made
   with a descriptor class.

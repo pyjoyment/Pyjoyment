@@ -86,6 +86,15 @@ with subtest('Canonicalize (triple dot)'):
     ok(path.leading_slash, 'has leading slash')
     ok(not path.trailing_slash, 'no trailing slash')
 
+with subtest('Canonicalizing (empty parts and dots)'):
+    is_ok(
+        Pyjo.Path.new('/..//../foo/./.../bar//../../../baz/..').canonicalize(),
+        '/../../..',
+        'canonicalized path',
+    )
+    is_ok(Pyjo.Path.new('foo//./bar/').canonicalize(), 'foo/bar/', 'canonicalized path')
+    is_ok(Pyjo.Path.new('/foo/../').canonicalize(), '/', 'canonicalized path')
+
 with subtest('Canonicalizing (with escaped "%")'):
     path = Pyjo.Path.new('%2ftest%2f..%252f..%2f..%2f..%2f..%2fetc%2fpasswd')
     is_ok(str(path), '%2ftest%2f..%252f..%2f..%2f..%2f..%2fetc%2fpasswd', 'same path')

@@ -301,7 +301,8 @@ proxy.start_p ::
 
 Perform non-blocking request for a custom :mod:`Pyjo.Transaction.HTTP` object
 and forward response as efficiently as possible, returns a :mod:`Pyjo.Promise`
-object. ::
+object. Note that proxied requests do not use the cookie jar of the user agent,
+so cookies have to be forwarded explicitly. ::
 
     # Forward with exception handling
     tx = c.ua().build_tx('GET', 'http://mojolicious.org')
@@ -680,7 +681,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Plugin::DefaultHelpers
-<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.55.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.56.
 """
 
 import Pyjo.Asset
@@ -1075,6 +1076,9 @@ def _proxy_method_p(method: str, c: 'Controller', *args: Any, **kwargs: Any) -> 
 def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
     tx: Any = c.render_later().tx
 
+    # Cookies belong to the client and not the application
+    source_tx.req.with_jar = False
+
     promise = Pyjo.Promise.new()
     source = weakref.ref(source_tx)
 
@@ -1089,6 +1093,8 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
         res.code = source_res.code
         res.message = source_res.message
         headers = source_res.headers.clone().dehop()
+        if source_content.is_chunked:
+            headers.remove('Content-Length')
         content.headers = headers
         promise.resolve()
 
@@ -1098,8 +1104,11 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
         # Unlike Mojolicious: a server without connections, as Pyjo.Server.WSGI, takes the content too, where Mojolicious
         # never ends the response, as without the connection of a client that is gone
         if stream is None and tx.connection is not None:
+            request.cancel()
             return
-        high_water_mark = stream.high_water_mark if stream is not None else 1048576
+
+        def high_water_mark() -> int:
+            return stream.high_water_mark if stream is not None else 1048576
 
         write = content.write_chunk if source_content.is_chunked else content.write
 
@@ -1109,24 +1118,33 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
         # takes the content once it can write it, and emits drain when it finds nothing more in it
         waiting = 0
 
+        # Not in Mojolicious: the stream of HTTP/2 of the source, as other requests share its connection
+        def pause(full: bool) -> None:
+            if (source_tx := source()) is None or source_tx.is_finished:
+                return
+            if (source_content := source_tx.res.content).has_subscribers('backpressure'):
+                source_content.emit('backpressure', full)
+            elif source_stream is not None:
+                source_stream.stop() if full else source_stream.start()
+
         def drain(content: Any, *args: Any) -> None:
             nonlocal waiting
             waiting = 0
-            if source_stream is not None:
-                source_stream.start()
+            pause(False)
 
         def read(source_content: Any, data: bytes) -> None:
             nonlocal waiting
+            if tx.is_finished:
+                return
             write(data if len(data) else None)
             tx.resume()
 
             # Throttle transparently when backpressure rises
-            stopped = waiting >= high_water_mark
+            stopped = waiting >= high_water_mark()
             waiting += len(data)
-            if stopped or waiting < high_water_mark:
+            if stopped or waiting < high_water_mark():
                 return
-            if source_stream is not None:
-                source_stream.stop()
+            pause(True)
             content.once('drain', drain)
 
         source_content.unsubscribe('read').on('read', read)
@@ -1134,6 +1152,9 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
         # Unlike Mojolicious: a source that breaks in the middle of its response, as one whose connection is closed, breaks
         # the response too, where Mojolicious ends it as a whole one
         def finish(source_res: Any) -> None:
+            pause(False)
+            if tx.is_finished:
+                return
             if source_res.error:
                 tx.abort()
                 return
@@ -1144,6 +1165,16 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
 
     source_tx.res.content.set(auto_upgrade=False, auto_decompress=False).once('body', body)
 
+    # Client is gone or does not expect any more content
+    # Unlike Mojolicious: the request is cancelled, also before its connection has been made, and on HTTP/2, where the
+    # other requests share the connection, which Mojolicious closes
+    @tx.once('finish')
+    def gone(tx: Any) -> None:
+        if (source_tx := source()) is None or source_tx.is_finished:
+            return
+        promise.resolve()
+        request.cancel()
+
     @source_tx.once('finish')
     def finish(source_tx: Any) -> None:
         promise.reject(_tx_error(source_tx))
@@ -1151,7 +1182,8 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
     def ignore(*args: Any) -> None:
         pass
 
-    c.ua().start_p(source_tx).catch(ignore)
+    request = c.ua().start_p(source_tx)
+    request.catch(ignore)
 
     return promise
 

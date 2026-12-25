@@ -45,6 +45,7 @@ from Pyjo.Test import *
 from Pyjoyment.Lite import any, app
 
 import re
+import time
 
 
 # Left out from Mojolicious: MOJO_REACTOR, as the tests run on the reactor of Pyjo.Reactor.detect()
@@ -182,6 +183,15 @@ with subtest('Num'):
     ok(not v.required('baz').num().is_valid(), 'not valid')
     is_deeply_ok(v.error('baz'), ['num', True], 'right error')
     is_deeply_ok(v.failed, ['baz'], 'right names')
+    v = t.app.validation().set(input={'foo': '23\n'})
+    ok(not v.required('foo').num().is_valid(), 'not valid')
+    # Not in Mojolicious: a number with more digits than int of Python takes
+    v = t.app.validation().set(input={'foo': '9' * 5000, 'bar': '-' + '9' * 5000, 'baz': '0' * 5000 + '7'})
+    ok(v.required('foo').num().is_valid(), 'valid')
+    ok(not v.required('foo').num(1, 100).is_valid(), 'not valid')
+    ok(v.required('bar').num(None, 100).is_valid(), 'valid')
+    ok(not v.required('bar').num(1).is_valid(), 'not valid')
+    ok(v.required('baz').num(7, 7).is_valid(), 'valid')
     v = t.app.validation().set(input={'foo': 23})
     ok(v.required('foo').num(22, 24).is_valid(), 'valid')
     v = t.app.validation().set(input={'foo': 23})
@@ -307,9 +317,21 @@ with subtest('Comma separated'):
     ok(v.required('foo', 'comma_separated').is_valid(), 'valid')
     is_deeply_ok(v.output, {'foo': ['One', '', 'Two', '', 'Three']}, 'right result')
 
+    v = t.app.validation().set(input={'foo': ' one  two \n,\t , three '})
+    ok(v.required('foo', 'comma_separated').is_valid(), 'valid')
+    is_deeply_ok(v.output, {'foo': [' one  two', '', 'three ']}, 'right result')
+
     v = t.app.validation().set(input={'foo': ['one,, two,', 'three']})
     ok(v.required('foo', 'comma_separated', 'trim', 'not_empty').is_valid(), 'valid')
     is_deeply_ok(v.output, {'foo': ['one', 'two', 'three']}, 'right result')
+
+    # Not in Mojolicious: a value whose time has to grow with its size, not with its square
+    value = 'a' + ' ' * 200000 + 'a'
+    start = time.process_time()
+    v = t.app.validation().set(input={'foo': value})
+    ok(v.required('foo', 'comma_separated', 'trim').is_valid(), 'valid')
+    is_deeply_ok(v.output, {'foo': value}, 'right result')
+    ok(time.process_time() - start < 10, 'a lot of whitespace')
 
 with subtest('Custom filter'):
     t.app.validator.add_filter('quote', lambda v, name, value: f'{name}="{value}"')

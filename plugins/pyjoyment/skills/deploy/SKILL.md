@@ -266,9 +266,9 @@ docker build -t myapp . && docker run -p 8080:8080 myapp
 kubectl apply -k kubernetes/prod
 ```
 
-- The `Dockerfile` runs `prefork` on `PORT`, with a `HEALTHCHECK` of
-  `/livez`; `--graceful-timeout` and `--user` adjust it, and `--target lambda`
-  makes an image of AWS Lambda.
+- The `Dockerfile` runs `prefork` on `PORT` in the mode `production`, with a
+  `HEALTHCHECK` of `/livez`; `--graceful-timeout` and `--user` adjust it, and
+  `--target lambda` makes an image of AWS Lambda.
 - `kubernetes/dev` runs the files of the project from a ConfigMap on the image
   of uv, `kubernetes/prod` the image of `-i`, with the probes of `/livez` and
   `/readyz` and the graceful stop of the pods. `--grace-period 30` keeps the

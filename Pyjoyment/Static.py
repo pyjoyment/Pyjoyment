@@ -33,8 +33,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Static <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Static.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojolicious::Static <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Static.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Asset
@@ -549,13 +549,17 @@ class Pyjoyment_Static(Pyjo.Base.object):
         return etag
 
     def _get_data_file(self, rel: str) -> Pyjo.Asset.Memory.object | None:
+        # Unlike Mojolicious: only the names of the index are matched, not each path of a client
+        if (cls := (self._index or {}).get(rel)) is None:
+            return None
+
         # Protect files without extensions and templates with two extensions
-        if not re.search(r'\.\w+$', rel) or re.search(r'\.\w+\.\w+$', rel):
+        name = rel.rpartition('/')[2]
+        if not re.search(r'\.\w+$', name) or re.search(r'\.\w+(?:\+[^/]+)?\.\w+$', name):
             return None
 
         # Find file
-        cls = (self._index or {}).get(rel)
-        if cls is None or (data := Pyjo.Loader.data_section(cls, rel)) is None:
+        if (data := Pyjo.Loader.data_section(cls, rel)) is None:
             return None
         data = cast(str | bytes, data)
         asset = Pyjo.Asset.Memory.new()

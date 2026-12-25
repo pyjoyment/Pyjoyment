@@ -75,8 +75,8 @@ _RE_QUOTED_COOKIE = re.compile(r'=\s*("(?:\\\\|\\"|[^";])*+"|"(?:\\"|[^";])*")')
 _RE_QUOTED_VALUE = re.compile(r'=\s*("(?:\\\\|\\"|[^"])*+"|"(?:\\"|[^"])*")')
 _RE_UNQUOTED_VALUE = re.compile(r'=\s*([^;, ]*)')
 
-# HTML entities
-_RE_ENTITY = re.compile(r'&(?:\#((?:[0-9]{1,7}|x[0-9a-fA-F]{1,6}));|(\w+[;=]?))')
+# HTML entities (no longer than the longest name)
+_RE_ENTITY = re.compile(r'&(?:\#((?:[0-9]{1,7}|x[0-9a-fA-F]{1,6}));|(\w{1,31}[;=]?))')
 
 
 def b64_decode(b64: str | bytes) -> bytes:
@@ -246,9 +246,12 @@ def decode(charset: str, data: str | bytes) -> str | None:
             data = data.encode('latin-1')
         except UnicodeEncodeError:
             return None
+    # Not in Mojolicious: only the encodings of text, as the codecs of Python have others, as zlib, which would decompress
+    # the data without a limit, and ValueError, for an invalid name and the errors of codecs that are none of Unicode
     try:
-        return codecs.lookup(charset).decode(data)[0]
-    except (LookupError, UnicodeDecodeError):
+        codecs.lookup(charset)
+        return str(data, charset)
+    except (LookupError, ValueError):
         return None
 
 
@@ -1162,7 +1165,9 @@ def trim(string: str) -> str:
         # "foo bar"
         trim('  foo bar  ')
     """
-    return re.sub(r'\s+\Z', '', re.sub(r'\A\s+', '', string))
+    # Unlike Mojolicious: not a regular expression, which takes quadratic time for whitespace inside of the string, as it
+    # looks for the end of the string from each of its characters
+    return str.strip(string)
 
 
 def unindent(string: str) -> str:

@@ -1,4 +1,5 @@
 import Pyjo.IOLoop
+import Pyjo.Promise
 import Pyjo.Server.Daemon
 import Pyjo.Server.Lambda
 import Pyjo.Test.Pyjo
@@ -100,6 +101,12 @@ def res6(c):
     Pyjo.IOLoop.timer(0.1, lambda loop: c.write(b'Six!'))
 
 
+@r.get('/cookie')
+def cookie(c):
+    before = c.cookie('test') or 'none'
+    c.cookie('test', 'works').render(text=before)
+
+
 # Not in Mojolicious: responses whose connection is closed in the middle, or after their headers
 @r.get('/broken/:type')
 def broken(c):
@@ -108,6 +115,47 @@ def broken(c):
     write = c.write_chunk if c.stash('type') == 'chunked' else c.write
     write(None if c.stash('type') == 'headers' else b'one')
     Pyjo.IOLoop.timer(0.1, lambda loop: c.tx.abort())
+
+
+# Test server with unusual responses
+raw = b''
+
+
+def raw_server(loop, stream, id):
+    stream.on('read', lambda stream, chunk: stream.write(raw))
+
+
+raw_id = Pyjo.IOLoop.server(raw_server, address='127.0.0.1')
+raw_port = Pyjo.IOLoop.acceptor(raw_id).port
+
+# Test server with full control over the connection
+backend = None
+backend_id = Pyjo.IOLoop.server(lambda loop, stream, id: backend(stream), address='127.0.0.1')
+backend_port = Pyjo.IOLoop.acceptor(backend_id).port
+
+client_stream = before = None
+
+
+@get('/backend')
+def backend_action(c):
+    global client_stream
+    client_stream = Pyjo.IOLoop.stream(c.tx.connection)
+    if before is not None:
+        before(c)
+    c.proxy.get_p(f'http://127.0.0.1:{backend_port}')
+
+
+raw_headers = {}
+
+
+@get('/raw')
+def raw_action(c):
+    @c.tx.on('finish')
+    def finish(tx):
+        global raw_headers
+        raw_headers = tx.res.headers.to_dict()
+
+    c.proxy.get_p(f'http://127.0.0.1:{raw_port}')
 
 
 @get('/proxy1/*target')
@@ -284,6 +332,153 @@ with subtest('Response modification'):
         .content_is('Three!')
     )
 
+with subtest('Cookies are not shared'):
+    t.reset_session()
+    (t.get_ok('/proxy1/cookie').status_is(200).header_like('Set-Cookie', re.compile(r'test=works')).content_is('none'))
+    is_deeply_ok(t.app.ua.cookie_jar.all(), [], 'no cookies')
+    t.get_ok('/proxy1/cookie').status_is(200).content_is('none')
+
+with subtest('Unexpected 1xx response'):
+    raw = (
+        b'HTTP/1.1 103 Early Hints\x0d\x0aLink: </foo>\x0d\x0a\x0d\x0a'
+        b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0aHello'
+    )
+    t.get_ok('/raw').status_is(200).header_exists_not('Link').content_is('Hello')
+
+with subtest('Chunked response with "Content-Length" header'):
+    raw = (
+        b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 3\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a'
+        b'5\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a'
+    )
+    t.get_ok('/raw').status_is(200).content_is('Hello')
+    is_ok(raw_headers.get('Transfer-Encoding'), 'chunked', 'right "Transfer-Encoding" value')
+    is_ok(raw_headers.get('Content-Length'), None, 'no "Content-Length" value')
+
+with subtest('Connection problems'):
+
+    def request(method, cb=None):
+        promise = Pyjo.Promise.new()
+        buffer = bytearray()
+
+        def connected(loop, err, stream):
+            def read(stream, chunk):
+                buffer.extend(chunk)
+                if cb is not None:
+                    cb(stream)
+
+            stream.on('read', read)
+            stream.on('close', lambda stream: promise.resolve(bytes(buffer)))
+            stream.write(f'{method} /backend HTTP/1.1\x0d\x0a\x0d\x0a'.encode())
+
+        Pyjo.IOLoop.client(connected, port=t.ua.server.nb_url().port)
+        return promise.timeout(5, 'Timeout')
+
+    # Very large response
+    def large(closed, start=None):
+        def connected(stream):
+            stream.on('close', lambda stream: closed.resolve(stream.bytes_written))
+
+            def write(stream):
+                stream.write(b'a' * 100000, write)
+
+            def read(stream, chunk):
+                if start is not None:
+                    start()
+                stream.write(b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 100000000\x0d\x0a\x0d\x0a', write)
+
+            stream.on('read', read)
+
+        return connected
+
+    def wait(promise):
+        results = []
+        promise.then(results.append, results.append).wait()
+        return results[0]
+
+    with subtest('HEAD request'):
+        closed = Pyjo.Promise.new()
+        backend = large(closed)
+        t.head_ok('/backend').status_is(200).header_is('Content-Length', '100000000').content_is('')
+        cmp_ok(wait(closed.timeout(5, 1e9)), '<', 50000000, 'backend connection has been closed early')
+        t.get_ok('/proxy1/res1').status_is(200).content_is('One!')
+        ok(t.tx.kept_alive, 'client connection has been kept alive')
+
+    with subtest('Client disconnects before the response'):
+        closed = Pyjo.Promise.new()
+        backend = large(closed, lambda: client_stream.close())
+        request('GET')
+        cmp_ok(wait(closed.timeout(5, 1e9)), '<', 50000000, 'backend connection has been closed early')
+
+    with subtest('Client disconnects during the response'):
+        closed = Pyjo.Promise.new()
+        backend = large(closed)
+        request('GET', lambda stream: stream.close())
+        cmp_ok(wait(closed.timeout(5, 1e9)), '<', 50000000, 'backend connection has been closed early')
+
+    with subtest('Slow client'):
+        first = client = None
+        finished = Pyjo.Promise.new()
+
+        def backend(stream):
+            def read(stream, chunk):
+                global first
+                if first is not None:
+                    head = b'HTTP/1.1 200 OK\x0d\x0aConnection: close\x0d\x0aContent-Length: 2\x0d\x0a\x0d\x0a'
+                    stream.write(head + b'Ok')
+                    return
+                first = stream
+                stream.write(b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 5000001\x0d\x0a\x0d\x0a' + b'a' * 5000000)
+
+            stream.on('read', read)
+
+        # Backpressure rises with the last byte of the response
+        def ready(c):
+            client_stream.high_water_mark = 10000000
+
+            def check(loop):
+                if client_stream.bytes_waiting <= 1000000:
+                    return
+                loop.remove(id)
+                client_stream.high_water_mark = 1
+                loop.timer(0.25, lambda loop: first.write(b'a'))
+                loop.timer(0.5, lambda loop: finished.resolve(True))
+
+            id = Pyjo.IOLoop.recurring(0.05, check)
+
+        before = ready
+
+        def stop(stream):
+            global client
+            client = stream
+            stream.stop()
+
+        slow = request('GET', stop)
+        slow.catch(lambda err: None)
+        wait(finished.timeout(5))
+        before = None
+        body = t.app.ua.get_p(f'http://127.0.0.1:{backend_port}').then(lambda tx: tx.res.body)
+        is_ok(wait(body.timeout(2, 'Timeout')), b'Ok', 'backend connection is usable')
+        for stream in client, first:
+            stream.close()
+
+    with subtest('Backend disconnects during the response'):
+
+        def backend(stream):
+            stream.on('read', lambda stream, chunk: stream.write(response, lambda stream: stream.close()))
+
+        response = b'HTTP/1.1 200 OK\x0d\x0aContent-Length: 10\x0d\x0a\x0d\x0aHello'
+        like_ok(
+            wait(request('GET')),
+            re.compile(rb'\x0d\x0a\x0d\x0aHello$'),
+            'connection closed after incomplete response',
+        )
+        response = b'HTTP/1.1 200 OK\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a5\x0d\x0aHello\x0d\x0a'
+        like_ok(
+            wait(request('GET')),
+            re.compile(rb'\x0d\x0a\x0d\x0a5\x0d\x0aHello$'),
+            'connection closed without last chunk',
+        )
+
 # Unlike Mojolicious: Mojo loses the events
 with subtest('Streams of events'):
     for type in 'text/event-stream', 'text/event-stream; charset=utf-8':
@@ -291,6 +486,63 @@ with subtest('Streams of events'):
             path = Pyjo.URL.new('/proxy4').set(query={'type': type, 'chunked': chunked})
             t.get_ok(path).status_is(200).content_type_is(type).content_is('data: one\n\ndata: two\n\n')
             t.get_sse_ok(path).sse_ok().sse_text_is('one').sse_ok().sse_text_is('two').sse_finish_ok()
+
+# Not in Mojolicious: requests that share a connection of HTTP/2 to the backend
+with subtest('Backend with HTTP/2'):
+    finished = []
+
+    @r.get('/endless')
+    def endless(c):
+        c.tx.on('finish', lambda tx: finished.append(c.req.query_params.param('id')))
+
+        def write(c):
+            c.write_chunk(b'a' * 100000, write)
+
+        write(c)
+
+    h2 = Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True).start()
+    connections = set()
+
+    @get('/h2/*target')
+    def h2_action(c):
+        path = c.stash('target')
+        tx = c.ua().build_tx('GET', f'h2c://127.0.0.1:{h2.ports()[0]}/{path}?id={c.param("id")}')
+        tx.res.content.once('body', lambda content: connections.add(tx.connection))
+        c.proxy.start_p(tx)
+
+    front = Pyjo.Server.Daemon.new(app=proxy, listen=['http://127.0.0.1'], silent=True).start()
+    ua = Pyjo.UserAgent.new(max_connections=0)
+
+    def fetch(path):
+        return ua.get_p(f'http://127.0.0.1:{front.ports()[0]}{path}').then(lambda tx: tx.res.body)
+
+    # A client that does not read its response, and one that goes away, which connect in any order
+    clients = {}
+
+    def client(id, cb):
+        def connected(loop, err, stream):
+            clients[id] = stream
+            stream.on('read', lambda stream, chunk: cb(stream))
+            stream.write(f'GET /h2/endless?id={id} HTTP/1.1\x0d\x0a\x0d\x0a'.encode())
+
+        Pyjo.IOLoop.client(connected, port=front.ports()[0])
+
+    client('slow', lambda stream: stream.stop())
+    client('gone', lambda stream: stream.close())
+    Pyjo.Promise.timer(1).wait()
+    is_deeply_ok(finished, ['gone'], 'only the request of the client that is gone has been cancelled')
+    is_ok(wait(fetch('/h2/res1').timeout(5, 'Timeout')), b'One!', 'the slow client does not stop the others')
+    is_ok(len(connections), 1, 'one connection')
+    clients['slow'].close()
+    for _ in range(500):
+        if len(finished) > 1:
+            break
+        Pyjo.Promise.timer(0.01).wait()
+    is_deeply_ok(finished, ['gone', 'slow'], 'cancelled')
+    is_ok(wait(fetch('/h2/res1').timeout(5, 'Timeout')), b'One!', 'the connection is usable')
+    is_ok(len(connections), 1, 'the same connection')
+    front.stop()
+    h2.stop()
 
 # Unlike Mojolicious: Mojo ends the response as a whole one, or leaves it without its end
 with subtest('Source that breaks in the middle of its response'):

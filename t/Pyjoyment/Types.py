@@ -64,6 +64,8 @@ with subtest('Detect special cases'):
     is_deeply_ok(t.detect('text/html;q=0.9'), ['htm', 'html'], 'right formats')
     is_deeply_ok(t.detect('TEXT/HTML;Q=0.9'), ['htm', 'html'], 'right formats')
     is_deeply_ok(t.detect('text/event-stream, application/json'), ['json', 'sse'], 'right formats')
+    is_deeply_ok(t.detect('text/css\t,\timage/png\t;\tq=0.1\t'), ['css', 'png'], 'right formats')
+    is_deeply_ok(t.detect('text/css image/png'), [], 'no formats')
 
 with subtest('Alternatives'):
     t.type('json', ['application/json', 'text/x-json'])

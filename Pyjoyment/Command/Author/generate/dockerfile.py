@@ -59,7 +59,9 @@ with its ``.lock`` file if there is one. Without either, the generator fails
 with the commands that add them. The second one has Python, ``.venv`` and the
 application only, and its command runs the pre-forking server without
 uv, so that the signals of ``docker stop`` go straight to the server, which
-stops gracefully on ``TERM``. The images of Python and of uv are those of the
+stops gracefully on ``TERM``. The image sets ``PYJO_MODE`` to ``production``,
+so that an exception page does not show the code of the application, which
+``docker run -e PYJO_MODE=development`` changes. The images of Python and of uv are those of the
 versions that run the generator.
 
 Docker and Cloud Run give a container 10 seconds to stop, less than the 25
@@ -130,8 +132,8 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Command::Author::generate::dockerfile
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Command/Author/generate/dockerfile.pm>`_ of
-Mojolicious 9.49.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Command/Author/generate/dockerfile.pm>`_ of
+Mojolicious 9.56.
 
 Classes
 -------
@@ -301,6 +303,9 @@ class Pyjoyment_Command_Author_generate_dockerfile(Pyjoyment.Command.object):
             'compress_names': ' -o '.join(f'-name {shlex.quote(pattern)}' for pattern in patterns),
             'compress_max_size': self.app.static.max_etag_size + 1,
             'compress_size': self.app.renderer.min_compress_size - 1,
+            # Unlike Mojolicious: the image sets the operating mode in its environment, where Mojo gives it to the server
+            # as an option, so that the other commands and an event function have it too, and the environment of the
+            # container can change it
             'cmd': json.dumps(cmd if target == 'lambda' else [*cmd, 'prefork']),
             'graceful_timeout': opts.graceful_timeout,
             'healthcheck': healthcheck,
@@ -385,7 +390,7 @@ RUN apt-get update \\
 % end
 COPY --from=builder /opt/<%= name %>/.venv .venv
 COPY . .
-ENV PATH="/opt/<%= name %>/.venv/bin:$PATH"
+ENV PATH="/opt/<%= name %>/.venv/bin:$PATH" PYJO_MODE=production
 % if compress:
 RUN find <%= compress %> -type f -size +<%= compress_size %>c -size -<%= compress_max_size %>c \\
     \( <%= compress_names %> \) \\

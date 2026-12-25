@@ -58,8 +58,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Types <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Types.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojolicious::Types <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Types.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Base
@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     import Pyjoyment.Controller
 
 
-_ACCEPT_RE = re.compile(r'^\s*([^,; ]+)(?:\s*\;\s*q\s*=\s*(\d+(?:\.\d+)?))?\s*$', re.IGNORECASE)
+_ACCEPT_RE = re.compile(r'^\s*([^,;\s]+)(?:\s*\;\s*q\s*=\s*(\d+(?:\.\d+)?))?\s*$', re.IGNORECASE)
 
 
 class Pyjoyment_Types(Pyjo.Base.object):

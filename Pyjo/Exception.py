@@ -41,8 +41,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Exception <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Exception.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Exception <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Exception.pm>`_
+of Mojolicious 9.56.
 
 Functions
 ---------
@@ -57,6 +57,7 @@ import builtins
 import importlib
 import os
 import re
+import stat
 import sys
 import traceback
 
@@ -199,19 +200,28 @@ class Pyjo_Exception(Exception, Pyjo.Base.object, Pyjo.String.Mixin.object):
         if len(self.line):
             return self
 
-        # Extract file and line from message
-        files = [(m[1], int(m[2])) for m in re.finditer(r'at\s+(.+?)\s+line\s+(\d+)', self.message)][::-1]
+        # Extract file and line from message (lines without a match are skipped after the first attempt)
+        # Not in Mojolicious: a line that a file cannot have, as int rejects a number of thousands of digits
+        files = [
+            (m[1], int(m[2]) if len(m[2]) < 19 else 0)
+            for m in re.finditer(r'at (?:(.+?) line (\d+)|.*)', self.message)
+            if m[1] is not None
+        ][::-1]
 
         # Extract file and line from stack trace
         if len(self.frames) and (zero := self.frames[0]).lineno is not None:
             files.append((zero.filename, zero.lineno))
 
-        # Search for context in files
+        # Search for context in files (messages can contain user input, so avoid devices, pipes, procfs and very large files)
         for file, num in files:
+            # Not in Mojolicious: ValueError, for a name with a null character
             try:
+                st = os.stat(file)
+                if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= 1048576:
+                    continue
                 with open(file, 'rb') as handle:
                     data = handle.read()
-            except OSError:
+            except (OSError, ValueError):
                 continue
             self._context(num, [re.findall(rb'[^\n]*\n|[^\n]+$', data)])
             return self
