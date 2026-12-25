@@ -110,6 +110,14 @@ with subtest('Origins'):
     other.get_ok('/', {'Origin': 'https://anything.example'}).status_is(200)
     other.get_ok('/', {'Origin': 'http://localhost'}).status_is(403)
 
+# A str is iterable in Python, so without the fix a host or an origin given as a string matched its characters
+with subtest('A string is one host or one origin'):
+    other = application({'hosts': 'example.com', 'origins': 'https://app.example.com'})
+    other.get_ok('/', {'Host': 'example.com'}).status_is(200)
+    other.get_ok('/', {'Host': 'e'}).status_is(421)
+    other.get_ok('/', {'Host': 'example.com', 'Origin': 'https://app.example.com'}).status_is(200)
+    other.get_ok('/', {'Host': 'example.com', 'Origin': 'h'}).status_is(403)
+
 with subtest('Helper'):
     other = application({'hook': False}, public=True)
     other.get_ok('/', {'Host': 'evil.com'}).status_is(200).content_is('Hello!')

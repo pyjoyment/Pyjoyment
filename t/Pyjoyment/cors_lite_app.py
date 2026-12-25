@@ -149,6 +149,12 @@ with subtest('Origins of their own'):
     other.get_ok('/', PAGE).header_is('Access-Control-Allow-Origin', 'https://app.example.com')
     other.get_ok('/', {'Origin': 'https://evil.com'}).header_exists_not('Access-Control-Allow-Origin')
 
+    # A string is one origin, not its characters
+    other = application({'origins': 'https://app.example.com'})
+    other.get_ok('/', PAGE).header_is('Access-Control-Allow-Origin', 'https://app.example.com')
+    other.get_ok('/', {'Origin': 'https://evil.com'}).header_exists_not('Access-Control-Allow-Origin')
+    other.get_ok('/', {'Origin': 'h'}).header_exists_not('Access-Control-Allow-Origin')
+
 with subtest('Paths'):
     other = application({'paths': ['/api/', re.compile(r'^/v\d+/')]})
     other.get_ok('/api/users', PAGE).status_is(200).header_is('Access-Control-Allow-Origin', '*')

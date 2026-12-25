@@ -232,6 +232,9 @@ class Pyjoyment_Plugin_CORS(Pyjoyment.Plugin.object):
 def _origin(c: 'Pyjoyment.Controller.object', origins: _Origins, origin: str) -> bool:
     if callable(origins):
         return origins(c, origin)
+    # Not in Mojolicious: a string is one origin, not its characters, as a str is iterable in Python
+    if isinstance(origins, str):
+        origins = [origins]
     for allowed in origins:
         if isinstance(allowed, re.Pattern):
             if allowed.search(origin):
