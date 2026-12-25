@@ -4,14 +4,24 @@ import os
 os.environ['PYJO_NO_NNR'] = os.environ['PYJO_NO_SOCKS'] = '1'
 
 import Pyjo.HTTP2.Frame
+import Pyjo.HTTP2.HPACK
 import Pyjo.IOLoop
 import Pyjo.Promise
 import Pyjo.Server.Daemon
 import Pyjo.Server.HTTP2
 import Pyjo.Test.Pyjo
 import Pyjo.UserAgent
+import Pyjo.UserAgent.HTTP2
 
-from Pyjo.HTTP2.Frame import GOAWAY, HEADERS, REFUSED_STREAM, RST_STREAM, SETTINGS
+from Pyjo.HTTP2.Frame import (
+    GOAWAY,
+    HEADERS,
+    REFUSED_STREAM,
+    RST_STREAM,
+    SETTINGS,
+    SETTINGS_INITIAL_WINDOW_SIZE,
+    WINDOW_UPDATE,
+)
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, get, post, websocket
 
@@ -381,6 +391,47 @@ with subtest('A server that does not take the request'):
             )
             is_ok(len(finished), 2, 'the subscribers are kept')
             ua.close()
+
+    with subtest('Characters of the fields of the response'):
+        fields = [('x-foo', '1')]
+
+        def respond(stream, id):
+            block = Pyjo.HTTP2.HPACK.new().encode([(':status', '204'), *fields])
+            stream.write(Pyjo.HTTP2.Frame.new(type=HEADERS, stream=id, flags=5, data=block).to_bytes())
+
+        answer[0] = respond
+        for name, value in (('x\x0d\x0ax-bar', '1'), ('x foo', '1'), ('x-foo', '1\x0ax-bar: 1'), ('x-foo', '\x00')):
+            fields[0] = (name, value)
+            ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+            is_ok(ua.get(url_).error, {'message': 'HTTP/2 malformed response'}, f'{name!r} of {value!r}')
+            ua.close()
+        fields[0] = ('x-foo', '\xf6 1')
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        is_ok(ua.get(url_).res.headers.header('X-Foo'), '\xf6 1', 'any other character of a value')
+        ua.close()
+
+    with subtest('Frames of the windows'):
+        written = []
+        write = Pyjo.UserAgent.HTTP2.object._write
+
+        def count(self, stream):
+            written.append(stream['id'])
+            write(self, stream)
+
+        def grow(stream, id):
+            settings = [(SETTINGS_INITIAL_WINDOW_SIZE, i % 2 * 10) for i in range(2000)]
+            stream.write(
+                Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, increment=1).to_bytes() * 1000
+                + Pyjo.HTTP2.Frame.new(type=SETTINGS, settings=settings).to_bytes()
+            )
+            respond(stream, id)
+
+        answer[0] = grow
+        ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+        with patch.object(Pyjo.UserAgent.HTTP2.object, '_write', count):
+            is_ok(ua.get(url_).res.code, 204, 'right status')
+        cmp_ok(len(written), '<', 100, 'the stream is not written for each frame')
+        ua.close()
 
     Pyjo.IOLoop.remove(refusing)
 

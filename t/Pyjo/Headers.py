@@ -350,6 +350,13 @@ with subtest('Invalid characters'):
     )
     is_ok(headers.location, None, 'no value')
 
+    # Not in Mojolicious: the name too
+    for name in 'Foo\x0d\x0aBar', 'Foo\x0aBar', 'Foo\x0d':
+        throws_ok(
+            lambda name=name: headers.add(name, 'test'), re.compile(r'Invalid characters in header name'), 'right error'
+        )
+    is_ok(headers.to_str(), '', 'no headers')
+
 with subtest('Parse headers with bare carriage returns'):
     headers = Pyjo.Headers.new()
     headers.parse('Foo: a\x0db\x0d\x0aBar\x0dBaz: c\x0d\x0aYada: d\x0d\x0a e\x0df\x0d\x0a\x0d\x0a')

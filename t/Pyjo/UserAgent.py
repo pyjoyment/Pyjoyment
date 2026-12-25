@@ -1076,4 +1076,14 @@ with subtest('Singleton'):
     is_ok(results, [b'works!'], 'non-blocking request')
     ua.close()
 
+# Not in Mojolicious: an error of the caller, instead of a request that only its timeout ends
+with subtest('Invalid characters in method'):
+    ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+    ua.server.app = app
+    for scheme in 'http', 'h2c':
+        tx = ua.build_tx('GET / HTTP/1.1\x0d\x0aX-Foo: bar\x0d\x0a\x0d\x0aGET', ua.server.url(scheme))
+        throws_ok(lambda tx=tx: ua.start(tx), re.compile(r'^Invalid characters in request method'), 'right error')
+    is_ok(ua.get('/').res.body, b'works!', 'right content of the next request')
+    ua.close()
+
 done_testing()

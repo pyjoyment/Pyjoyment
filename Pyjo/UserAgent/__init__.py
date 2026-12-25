@@ -1543,6 +1543,9 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             tx.res.max_message_size = max
         self.emit('start', tx)
 
+        # Not in Mojolicious: an error of the caller, rather than of the I/O, which only the request timeout would end
+        tx.req._checked_method()  # pyright: ignore[reportPrivateUsage]
+
         # Allow test servers sharing the same event loop to clean up connections
         if not loop.is_running:
             loop.next_tick(lambda loop: None)

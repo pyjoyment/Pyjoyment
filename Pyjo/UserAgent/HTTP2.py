@@ -95,6 +95,7 @@ from Pyjo.HTTP2.Frame import (
     SETTINGS_MAX_FRAME_SIZE,
     WINDOW_UPDATE,
 )
+from Pyjo.HTTP2.HPACK import is_valid
 from Pyjo.WebSocket import server_handshake
 
 import weakref
@@ -280,6 +281,12 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
                 windows += self._data(frame)
             else:
                 self._frame(frame)
+
+        # The streams are written once for a chunk that has let the windows grow, whatever the number of its frames
+        if self._grown and not self._closing:
+            self._grown = False
+            for stream in list(self._streams.values()):
+                self._write(stream)
 
         # The flow control of the connection gives back what has been read, in one write with the one of the streams
         if updates and not self._closing:
@@ -498,7 +505,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
             return self._fail(Pyjo.HTTP2.Frame.COMPRESSION_ERROR, e.message)
         if (stream := self._streams.get(id)) is None:
             return
-        if any('\x0d' in value or '\x0a' in value or not name or ':' in name[1:] for name, value in fields):
+        if not all(is_valid(name, value) for name, value in fields):
             self._reset(stream, PROTOCOL_ERROR)
             return self._done(stream, 'HTTP/2 malformed response')
 
@@ -617,6 +624,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
     def _settings_frame(self, frame: Pyjo.HTTP2.Frame.object) -> None:
         if frame.ack:
             return
+        window = self._initial_window
         for identifier, value in frame.settings:
             if identifier == SETTINGS_HEADER_TABLE_SIZE:
                 self._encoder.max_table_size = min(value, 4096)
@@ -627,25 +635,25 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
             elif identifier == SETTINGS_ENABLE_CONNECT_PROTOCOL:
                 self.enable_connect_protocol = value == 1
             elif identifier == SETTINGS_INITIAL_WINDOW_SIZE:
-                delta = value - self._initial_window
-                self._initial_window = value
-                for stream in self._streams.values():
-                    stream['send_window'] += delta
-                    if stream['send_window'] > MAX_WINDOW_SIZE:
-                        return self._fail(FLOW_CONTROL_ERROR, 'SETTINGS_INITIAL_WINDOW_SIZE over the window')
-        self._settings = True
+                window = value
+
+        # The last of the initial windows, as a frame can have thousands of them, each for all the streams
+        if delta := window - self._initial_window:
+            self._initial_window = window
+            for stream in self._streams.values():
+                stream['send_window'] += delta
+                if stream['send_window'] > MAX_WINDOW_SIZE:
+                    return self._fail(FLOW_CONTROL_ERROR, 'SETTINGS_INITIAL_WINDOW_SIZE over the window')
+        self._settings = self._grown = True
         self._send(Pyjo.HTTP2.Frame.new(type=SETTINGS, flags=Pyjo.HTTP2.Frame.ACK).to_bytes())
         self._next_stream()
-        for stream in list(self._streams.values()):
-            self._write(stream)
 
     def _window_update(self, frame: Pyjo.HTTP2.Frame.object) -> None:
         if not frame.stream:
             self._send_window += frame.increment
             if self._send_window > MAX_WINDOW_SIZE:
                 return self._fail(FLOW_CONTROL_ERROR, 'WINDOW_UPDATE frame over the window of the connection')
-            for stream in list(self._streams.values()):
-                self._write(stream)
+            self._grown = True
             return
         if (stream := self._streams.get(frame.stream)) is None:
             return
@@ -653,7 +661,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         if stream['send_window'] > MAX_WINDOW_SIZE:
             self._reset(stream, FLOW_CONTROL_ERROR)
             return self._done(stream, 'HTTP/2 WINDOW_UPDATE frame over the window of the stream')
-        self._write(stream)
+        self._grown = True
 
     def _write(self, stream: dict[str, Any]) -> None:
         # Protect from resume event recursion, and a stream waits for the window of its flow control
