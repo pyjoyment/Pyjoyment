@@ -449,6 +449,10 @@ def _cgi(tx: Any, c: Any) -> dict[str, str]:  # pyright: ignore[reportUnusedFunc
     if size := req.content.body_size:
         env['CONTENT_LENGTH'] = str(size)
 
+    # Not the header Proxy, whose HTTP_PROXY an application may take for the proxy of its own requests, as httpoxy
+    # (CVE-2016-5385) does, as nginx and Apache leave it out, for the applications of CGI, FastCGI and WSGI alike
+    env.pop('HTTP_PROXY', None)
+
     return env
 
 
