@@ -66,7 +66,8 @@ a few changes for what the web servers send:
 * The bytes of the paths beyond ASCII are percent-encoded, as the path is
   escaped, as with :mod:`Pyjo.Server.WSGI`.
 * A request body without ``CONTENT_LENGTH``, of a chunked request whose
-  framing the web server removed, is read whole before the request is parsed.
+  framing the web server removed, is read whole before the request is parsed,
+  up to :attr:`~Pyjo.App.Pyjo_App.max_request_size` of the application.
 
 Web servers
 -----------
@@ -324,10 +325,13 @@ class Pyjo_Server_FastCGI(Pyjo.Base.object):
                 self._env(req)
 
         elif type == STDIN and req.get('tx') is not None and 'resume' not in req:
+            tx = req['tx']
             if (body := req.get('body')) is not None:
-                body += content
+                # No more than what tells the parser that the limit is exceeded, and the rest is read and discarded
+                if not (max := tx.req.max_message_size) or len(body) <= max:
+                    body += content
             elif len(content):
-                (tx := req['tx'])._in_context(tx.req.parse, content)
+                tx._in_context(tx.req.parse, content)
             if not len(content):
                 self._request_ready(req)
 

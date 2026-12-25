@@ -1,6 +1,7 @@
 import Pyjo.Exception
 import Pyjo.File
 import Pyjo.IOLoop
+import Pyjo.Message.Request
 import Pyjo.Server.Daemon
 import Pyjoyment
 
@@ -16,6 +17,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+
+from unittest.mock import patch
 
 
 # Not in Mojolicious: FastCGI in the listen locations of Pyjo.Server.Daemon, which Mojolicious has no server for; the
@@ -198,7 +201,10 @@ def hello(c):
 
 @r.post('/upload')
 def upload(c):
-    c.render(json={'length': len(c.req.body), 'type': c.req.headers.content_type, 'name': c.param('name')})
+    length, limit = len(c.req.body), c.req.is_limit_exceeded
+    c.render(
+        json={'length': length, 'limit': limit, 'type': c.req.headers.content_type, 'name': c.param('name')}, status=200
+    )
 
 
 @r.get('/stream')
@@ -312,6 +318,24 @@ with subtest('Request body'):
     headers, body, end = client.response()
     like_ok(body, re.compile(rb'"length":12'), 'body without length')
     like_ok(body, re.compile(rb'"type":"text\\/plain"'), 'content type')
+
+    # No more of it is kept than the limit of a request
+    app.max_request_size, max = 100000, app.max_request_size
+    kept = []
+    parse = Pyjo.Message.Request.object.parse
+    with patch.object(
+        Pyjo.Message.Request.object,
+        'parse',
+        lambda self, chunk: [isinstance(chunk, bytes) and kept.append(len(chunk)), parse(self, chunk)][1],
+    ):
+        client = Client(address='127.0.0.1', port=port)
+        data = record(BEGIN_REQUEST, 1, struct.pack('>HB5x', RESPONDER, 0))
+        data += stream(PARAMS, 1, pairs({'REQUEST_METHOD': 'POST', 'PATH_INFO': '/upload', **params}))
+        client.send(data + record(STDIN, 1, b'x' * 60000) * 20 + record(STDIN, 1))
+        headers, body, end = client.response()
+    app.max_request_size = max
+    like_ok(body, re.compile(rb'"limit":true'), 'limit exceeded')
+    is_deeply_ok(kept, [120000], 'the rest is discarded')
 
 with subtest('Streaming response'):
     client = Client(address='127.0.0.1', port=port)
