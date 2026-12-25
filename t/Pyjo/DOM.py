@@ -3065,6 +3065,16 @@ with subtest('Generate tags'):
     is_ok(Pyjo.DOM.object.new_tag('br').to_str(), '<br>', 'right result')
     is_ok(Pyjo.DOM.object.new_tag('div').to_str(), '<div></div>', 'right result')
     is_ok(Pyjo.DOM.object.new_tag('div', id='foo', hidden=None).to_str(), '<div hidden id="foo"></div>', 'right result')
+
+# Not in Mojolicious: a document nested deeper than the recursion limit of Python is parsed and rendered without a
+# RecursionError, as both the parser and the renderer use a stack of their own, not the one of Python
+with subtest('Deeply nested document'):
+    depth = 5000
+    dom = Pyjo.DOM.new('<a>' * depth + 'z' + '</a>' * depth)
+    rendered = dom.to_str()
+    is_ok(rendered.count('<a>'), depth, 'every start tag rendered')
+    is_ok(rendered.count('</a>'), depth, 'every end tag rendered')
+    is_ok(Pyjo.DOM.new(rendered).at('a').all_text, 'z', 'round trip to the innermost text')
     is_ok(Pyjo.DOM.object.new_tag('div', 'safe & content'), '<div>safe &amp; content</div>', 'right result')
     is_ok(
         Pyjo.DOM.object.new_tag('div', 'safe & content', id='foo'),

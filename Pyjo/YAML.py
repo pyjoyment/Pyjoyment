@@ -286,7 +286,13 @@ def load_all(string: str | bytes | bytearray) -> Pyjo.Collection.object[Any]:
     """
     if not isinstance(string, str):
         string = _decode(bytes(string))
-    return Pyjo.Collection.c(*_Loader(string).documents())
+    # The flow and the block collections are parsed with recursion, so a document nested deeper than the recursion limit
+    # of Python raises a clean error of its own, as the stack has unwound to here by the time it is caught
+    try:
+        documents = _Loader(string).documents()
+    except RecursionError:
+        raise _error('found a nesting that is too deep') from None
+    return Pyjo.Collection.c(*documents)
 
 
 # y(string) loads one string of YAML, where values of any other type are dumped, which the first overload types
