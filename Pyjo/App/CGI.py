@@ -373,10 +373,6 @@ class _Response:
         self.tx.on('finish', self._finish)
         params = {**Pyjo.App._cgi(self.tx, self.c), **_extra(self.tx)}  # pyright: ignore[reportPrivateUsage]
 
-        # Not the header Proxy, whose HTTP_PROXY an application may take for the proxy of its own requests, as httpoxy
-        # (CVE-2016-5385) does, as nginx and Apache leave it out
-        params.pop('HTTP_PROXY', None)
-
         # A file of the directory of the scripts, as try_files of nginx serves it
         root, extensions = self.root, self.extensions
         if (c := self.c) is not None and self.static and root is not None and extensions is not None:

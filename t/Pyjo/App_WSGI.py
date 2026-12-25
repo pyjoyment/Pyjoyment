@@ -90,6 +90,10 @@ with subtest('Environment'):
         is_ok(env['HTTP_X_FORWARDED_FOR'], '192.0.2.1', 'right header')
         ok('HTTP_X_BAR' not in env, 'no header with an underscore')
 
+        # The header Proxy is not passed on as HTTP_PROXY, which a library may take for the proxy of its own requests (httpoxy)
+        t.get_ok('/', {'Proxy': 'evil-proxy:8080'}).status_is(200)
+        ok('HTTP_PROXY' not in t.tx.res.json(), 'no HTTP_PROXY of the header Proxy')
+
         t.get_ok('/foo/bar?a=1&b=%20', {'X-Foo': 'bar'}).status_is(200)
         env = t.tx.res.json()
         is_ok(env['REQUEST_METHOD'], 'GET', 'right method')
