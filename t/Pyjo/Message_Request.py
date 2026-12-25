@@ -104,6 +104,25 @@ with subtest('Parse broken start-line'):
     is_ok(req.error['message'], 'Bad request start-line', 'right error')
     ok(not req.is_limit_exceeded, 'limit is not exceeded')
 
+    # Not in Mojolicious: whitespace and characters that other servers read in another way
+    for line in (
+        b'GET /\x0dHTTP/1.1',
+        b'GET\x0d/ HTTP/1.1',
+        b'GET /\x0bHTTP/1.1',
+        b'GET /\x00 HTTP/1.1',
+        b'G\x00T / HTTP/1.1',
+        b'GET: / HTTP/1.1',
+        b'G\xe9T / HTTP/1.1',
+    ):
+        req = Pyjo.Message.Request.new()
+        req.parse(line + b'\x0d\x0a\x0d\x0a')
+        ok(req.is_finished, 'request is finished')
+        is_ok((req.error or {}).get('message'), 'Bad request start-line', f'right error ({line!r})')
+    req = Pyjo.Message.Request.new()
+    req.parse(b'M-SEARCH \t/foo\t HTTP/1.1\x0d\x0a\x0d\x0a')
+    is_ok(req.error, None, 'no error')
+    is_deeply_ok([req.method, str(req.url)], ['M-SEARCH', '/foo'], 'spaces and tabs')
+
 with subtest('Parse broken HTTP 1.1 message with invalid header'):
     with subtest('Missing colon'):
         req = Pyjo.Message.Request.new()
@@ -130,6 +149,60 @@ with subtest('Parse broken HTTP 1.1 message with invalid header'):
         ok(req.is_finished, 'request is finished')
         is_ok(req.error['message'], 'Bad request header', 'right error')
         is_ok(req.headers.header('Foo'), 'a Content-Length: 5', 'right "Foo" value')
+
+    # Not in Mojolicious
+    with subtest('Null character'):
+        for line in b'Foo: a\x00b', b'Fo\x00o: a', b'Foo: a\x0d\x0a b\x00':
+            req = Pyjo.Message.Request.new()
+            req.parse(b'GET / HTTP/1.1\x0d\x0a' + line + b'\x0d\x0a\x0d\x0a')
+            ok(req.is_finished, 'request is finished')
+            is_ok(req.error['message'], 'Bad request header', f'right error ({line!r})')
+
+    # Not in Mojolicious
+    with subtest('Host'):
+        for host in (
+            b'a\x0d\x0aHost: b',
+            b'a\x0d\x0ahost: a',
+            b'a b',
+            b'a, b',
+            b'user@a',
+            b'http://a',
+            b'a?b',
+            b'a:b',
+            b'a:80:80',
+            b'::1',
+            b'[::1',
+            b'a:123456',
+            b'a:' + b'1' * 5000,
+        ):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'POST / HTTP/1.1\x0d\x0aHost: ' + host + b'\x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0aHe')
+            ok(not req.is_finished, 'request is not finished')
+            req.parse(b'llo')
+            ok(req.is_finished, 'request is finished')
+            is_ok((req.error or {}).get('message'), 'Bad request header', f'right error ({host[:20]!r})')
+        for host, base in (
+            (b'', None),
+            (b'a_b.example.com.:8080', 'http://a_b.example.com.:8080'),
+            (b'a:', 'http://a:'),
+            (b'[::1]:80', 'http://[::1]:80'),
+            (b'/tmp/a.sock', 'http://%2Ftmp%2Fa.sock'),
+        ):
+            req = Pyjo.Message.Request.new()
+            req.parse(b'GET / HTTP/1.1\x0d\x0aHost: ' + host + b'\x0d\x0a\x0d\x0a')
+            is_ok(req.error, None, f'no error ({host!r})')
+            if base is not None:
+                is_ok(req.url.base.to_str(), base, 'right base URL')
+
+        # A port of too many digits in the target and in the environment of CGI is a part of the host
+        port = '1' * 5000
+        req = Pyjo.Message.Request.new()
+        req.parse(f'GET http://a:{port}/b HTTP/1.1\x0d\x0aHost: a\x0d\x0a\x0d\x0a'.encode())
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.url.port, None, 'no port')
+        req = Pyjo.Message.Request.new()
+        req.parse({'HTTP_HOST': f'a:{port}', 'PATH_INFO': '/'})
+        is_ok(req.url.base.port, None, 'no port of the environment')
 
 with subtest('Parse HTTP 1.1 multipart request with bare carriage return in part header'):
     req = Pyjo.Message.Request.new()

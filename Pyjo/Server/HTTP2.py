@@ -171,6 +171,7 @@ from Pyjo.HTTP2.Frame import (
     WINDOW_UPDATE,
 )
 from Pyjo.HTTP2.HPACK import is_valid
+from Pyjo.Message.Request import AUTHORITY_RE, TOKEN_RE
 from Pyjo.WebSocket import server_handshake
 
 import re
@@ -198,16 +199,14 @@ _CONNECTION_WINDOW = 4194304
 _CONNECTION = frozenset(('connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'))
 
 # The pseudo-headers of a request, with the one of the extended CONNECT of RFC 8441, and the values that they may have: a
-# token, the scheme and the authority of a URL, with a port of no more digits than int converts, and a path without
-# whitespace, as an application may pass them on with HTTP/1.1, where they would end the line or its part
-_TOKEN_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
-_AUTHORITY_RE = re.compile(r'(?:\[[^\x00-\x20\x7f/?#@\[\]]+\]|[^\x00-\x20\x7f/?#@:\[\]\\]*)(?::[0-9]{0,5})?')
+# token, the scheme and the authority of a URL, and a path without whitespace, as an application may pass them on with
+# HTTP/1.1, where they would end the line or its part
 _PSEUDO: dict[str, re.Pattern[str]] = {
-    ':method': _TOKEN_RE,
+    ':method': TOKEN_RE,
     ':scheme': re.compile(r'[A-Za-z][A-Za-z0-9+\-.]*'),
-    ':authority': _AUTHORITY_RE,
+    ':authority': AUTHORITY_RE,
     ':path': re.compile(r'[^\x00-\x20\x7f]*'),
-    ':protocol': _TOKEN_RE,
+    ':protocol': TOKEN_RE,
 }
 
 # The headers of a WebSocket handshake of HTTP/1.1 that a response of the extended CONNECT leaves out, as its 200 has no
@@ -818,7 +817,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         protocol = pseudo.get(':protocol')
         if method is None or (protocol is not None and method != 'CONNECT'):
             return None
-        if any(not _AUTHORITY_RE.fullmatch(host) for host in headers.get('host', ())):
+        if any(not AUTHORITY_RE.fullmatch(host) for host in headers.get('host', ())):
             return None
         target = pseudo.get(':path', '')
         if method != 'CONNECT' or protocol is not None:

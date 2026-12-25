@@ -228,8 +228,9 @@ or ``PYJO_MAX_COOKIES`` environment variable to change this value.
 What do the errors "Bad request header" and "Bad request framing" mean?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The request has a line in its headers that is no header, or leaves the length
-of its content ambiguous, as with both ``Content-Length`` and
+The request has a line in its headers that is no header, more than one
+``Host`` or one that is not a host, or leaves the length of its content
+ambiguous, as with both ``Content-Length`` and
 ``Transfer-Encoding``. A proxy could take the rest of such a request for
 another one than the server does, so the built-in web servers answer it with
 ``400 Bad Request``, without the application, and close the connection.

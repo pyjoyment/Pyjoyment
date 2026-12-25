@@ -976,7 +976,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # Upgrade connection to WebSocket
         if (ws := c.pop('next', None)) is not None:
             # Successful upgrade
-            if ws.handshake.res.code == 101:
+            # Not in Mojolicious: not with leftovers that have a gap between the frames
+            if ws.handshake.res.code == 101 and not tx.req.content._dropped:  # pyright: ignore[reportPrivateUsage]
                 ws.established = True
                 c['tx'] = ws
                 ref = weakref.ref(self)
@@ -995,7 +996,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # Close connection if necessary
         # Not in Mojolicious: also after a response that ends before its request, whose body streams into its action
         if tx.error or not tx.keep_alive or not tx.req.is_finished:
-            if (req := tx.req).error or not req.is_finished:
+            req = tx.req
+            if req.error or not req.is_finished or req.content._dropped:  # pyright: ignore[reportPrivateUsage]
                 return self._linger(id)
             return self._remove(id)
 

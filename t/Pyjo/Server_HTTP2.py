@@ -6,6 +6,7 @@ import Pyjo.IOLoop.TLS
 import Pyjo.JSON
 import Pyjo.Promise
 import Pyjo.Server.Daemon
+import Pyjo.UserAgent
 import Pyjoyment
 
 from Pyjo.HTTP2.Frame import (
@@ -610,7 +611,7 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
             (':path', 'http://example.com/hello'),
             (':path', '*'),
             (':authority', 'example.com\x0d\x0ax: y'),
-            (':authority', 'example.com/foo'),
+            (':authority', 'example.com?foo'),
             (':authority', 'user@example.com'),
             (':authority', 'example.com:' + '1' * 5000),
             ('host', 'example.com:' + '1' * 5000),
@@ -1189,5 +1190,12 @@ with subtest('UNIX domain socket'):
             client.get(1)
             is_ok(client.response(1)[0][':status'], '200', 'status')
             client.close()
+
+            # Pyjo.UserAgent sends the path of the socket as the authority
+            ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
+            tx = ua.get(f'{url}/hello')
+            is_ok(tx.error, None, 'no error of the user agent')
+            is_ok(tx.res.json('/version'), '2', 'HTTP/2')
+            ua.close()
 
 done_testing()

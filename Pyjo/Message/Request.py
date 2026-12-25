@@ -79,6 +79,12 @@ if TYPE_CHECKING:
 
 type Anything = builtins.object
 
+# Not in Mojolicious: a token, as the method of a request, and a host with a port of no more digits than int converts, as
+# Host, or as :authority of HTTP/2, where the path of a UNIX domain socket is one too, as Pyjo.UserAgent and
+# Mojo::UserAgent send it, with its slashes
+TOKEN_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+AUTHORITY_RE = re.compile(r'(?:\[[^\x00-\x20\x7f/?#@\[\]]+\]|[^\x00-\x20\x7f?#@:\[\]\\]*)(?::[0-9]{0,5})?')
+
 
 class Pyjo_Message_Request(Pyjo.Message.object):
     """
@@ -202,6 +208,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         """
 
         self._bad = False
+        self._bad_host = False
         self._fixed = False
         self._params: Pyjo.Parameters.object | None = None
         self._request_id = request_id
@@ -359,7 +366,11 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         del buffer[: m.end()]
 
         # We have a (hopefully) full request-line
-        if not (m := re.fullmatch(rb'(\S+)\s+(\S+)\s+HTTP/(\d\.\d)', m[1])):
+        # Unlike Mojolicious: a token as the method, and spaces and tabs between the parts, where Mojo takes any whitespace,
+        # as a carriage return, which another server could take for the end of the line, and a target with a null character
+        if not (m := re.fullmatch(rb'(\S+)[ \t]+([^\x00\s]+)[ \t]+HTTP/(\d\.\d)', m[1])) or not (
+            TOKEN_RE.fullmatch(m[1].decode('latin-1'))
+        ):
             self._bad = True
             self.error = {'message': 'Bad request start-line'}
             return False
@@ -537,7 +548,12 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         headers = self.headers
 
         # Invalid headers and ambiguous framing
-        invalid = headers._invalid  # pyright: ignore[reportPrivateUsage]
+        # Unlike Mojolicious: also more than one Host, or one that is not a host with a port, which another server on the way
+        # could have taken for another host (RFC 9112 3.2); a web server has parsed the ones of a CGI environment
+        if not self._fixed and self._state != 'cgi':
+            hosts = headers.every_header('Host')
+            self._bad_host = len(hosts) > 1 or any(not AUTHORITY_RE.fullmatch(host) for host in hosts)
+        invalid = headers._invalid or self._bad_host  # pyright: ignore[reportPrivateUsage]
         ambiguous = content._ambiguous  # pyright: ignore[reportPrivateUsage]
         if invalid or ambiguous:
             self._bad = True
@@ -686,7 +702,8 @@ class Pyjo_Message_Request(Pyjo.Message.object):
 
             # Host/Port
             if name == 'HOST':
-                if m := re.search(r':(\d+)$', value):
+                # Unlike Mojolicious: a port of no more digits than int converts, as in the host_port of a URL
+                if m := re.search(r':(\d{1,1024})$', value):
                     base.host, base.port = value[: m.start()], int(m[1])
                 else:
                     base.host = value

@@ -223,6 +223,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._buffer = bytearray()
         self._chunk_len = 0
         self._chunk_state: str | None = None
+        self._dropped = False
         self._chunked = False
         self._chunks = 0
         self._content_length: str | None = None
@@ -627,6 +628,10 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
             limit = self.is_finished and len(self._buffer) > self.max_leftover_size
             if not limit:
                 self._buffer += self._pre_buffer
+            # Unlike Mojolicious: the connection does not go on after leftovers that are dropped, where Mojo reads the next
+            # request from the data after them, as from the middle of the body of a request
+            elif len(self._pre_buffer):
+                self._dropped = True
             self._pre_buffer = bytearray()
 
         # No content

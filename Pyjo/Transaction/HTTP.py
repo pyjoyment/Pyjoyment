@@ -256,6 +256,9 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
             content = msg.content
             if content._ambiguous or content.headers._invalid:  # pyright: ignore[reportPrivateUsage]
                 return False
+            # Not in Mojolicious: the leftovers have a gap, after which another message would start
+            if content._dropped:  # pyright: ignore[reportPrivateUsage]
+                return False
             if msg.version == '1.0' and (content.is_chunked or content._chunk_state):  # pyright: ignore[reportPrivateUsage]
                 return False
 
@@ -463,6 +466,9 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
             # Not in Mojolicious: a response to a client of HTTP/1.0
             if server and self.req.version == '1.0':
                 self._http10()
+            # Not in Mojolicious: a connection that ends with this response, as its leftovers have a gap
+            elif server and self.req.content._dropped and self.res.code != 101:  # pyright: ignore[reportPrivateUsage]
+                self.res.headers.connection = 'close'
             self._http_state, self._write = 'start_line', msg.start_line_size
 
         # Start-line

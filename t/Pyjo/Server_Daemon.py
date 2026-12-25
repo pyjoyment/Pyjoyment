@@ -381,6 +381,39 @@ with subtest('Pipelined'):
     # Unlike Mojolicious: Pyjo.HelloWorld answers "Your Pyjo is working!"
     like_ok(buffer, rb'Pyjo$', 'transactions were pipelined')
 
+# Not in Mojolicious: a connection does not go on after leftovers with a gap, where a body would become a request
+with subtest('Pipelined with more than the leftover limit'):
+    evil = b'\x0d\x0a' * 4500 + b'GET /evil HTTP/1.1\x0d\x0a\x0d\x0a'
+    one = b'POST /one HTTP/1.1\x0d\x0aContent-Length: %d\x0d\x0a\x0d\x0a' % len(evil) + evil
+    daemon = Pyjo.Server.Daemon.new(listen=['http://127.0.0.1'], silent=True)
+    port = daemon.start().ports()[0]
+    paths = []
+
+    @daemon.unsubscribe('request').on('request')
+    def pipelined(daemon, tx):
+        paths.append(str(tx.req.url.path))
+        tx.res.code = 200
+        tx.res.body = b'ok'
+        # The first response waits for the rest of the requests
+        Pyjo.IOLoop.timer(0.5 if len(paths) == 1 else 0, lambda loop: tx.resume())
+
+    received = []
+
+    @Pyjo.IOLoop.client(port=port)
+    def gap(loop, err, stream):
+        stream.on('read', lambda stream, chunk: received.append(chunk))
+        stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+        stream.write(b'GET /slow HTTP/1.1\x0d\x0a\x0d\x0a')
+        # The rest comes in two parts, with the data between them dropped
+        Pyjo.IOLoop.timer(0.1, lambda loop: stream.write(one * 60))
+
+    guard = Pyjo.IOLoop.timer(10, lambda loop: loop.stop())
+    Pyjo.IOLoop.start()
+    Pyjo.IOLoop.remove(guard)
+    is_deeply_ok(paths, ['/slow'], 'no request after the gap')
+    is_ok(b''.join(received).count(b'HTTP/1.1 200 OK'), 1, 'first request answered')
+    like_ok(b''.join(received), rb'Connection: close', 'connection has been closed')
+
 with subtest('Pipelined with invalid header'):
     daemon = Pyjo.Server.Daemon.new(listen=['http://127.0.0.1'], silent=True)
     port = daemon.start().ports()[0]
