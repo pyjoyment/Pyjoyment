@@ -165,6 +165,12 @@ of them is a regression.
 - **PyPy is supported on a best-effort basis.** Helper code for PyPy is fine,
   and a test may be skipped on PyPy where PyPy clearly differs from CPython,
   with the reason in the skip message.
+- **Windows is supported on a best-effort basis.** CI runs the tests there, and
+  what they show is fixed as on any other system, but neither the performance
+  nor the stability is guaranteed above 1000 connections at a time. A test
+  that fails now and then because Windows is overloaded is ignored, and one
+  that fails under a normal load, as a run of the suite in CI is, is analyzed
+  as on any other system.
 - **No runtime dependencies.** Development tools are fine; `dependencies` in
   `pyproject.toml` stays empty.
 - **What an area needs, in patterns that port.** The core is a complete set of

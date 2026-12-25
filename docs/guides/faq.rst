@@ -75,15 +75,14 @@ of the newest one. PyPy is supported on a best-effort basis.
 How well is Windows supported by Pyjoyment?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Windows is not officially supported by :mod:`Pyjoyment`, even though we try
-to keep the distribution installable. There may be serious security and/or
-reliability issues. Some of the more advanced features, such as
-:meth:`subprocesses <Pyjo.IOLoop.Pyjo_IOLoop.subprocess>`,
-:meth:`child processes <Pyjo.IOLoop.Pyjo_IOLoop.spawn>` and the
-:mod:`Hot <Pyjo.Server.Hot>` web server, will also require the use of the
+Windows is supported on a best-effort basis: :mod:`Pyjoyment` is tested there,
+but neither its performance nor its stability is guaranteed above 1000
+connections at a time, so a server with more of them belongs on Linux. Some of
+the more advanced features, such as
+:meth:`subprocesses <Pyjo.IOLoop.Pyjo_IOLoop.subprocess>` and the
+:mod:`Prefork <Pyjo.Server.Prefork>` and :mod:`Hot <Pyjo.Server.Hot>` web
+servers, need ``os.fork``, and so the use of the
 `Windows Subsystem for Linux <https://learn.microsoft.com/windows/wsl/>`_.
-The port to Windows is followed in `its issue
-<https://github.com/pyjoyment/Pyjoyment/issues/253>`_.
 
 .. Left out from Mojolicious: "Is Perl's taint mode supported by Mojolicious?", as Python has no taint mode
 
