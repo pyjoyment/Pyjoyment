@@ -733,7 +733,7 @@ class _Input(Pyjo.IOLoop.Stream.object):
 
 # The child of a fork leaves the processes of its parent, before its event loop reads their pipes. The handler is
 # registered when a process is spawned, after the one of the reactor, which os.register_at_fork calls first, so that the
-# reactor has moved to a loop of its own, as a loop of epoll shares its state with the parent
+# reactor has left the loop of the parent, as a loop of epoll shares its state with the parent
 _registered = False
 
 

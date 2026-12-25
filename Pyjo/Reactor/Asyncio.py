@@ -149,6 +149,7 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         self._finalizer: weakref.finalize[..., Any] | None = None
 
         self._error: BaseException | None = None
+        self._forked: float | None = None
         self._io: dict[int, _IO] = {}
         # A deque, whose popleft takes the first callback as shift of Perl does, where pop(0) of a list moves all the others
         self._next_tick: collections.deque[tuple[TimerCallback, contextvars.Context]] = collections.deque()
@@ -226,13 +227,8 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         if self._fixed and loop is not None:
             return loop
 
-        try:
-            running = asyncio.get_running_loop()
-        except RuntimeError:
-            running = None
-
-        if running is not None:
-            if running is not loop and not len(self._tasks):
+        if (running := _running_loop()) is not None:
+            if loop is None or (running is not loop and not len(self._tasks)):
                 self._move(running)
         elif loop is None or loop.is_closed() or (loop is not self._own and not loop.is_running()):
             if self._own is None or self._own.is_closed():
@@ -243,8 +239,10 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         assert self._loop is not None
         return self._loop
 
-    # The child of a fork moves to a new loop, as the selector of the old one, epoll or kqueue, is the one of the parent;
-    # the old loop, and the loop of its own when it follows another one, are kept, not closed, neither at the exit nor by
+    # The child of a fork leaves the loop of the parent, whose selector, epoll or kqueue, is the one of the parent, and moves
+    # to a new loop once it needs one, not during the fork, as PyPy 3.12 closes every kqueue of the process in the child
+    # after the handlers of os.register_at_fork, also a new one, and as a child that runs another program needs none; the
+    # old loop, and the loop of its own when it follows another one, are kept, not closed, neither at the exit nor by
     # the garbage collector, which would close the files of the parent
     def _fork(self) -> None:
         if self._fixed or self._loop is None:
@@ -256,16 +254,27 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         if self._finalizer is not None:
             self._finalizer.detach()
         self._loop = self._own = None
-        self._move(self._own_loop())
+        self._forked = time.monotonic()
 
     # Move the handles and timers to another loop
     def _move(self, new: asyncio.AbstractEventLoop) -> None:
         old, self._loop = self._loop, new
         alive = old is not None and not old.is_closed()
+
+        # The timers of the child of a fork start again at the fork, and what finalizers have deferred since then had no loop
+        # to wake
+        elapsed = 0.0
+        if (forked := self._forked) is not None:
+            elapsed = time.monotonic() - forked
+            self._forked = None
+            self._wake()
+
         for id, timer in self._timers.items():
             after = timer['after']
             if old is not None and alive and after > 0:
                 after = max(0.0, timer['deadline'] - old.time())
+            elif after > 0:
+                after = max(0.0, after - elapsed)
             timer['handle'].cancel()
             timer['handle'], timer['deadline'] = self._schedule(new, after, id)
         for fd, io in self._io.items():
@@ -274,10 +283,16 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
                     old.remove_reader(fd)
                 if io['write']:
                     old.remove_writer(fd)
-            if io['read']:
-                self._add(new, fd, False)
-            if io['write']:
-                self._add(new, fd, True)
+            try:
+                if io['read']:
+                    self._add(new, fd, False)
+                if io['write']:
+                    self._add(new, fd, True)
+            except OSError:
+                # A handle that the child of a fork has closed since then, which a selector that watches it forgets
+                if forked is None:
+                    raise
+                io['read'] = io['write'] = False
 
     def again(self, id: str, after: float | None = None) -> None:
         """::
@@ -660,10 +675,17 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         if (io := self._io.get(fd)) is None:
             Pyjo.Exception.object.throw('I/O watcher not active')
 
+        read, write = bool(read), bool(write)
+
+        # The child of a fork that has no loop yet adds them once it makes one, as the handlers of os.register_at_fork
+        # close the connections of the parent, after which a server accepts new ones
+        if self._forked is not None and _running_loop() is None:
+            io['read'], io['write'] = read, write
+            return self
+
         # Not in Mojolicious: only the events that change are added or removed, as each is a call of the selector of
         # asyncio, where Mojo sets the mask of the handle
         loop = self.loop
-        read, write = bool(read), bool(write)
         if read != io['read']:
             if read:
                 self._add(loop, fd, False)
@@ -812,6 +834,13 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         io['read'] = io['write'] = False
 
 
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
 def _fileno(handle: Handle) -> int:
     fd = handle if isinstance(handle, int) else handle.fileno()
     if fd < 0:
@@ -867,7 +896,7 @@ class _Steps:
 _OWN: 'weakref.WeakSet[asyncio.AbstractEventLoop]' = weakref.WeakSet()
 
 
-# Not in Mojolicious: the reactors that exist, which move to new loops in the child of a fork, and the loops of the parent,
+# Not in Mojolicious: the reactors that exist, which leave their loops in the child of a fork, and the loops of the parent,
 # which the child keeps
 _REACTORS: 'weakref.WeakSet[Pyjo_Reactor_Asyncio]' = weakref.WeakSet()
 _FORKED: list[asyncio.AbstractEventLoop] = []

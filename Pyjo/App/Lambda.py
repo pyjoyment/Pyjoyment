@@ -996,8 +996,8 @@ def _reply(tx: Any, code: int) -> None:
 
 
 # The applications whose execution environments the child of a fork leaves, at the fork. The handler is registered with the
-# first environment, after the one of the reactor, which os.register_at_fork calls first, so that the reactor has moved
-# to a loop of its own, as a loop of epoll shares its state with the parent
+# first environment, after the one of the reactor, which os.register_at_fork calls first, so that the reactor has left
+# the loop of the parent, as a loop of epoll shares its state with the parent
 _apps: 'weakref.WeakSet[Pyjo_App_Lambda]' = weakref.WeakSet()
 _registered = False
 

@@ -386,6 +386,64 @@ b.close()
         is_ok(process.stdout, "True [b'io'] True [b'io']\n", 'a new loop in the child, the loop of the parent in it')
         is_ok(process.stderr, '', 'no warning')
 
+# PyPy 3.12 closes each kqueue of the process in the child, after the handlers of os.register_at_fork
+with subtest('A reactor makes its loop in the child of a fork when it needs it'):
+    if not hasattr(os, 'fork'):
+        skip('no os.fork', 2)
+    else:
+        script = """
+import asyncio, os, socket, time
+import Pyjo.Reactor.Asyncio
+
+made = []
+
+class Reactor(Pyjo.Reactor.Asyncio.object):
+    def new_loop(self):
+        made.append(os.getpid())
+        return super().new_loop()
+
+reactor = Reactor.new()
+a, b = socket.socketpair()
+c, d = socket.socketpair()
+for handle in (a, c):
+    reactor.io(handle, lambda reactor, writable: None).watch(handle, True, False)
+removed = reactor.timer(0.1, lambda reactor: print('removed'))
+fired = []
+reactor.timer(0.5, lambda reactor: (fired.append(time.monotonic()), reactor.stop()))
+e, f = socket.socketpair()
+f.send(b'io')
+read = lambda reactor, writable: (reactor.remove(e), print('read', flush=True))
+os.register_at_fork(after_in_child=lambda: (reactor.remove(a), reactor.remove(removed)))
+os.register_at_fork(after_in_child=lambda: fired or reactor.io(e, read).watch(e, True, False))
+pid = os.fork()
+if not pid:
+    forked = time.monotonic()
+    before = len(made)
+    c.close()
+    time.sleep(0.4)
+    reactor.start()
+    print(before, len(made), made[-1] == os.getpid(), fired[0] - forked < 0.85, flush=True)
+
+    async def follow():
+        return reactor.loop is asyncio.get_running_loop()
+
+    pid = os.fork()
+    if not pid:
+        print(asyncio.run(follow()), len(made), flush=True)
+        os._exit(0)
+    os.waitpid(pid, 0)
+    os._exit(0)
+os.waitpid(pid, 0)
+reactor.close()
+for handle in (a, b, c, d, e, f):
+    handle.close()
+"""
+        root = os.path.join(os.path.dirname(__file__), '..', '..')
+        env = {**os.environ, 'PYTHONPATH': root}
+        process = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=30)
+        is_ok(process.stderr, '', 'no error')
+        is_ok(process.stdout, 'read\n1 2 True True\nTrue 2\n', 'no loop until it is needed, nor with one that runs')
+
 with subtest('The child of a fork does not close the loops of the parent at its exit'):
     if not hasattr(os, 'fork'):
         skip('no os.fork', 3)
