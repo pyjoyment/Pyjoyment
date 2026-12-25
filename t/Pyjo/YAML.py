@@ -193,6 +193,21 @@ with subtest('Flow collections'):
     is_deeply_ok(load('x: {200: ok}\n'), {'x': {200: 'ok'}}, 'key with a type')
     is_deeply_ok(load('- {a: 1}\n- [b]\n'), [{'a': 1}, ['b']], 'items')
 
+    # Not in CPAN::Meta::YAML: a flow collection nested deeper than the recursion limit of Python is a clean error of its
+    # own, not a RecursionError, where a reasonable nesting still parses
+    nested = []
+    for _ in range(49):
+        nested = [nested]
+    is_deeply_ok(load('[' * 50 + ']' * 50), nested, 'deep but bounded')
+    throws_ok(
+        lambda: load('[' * 5000 + ']' * 5000), re.compile(r'^YAML found a nesting that is too deep'), 'flow too deep'
+    )
+    throws_ok(
+        lambda: load('{a: ' * 5000 + '1' + '}' * 5000),
+        re.compile(r'^YAML found a nesting that is too deep'),
+        'mapping too deep',
+    )
+
 with subtest('Mappings in items'):
     is_deeply_ok(
         load('- generic [ref=e1]:\n  - text: hi\n'), [{'generic [ref=e1]': [{'text': 'hi'}]}], 'key with spaces'
