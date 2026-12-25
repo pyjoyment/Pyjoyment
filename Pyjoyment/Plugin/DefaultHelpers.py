@@ -1149,8 +1149,9 @@ def _proxy_start_p(c: 'Controller', source_tx: Any) -> Pyjo.Promise.object:
 
         source_content.unsubscribe('read').on('read', read)
 
-        # Unlike Mojolicious: a source that breaks in the middle of its response, as one whose connection is closed, breaks
-        # the response too, where Mojolicious ends it as a whole one
+        # Incomplete responses should not look complete
+        # Unlike Mojolicious: the transaction is aborted, which resets only its stream on HTTP/2, where the other requests
+        # share the connection, which Mojolicious closes, and which a server without connections does not have
         def finish(source_res: Any) -> None:
             pause(False)
             if tx.is_finished:
