@@ -2740,6 +2740,13 @@ with subtest('Headers from a request with different content'):
         req.content.write(b'Hello')
         is_ok(req.fix_headers().headers.content_length, '100', 'right "Content-Length" value')
 
+# Not in Mojolicious: a method that would end the line
+with subtest('Invalid characters in method'):
+    for method in 'GET / HTTP/1.1\x0d\x0aX-Foo: bar\x0d\x0a\x0d\x0aGET', 'GET\x0a', 'GET /':
+        req = Pyjo.Message.Request.new(method=method)
+        req.url.parse('http://127.0.0.1/')
+        throws_ok(req.to_bytes, re.compile(r'^Invalid characters in request method'), 'right error')
+
 with subtest('Abstract methods'):
     throws_ok(
         lambda: Pyjo.Message.new().cookies(), re.compile(r'Method "cookies" not implemented by subclass'), 'right error'

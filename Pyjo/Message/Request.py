@@ -734,6 +734,13 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             buffer = re.sub(r'^/', '', buffer, count=1)
             path.parse(buffer)
 
+    # Unlike Mojolicious: a method with whitespace, which would end the line or a part of it, is an error, as such a value of
+    # a header is; Mojo writes it as it is
+    def _checked_method(self) -> str:
+        if re.search(r'\s', self.method):
+            raise ValueError(f'Invalid characters in request method {self.method!r}')
+        return self.method.upper()
+
     def _start_line(self) -> bytes:
         if self._start_buffer is not None:
             return self._start_buffer
@@ -745,7 +752,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             path = f'/{path}'
 
         # CONNECT
-        method = self.method.upper()
+        method = self._checked_method()
         if method == 'CONNECT':
             port = url.port if url.port is not None else 443 if url.protocol in ('https', 'h2') else 80
             path = f'{url.ihost}:{port}'
