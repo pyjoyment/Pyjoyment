@@ -254,13 +254,25 @@ with subtest('Cancellation'):
 
     url = f'http://127.0.0.1:{Pyjo.IOLoop.acceptor(silent).port}/'
 
-    # Cancel after a while, and give the log a moment later
-    def cancelled(promise, target=None):
+    # Run the event loop until the log has a number of entries, for 10 seconds at most, as a busy runner can take a while
+    def logged(count):
+        promise = Pyjo.Promise.new()
+        end = time.monotonic() + 10
+        id = Pyjo.IOLoop.recurring(
+            0.01, lambda loop: (len(log) >= count or time.monotonic() > end) and promise.resolve()
+        )
+        promise.wait()
+        Pyjo.IOLoop.remove(id)
+
+    # Cancel once the server has the request, and give the log a moment after its last entry, for one too many
+    def cancelled(promise, count):
         log.clear()
         errors = []
         promise.then(lambda *values: errors.append(values), errors.append)
-        Pyjo.IOLoop.timer(0.1, lambda loop: (target or promise).cancel())
-        Pyjo.Promise.timer(0.3).wait()
+        logged(1)
+        Pyjo.IOLoop.next_tick(lambda loop: promise.cancel())
+        logged(count)
+        Pyjo.Promise.timer(0.05).wait()
         return errors
 
     async def waiting():
@@ -281,7 +293,7 @@ with subtest('Cancellation'):
         ('request', lambda: Steps(waiting()), ['request', 'finally', 'closed']),
         ('nested', lambda: Steps(around(Steps(waiting()))), ['request', 'finally', 'around', 'closed']),
     ):
-        errors = cancelled(steps().run_p(ua))
+        errors = cancelled(steps().run_p(ua), len(expected))
         is_deeply_ok(log, expected, name)
         ok(len(errors) == 1 and isinstance(errors[0], Pyjo.Reactor.CancelledError), f'{name}, rejected')
 
@@ -294,20 +306,20 @@ with subtest('Cancellation'):
             tx = await Request(ua.build_tx('GET', '/token', {'X-Token': 'secret'}))
             log.append(tx.res.json('/token'))
 
-    cancelled(Steps(cleanup()).run_p(ua))
+    cancelled(Steps(cleanup()).run_p(ua), 3)
     is_deeply_ok(sorted(log), ['abc', 'closed', 'request'], 'requests of finally')
 
     # A coroutine that awaits the promise
     async def action():
         await Steps(waiting()).run_p(ua)
 
-    cancelled(Pyjo.Promise.new(action()))
+    cancelled(Pyjo.Promise.new(action()), 3)
     is_deeply_ok(log, ['request', 'finally', 'closed'], 'coroutine that awaits the steps')
 
     # The promise of credentials and the one of a call that its handler returns, as in Pyjo-AWS
-    cancelled(Pyjo.Promise.resolve('credentials').then(lambda credentials: Steps(waiting()).run_p(ua)))
+    cancelled(Pyjo.Promise.resolve('credentials').then(lambda credentials: Steps(waiting()).run_p(ua)), 3)
     is_deeply_ok(log, ['request', 'finally', 'closed'], 'promise of a handler')
-    cancelled(Steps(waiting()).run_p(ua).then(lambda value: log.append('then')))
+    cancelled(Steps(waiting()).run_p(ua).then(lambda value: log.append('then')), 3)
     is_deeply_ok(log, ['request', 'finally', 'closed'], 'promise of then')
 
     # A sleep, whose timer does not keep the event loop
