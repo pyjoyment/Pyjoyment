@@ -237,7 +237,8 @@ class Pyjo_URL(Pyjo.Base.object, Pyjo.String.Mixin.object):
     def host_port(self, value: str | None) -> None:
         if value is None:
             return
-        if m := re.search(r':(\d+)$', value):
+        # Unlike Mojolicious: a port of no more digits than int converts, where Mojo takes any number of them
+        if m := re.search(r':(\d{1,1024})$', value):
             self.port = int(m[1])
             value = value[: m.start()]
         host = url_unescape(value)

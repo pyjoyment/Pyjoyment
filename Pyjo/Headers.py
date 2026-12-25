@@ -637,6 +637,10 @@ class Pyjo_Headers(Pyjo.Base.object, Pyjo.String.Mixin.object):
             del self._buffer[:length]
             line = (raw[:-1] if raw.endswith(b'\x0d') else raw).decode('latin-1')
 
+            # Unlike Mojolicious: a null character is invalid, where Mojo keeps it in the value (RFC 9110 5.5)
+            if '\x00' in line:
+                self._invalid = True
+
             # Check line size limit
             self._lines += 1
             if length > size or self._lines > lines:
