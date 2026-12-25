@@ -490,63 +490,75 @@ def _node(current: Tree, type: str, content: str) -> None:
     current.append([type, content, current])
 
 
+# Unlike Mojolicious: a stack, not recursion, as a document nested deeper than the recursion limit of Python, about a
+# thousand, would raise a RecursionError, where parsing it does not, as it is a stack too
 def _render(tree: Tree, xml: bool | None) -> str:
+    out: list[str] = []
+    stack: list[Any] = [tree]
+    while stack:
+        node = stack.pop()
 
-    # Tag
-    type = tree[0]
-    if type == 'tag':
-        # Start tag
-        tag = tree[1]
-        result = f'<{tag}'
+        # An end tag, rendered already, between the children of a tag and what follows it
+        if isinstance(node, str):
+            out.append(node)
+            continue
 
-        # Attributes
-        for key in sorted(tree[2]):
-            value = tree[2][key]
-            if value is None:
-                result += f' {key}="{key}"' if xml else f' {key}'
+        # Tag
+        type = node[0]
+        if type == 'tag':
+            # Start tag
+            tag = node[1]
+            result = f'<{tag}'
+
+            # Attributes
+            for key in sorted(node[2]):
+                value = node[2][key]
+                if value is None:
+                    result += f' {key}="{key}"' if xml else f' {key}'
+                    continue
+                result += f' {key}="' + xml_escape(value if isinstance(value, str) else str(value)) + '"'
+
+            # No children
+            if len(node) <= 4:
+                out.append(f'{result} />' if xml else f'{result}>' if tag in EMPTY else f'{result}></{tag}>')
                 continue
-            result += f' {key}="' + xml_escape(value if isinstance(value, str) else str(value)) + '"'
 
-        # No children
-        if len(tree) <= 4:
-            return f'{result} />' if xml else f'{result}>' if tag in EMPTY else f'{result}></{tag}>'
+            # Start tag, the children, and the end tag after them, which the stack renders in order
+            out.append(f'{result}>')
+            stack.append(f'</{tag}>')
+            stack.extend(reversed(node[4:]))
 
-        # Children
-        result += '>' + ''.join(_render(n, xml) for n in tree[4:])
+        # Text (escaped)
+        elif type == 'text':
+            out.append(xml_escape(node[1]))
 
-        # End tag
-        return f'{result}</{tag}>'
+        # Raw text
+        elif type == 'raw':
+            out.append(node[1])
 
-    # Text (escaped)
-    if type == 'text':
-        return xml_escape(tree[1])
+        # Root
+        elif type == 'root':
+            stack.extend(reversed(node[1:]))
 
-    # Raw text
-    if type == 'raw':
-        return tree[1]
+        # DOCTYPE
+        elif type == 'doctype':
+            out.append('<!DOCTYPE' + node[1] + '>')
 
-    # Root
-    if type == 'root':
-        return ''.join(_render(n, xml) for n in tree[1:])
+        # Comment
+        elif type == 'comment':
+            out.append('<!--' + node[1] + '-->')
 
-    # DOCTYPE
-    if type == 'doctype':
-        return '<!DOCTYPE' + tree[1] + '>'
+        # CDATA
+        elif type == 'cdata':
+            out.append('<![CDATA[' + node[1] + ']]>')
 
-    # Comment
-    if type == 'comment':
-        return '<!--' + tree[1] + '-->'
+        # Processing instruction
+        elif type == 'pi':
+            out.append('<?' + node[1] + '?>')
 
-    # CDATA
-    if type == 'cdata':
-        return '<![CDATA[' + tree[1] + ']]>'
+        # Everything else renders to nothing
 
-    # Processing instruction
-    if type == 'pi':
-        return '<?' + tree[1] + '?>'
-
-    # Everything else
-    return ''
+    return ''.join(out)
 
 
 _SCRIPT_END_RE = re.compile(r'</script(?=[\s/>])[^>]*>?', re.S | re.I)
