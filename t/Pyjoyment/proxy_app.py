@@ -544,7 +544,7 @@ with subtest('Backend with HTTP/2'):
     front.stop()
     h2.stop()
 
-# Unlike Mojolicious: Mojo ends the response as a whole one, or leaves it without its end
+# Not in Mojolicious: HTTP/2, where only the stream of the response is reset
 with subtest('Source that breaks in the middle of its response'):
     front = Pyjo.Server.Daemon.new(app=proxy, listen=['http://127.0.0.1', 'h2c://127.0.0.1'], silent=True).start()
     ports = dict(zip(('http', 'h2c'), front.ports(), strict=True))
