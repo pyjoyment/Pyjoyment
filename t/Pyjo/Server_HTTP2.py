@@ -589,6 +589,52 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         is_ok(client.response(29)[0][':status'], '200', 'the connection goes on')
         client.close()
 
+    # A field that would end its line where an application passes it on with HTTP/1.1, and values that raised an exception
+    with subtest('Characters of the fields'):
+        client = Client(port=port)
+        fields = {':method': 'GET', ':scheme': 'http', ':authority': 'example.com', ':path': '/hello'}
+        id = 1
+        for name, value in (
+            ('x-foo\x0d\x0ax-bar', '1'),
+            ('x-foo: 1, x-bar', '1'),
+            ('x foo', '1'),
+            ('x-f\xf6\xf6', '1'),
+            ('x-foo', '1\x0d\x0ax-bar: 1'),
+            ('x-foo', '1\x00'),
+            (':method', 'GET / HTTP/1.1\x0d\x0ax: y\x0d\x0a\x0d\x0aGET'),
+            (':method', ''),
+            (':scheme', 'http\x0d\x0ax'),
+            (':path', '/hello\x0d\x0ax: y'),
+            (':path', '/hello HTTP/1.1'),
+            (':path', 'hello'),
+            (':path', 'http://example.com/hello'),
+            (':path', '*'),
+            (':authority', 'example.com\x0d\x0ax: y'),
+            (':authority', 'example.com/foo'),
+            (':authority', 'user@example.com'),
+            (':authority', 'example.com:' + '1' * 5000),
+            ('host', 'example.com:' + '1' * 5000),
+        ):
+            client.request(id, list({**fields, name: value}.items()))
+            is_ok(client.response(id)[2], PROTOCOL_ERROR, f'{name[:20]!r} of {value[:20]!r}')
+            id += 2
+
+        client.request(id, list({**fields, 'x-foo': '\xf6 \t"'}.items()))
+        is_ok(client.response(id)[0][':status'], '200', 'any other character of a value')
+        client.request(id + 2, list({**fields, ':authority': '[::1]:8080'}.items()))
+        url = Pyjo.JSON.decode_json(client.response(id + 2)[1])['url']
+        is_ok(url, 'http://[::1]:8080/hello', 'address of IPv6 with a port')
+        client.request(id + 4, list({**fields, ':method': 'OPTIONS', ':path': '*'}.items()))
+        is_ok(client.response(id + 4)[2], None, 'OPTIONS of the server')
+        client.close()
+
+        # Trailers
+        client = Client(port=port)
+        client.request(1, [*fields.items()][1:] + [(':method', 'POST')], body=b'a', end=False)
+        client.request(1, [('x-foo\x0d\x0ax-bar', '1')])
+        is_ok(client.response(1)[2], PROTOCOL_ERROR, 'name of a trailer')
+        client.close()
+
     with subtest('Body does not match Content-Length'):
         client = Client(port=port)
         client.get(1, path='/length?body=Hello')
@@ -731,6 +777,36 @@ with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as
         client.send(frame(type=PING, data=bytes(8)) * 1100)
         goaway = client.goaway()
         is_ok(goaway and goaway.error, ENHANCE_YOUR_CALM, 'GOAWAY')
+        client.close()
+
+    # The streams are written once for the data that is read, not for each frame, which is a small part of its size
+    with subtest('Frames of the windows of many streams'):
+        client = Client(port=port, preface=False, update=False)
+        client.send(PREFACE + frame(type=SETTINGS, settings=[(SETTINGS_INITIAL_WINDOW_SIZE, 0)]))
+        for id in range(1, 41, 2):
+            client.get(id, path='/big')
+        client.wait(lambda: len(client.headers) == 20)
+
+        written = []
+        write = Pyjo.Server.HTTP2.object._write
+
+        def count(self, stream):
+            written.append(stream['id'])
+            write(self, stream)
+
+        Pyjo.Server.HTTP2.object._write = count
+        try:
+            client.send(frame(type=WINDOW_UPDATE, increment=1) * 2000)
+            settings = [(SETTINGS_INITIAL_WINDOW_SIZE, i % 2 * 10) for i in range(1, 2001)]
+            client.send(frame(type=SETTINGS, settings=[*settings, (SETTINGS_INITIAL_WINDOW_SIZE, 7)]))
+            client.wait(lambda: len(client.bodies) == 20)
+        finally:
+            Pyjo.Server.HTTP2.object._write = write
+        cmp_ok(len(written), '<', 1000, 'writes of 20 streams for 2000 frames')
+        is_deeply_ok({len(body) for body in client.bodies.values()}, {7}, 'the last of the initial windows')
+        client.send(frame(type=WINDOW_UPDATE, stream=5, increment=3))
+        client.wait(lambda: len(client.bodies[5]) > 7)
+        is_ok(client.bodies[5], bytes(range(10)), 'window of one stream')
         client.close()
 
     with subtest('CONTINUATION flood'):
@@ -1018,6 +1094,26 @@ with subtest('WebSocket with the extended CONNECT of RFC 8441'):
         is_ok(client.headers[11][0][':status'], '200', 'handshake answered later')
         is_deeply_ok(messages(client, 11), [(WS_TEXT, b'later early')], 'frames before it answered')
         client.send(frame(type=RST_STREAM, stream=11, error=CANCEL))
+
+        # The window of the stream waits for the response of the handshake, which limits what the server keeps until then,
+        # and the one of the connection does not, for the other streams
+        early = Client(port=port)
+        connect(early, 1, '/ws/later')
+        connect(early, 3, '/ws/later')
+        answered(early)
+        window = early.window
+        data = message('x' * 100000)
+        for id, count in (1, 10), (3, 11):
+            for offset in range(0, len(data) * count, 16384):
+                early.send(frame(type=DATA, stream=id, data=(data * count)[offset : offset + 16384]))
+        is_ok(early.response(3)[2], FLOW_CONTROL_ERROR, 'no more than the window of the stream')
+        answered(early)
+        ok(1 not in early.headers and 1 not in early.windows, 'window not given back before the response')
+        cmp_ok(early.window - window, '>', len(data) * 20, 'window of the connection given back')
+        early.wait(lambda: len(messages(early, 1)) == 10 or early.closed)
+        is_ok(len(messages(early, 1)), 10, 'messages answered after the response')
+        cmp_ok(early.windows.get(1, 0) - 65535, '>=', len(data) * 10, 'window given back after it')
+        early.close()
 
         # A handshake that the application refuses
         headers, body, _ = connect(client, 13, '/ws/denied').response(13)

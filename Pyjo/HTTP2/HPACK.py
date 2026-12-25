@@ -21,7 +21,7 @@ the header blocks that it reads and one for those that it writes.
 A header field is a tuple of its name and its value, both :class:`str` of the
 octets of the field, as Latin-1, as :mod:`Pyjo.Headers` reads them. HPACK does
 not change them, so the lower case of the names of HTTP/2 is up to the
-connection.
+connection, and so are their characters, which :func:`is_valid` checks.
 
 The encoder finds a field in the static table and the dynamic table, and adds
 the others to the dynamic table, with a name of a table where it has one. A
@@ -64,11 +64,18 @@ Classes
 import Pyjo.Base
 import Pyjo.Exception
 
+import re
 
-__all__ = ['Error', 'Pyjo_HTTP2_HPACK']
+
+__all__ = ['Error', 'Pyjo_HTTP2_HPACK', 'is_valid']
 
 # The overhead of an entry of the dynamic table and of a field of SETTINGS_MAX_HEADER_LIST_SIZE, in octets
 _OVERHEAD = 32
+
+# The characters of a name, with the colon of a pseudo-header, and of a value, in RFC 9113 8.2.1, but the upper case, which
+# a server checks on its own, as the names of the response of a lenient server are read
+_NAME_RE = re.compile(r':?[^\x00-\x20:\x7f-\xff]+')
+_VALUE_RE = re.compile(r'[^\x00\x0a\x0d]*')
 
 # The largest integer that a header block may have, an index, a length or a size, as RFC 7541 lets a decoder limit it
 _MAX_INTEGER = 2**31 - 1
@@ -336,6 +343,19 @@ class Pyjo_HTTP2_HPACK(Pyjo.Base.object):
             if entry[0] == name:
                 return len(_STATIC) + i + 1
         return 0
+
+
+def is_valid(name: str, value: str) -> bool:
+    """::
+
+        bool = Pyjo.HTTP2.HPACK.is_valid('x-foo', 'bar')
+
+    Check if a decoded field has only the characters that HTTP/2 allows (:rfc:`9113#section-8.2.1`), as HPACK carries any
+    octets: no whitespace, control characters, colons and octets beyond ASCII in the name, but the colon that starts a
+    pseudo-header, and no null character, carriage return and line feed in the value. A field that is not valid makes
+    the request or the response malformed, as it could end its line where HTTP/1.1 carries it on.
+    """
+    return _NAME_RE.fullmatch(name) is not None and _VALUE_RE.fullmatch(value) is not None
 
 
 def _encode_integer(value: int, prefix: int, flags: int) -> bytes:

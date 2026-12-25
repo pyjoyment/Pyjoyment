@@ -237,6 +237,14 @@ with subtest('Maximum header list size'):
     headers = decoder.decode(encoder.encode([('x-first', 'a' * 10)]))
     is_deeply_ok(headers, [('x-first', 'a' * 10)], 'next block of the same table')
 
+with subtest('Characters of a field'):
+    for name, value in ((':path', '/'), ('x-foo_1', ''), ('Upper', 'any \t"\xf6\x7f'), ("!#$%&'*+-.^_`|~", ',')):
+        ok(Pyjo.HTTP2.HPACK.is_valid(name, value), f'{name!r} of {value!r} is valid')
+    for name in '', ':', 'a:', 'a:b', 'a b', ' a', 'a\t', 'a\x0d\x0ab', 'a\x00', '\x7f', '\xf6':
+        ok(not Pyjo.HTTP2.HPACK.is_valid(name, 'value'), f'name {name!r} is not valid')
+    for value in 'a\x0d\x0ab', '\x0a', 'a\x0d', '\x00':
+        ok(not Pyjo.HTTP2.HPACK.is_valid('name', value), f'value {value!r} is not valid')
+
 with subtest('Errors'):
     for block, message in (
         ('80', 'Invalid index 0'),

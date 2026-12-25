@@ -101,8 +101,12 @@ attacks on HTTP/2: :attr:`~Pyjo_Server_HTTP2.max_streams` at the same time,
 counted until their transactions end and not until their streams close, so that
 a client that makes the server reset its streams does not get around them, the
 size and the frames of a field block, the streams that are reset and the frames
-of control in a period, and the windows, whose overflow ends the connection. A
-stream that makes no progress for its inactivity timeout, neither data of the
+of control in a period, and the windows, whose overflow ends the connection. The
+frames of a WebSocket that come before the response of its handshake keep the
+window of their stream. A field whose name or value has characters that HTTP/2
+does not allow, as a line feed, which would add a header where an application
+passes the request on with HTTP/1.1, resets its stream with ``PROTOCOL_ERROR``,
+and so does a ``:path`` that does not start with a slash. A stream that makes no progress for its inactivity timeout, neither data of the
 request nor of the response, is reset with ``CANCEL``, as of a client that keeps
 the window of a response closed and its connection alive with other frames. The
 inactivity timeout of a stream is the one of its transaction,
@@ -166,6 +170,7 @@ from Pyjo.HTTP2.Frame import (
     STREAM_CLOSED,
     WINDOW_UPDATE,
 )
+from Pyjo.HTTP2.HPACK import is_valid
 from Pyjo.WebSocket import server_handshake
 
 import re
@@ -192,8 +197,18 @@ _CONNECTION_WINDOW = 4194304
 # leaves out
 _CONNECTION = frozenset(('connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'))
 
-# The pseudo-headers of a request, with the one of the extended CONNECT of RFC 8441
-_PSEUDO = frozenset((':method', ':scheme', ':authority', ':path', ':protocol'))
+# The pseudo-headers of a request, with the one of the extended CONNECT of RFC 8441, and the values that they may have: a
+# token, the scheme and the authority of a URL, with a port of no more digits than int converts, and a path without
+# whitespace, as an application may pass them on with HTTP/1.1, where they would end the line or its part
+_TOKEN_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+_AUTHORITY_RE = re.compile(r'(?:\[[^\x00-\x20\x7f/?#@\[\]]+\]|[^\x00-\x20\x7f/?#@:\[\]\\]*)(?::[0-9]{0,5})?')
+_PSEUDO: dict[str, re.Pattern[str]] = {
+    ':method': _TOKEN_RE,
+    ':scheme': re.compile(r'[A-Za-z][A-Za-z0-9+\-.]*'),
+    ':authority': _AUTHORITY_RE,
+    ':path': re.compile(r'[^\x00-\x20\x7f]*'),
+    ':protocol': _TOKEN_RE,
+}
 
 # The headers of a WebSocket handshake of HTTP/1.1 that a response of the extended CONNECT leaves out, as its 200 has no
 # content, and no challenge but the one of a key that a proxy passes on from a handshake of HTTP/1.1, as Envoy does,
@@ -290,6 +305,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         self._counts: dict[str, list[float]] = {}
         self._timer: str | None = None
         self._interval = 0.0
+        self._grown = False
 
         # The flow control: what the client lets the server send, and what the server lets the client send
         self._send_window = _WINDOW
@@ -398,6 +414,13 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             windows += self._flush(stream)
         self._inbox = {}
 
+        # The streams are written once for a chunk that has let the windows grow, whatever the number of its frames, as
+        # each of them, of 13 octets, would go through all the streams of the connection otherwise
+        if self._grown and not self._closing:
+            self._grown = False
+            for stream in list(self._streams.values()):
+                self._write(stream)
+
         # The flow control of the connection and of the streams gives back what has been read, in one write
         if updates and not self._closing:
             windows += Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, increment=updates).to_bytes()
@@ -425,7 +448,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
     def _body(self, stream: dict[str, Any], data: bytes, end: bool) -> None:
         stream['received'] += len(data)
 
-        # The frames of a WebSocket, and those that come before the response of its handshake, which wait for it
+        # The frames of a WebSocket, and those that come before the response of its handshake, which wait for it, and with
+        # them the window of the stream, so that a client cannot send more than the window until the action answers
         if stream.get('upgraded'):
             if data:
                 self._read_websocket(stream, data)
@@ -433,7 +457,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 self._write(stream)
             return
         if stream.get('ws') is not None:
-            stream['early'] = stream.get('early', b'') + data
+            stream.setdefault('early', bytearray()).extend(data)
+            stream['paused'] = True
             return
 
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
@@ -780,7 +805,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         headers: dict[str, list[str]] = {}
         for name, value in fields:
             if name.startswith(':'):
-                if headers or name not in _PSEUDO or name in pseudo:
+                if headers or name not in _PSEUDO or name in pseudo or not _PSEUDO[name].fullmatch(value):
                     return None
                 pseudo[name] = value
                 continue
@@ -793,9 +818,12 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         protocol = pseudo.get(':protocol')
         if method is None or (protocol is not None and method != 'CONNECT'):
             return None
-        if (method != 'CONNECT' or protocol is not None) and (':scheme' not in pseudo or not pseudo.get(':path')):
+        if any(not _AUTHORITY_RE.fullmatch(host) for host in headers.get('host', ())):
             return None
         target = pseudo.get(':path', '')
+        if method != 'CONNECT' or protocol is not None:
+            if ':scheme' not in pseudo or not (target.startswith('/') or target == '*' and method == 'OPTIONS'):
+                return None
         path, _, query = target.partition('?')
         env = {
             'REQUEST_METHOD': method,
@@ -829,7 +857,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
     @staticmethod
     def _field(name: str, value: str) -> bool:
         return not (
-            name.startswith(':')
+            not is_valid(name, value)
+            or name.startswith(':')
             or name != name.lower()
             or name in _CONNECTION
             or (name == 'te' and value != 'trailers')
@@ -919,21 +948,24 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
     def _settings_frame(self, frame: Pyjo.HTTP2.Frame.object) -> None:
         if frame.ack:
             return
+        window = self._initial_window
         for identifier, value in frame.settings:
             if identifier == SETTINGS_HEADER_TABLE_SIZE:
                 self._encoder.max_table_size = min(value, 4096)
             elif identifier == SETTINGS_MAX_FRAME_SIZE:
                 self._max_frame_size = value
             elif identifier == SETTINGS_INITIAL_WINDOW_SIZE:
-                delta = value - self._initial_window
-                self._initial_window = value
-                for stream in self._streams.values():
-                    stream['send_window'] += delta
-                    if stream['send_window'] > MAX_WINDOW_SIZE:
-                        return self.goaway(FLOW_CONTROL_ERROR, 'SETTINGS_INITIAL_WINDOW_SIZE over the window')
+                window = value
+
+        # The last of the initial windows, as a frame can have thousands of them, each for all the streams
+        if delta := window - self._initial_window:
+            self._initial_window = window
+            for stream in self._streams.values():
+                stream['send_window'] += delta
+                if stream['send_window'] > MAX_WINDOW_SIZE:
+                    return self.goaway(FLOW_CONTROL_ERROR, 'SETTINGS_INITIAL_WINDOW_SIZE over the window')
+            self._grown = True
         self._send(Pyjo.HTTP2.Frame.new(type=SETTINGS, flags=Pyjo.HTTP2.Frame.ACK).to_bytes())
-        for stream in list(self._streams.values()):
-            self._write(stream)
 
     def _trace(self, message: str) -> None:
         if (daemon := self._daemon()) is not None:
@@ -990,8 +1022,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             self._send_window += frame.increment
             if self._send_window > MAX_WINDOW_SIZE:
                 return self.goaway(FLOW_CONTROL_ERROR, 'WINDOW_UPDATE frame over the window of the connection')
-            for stream in list(self._streams.values()):
-                self._write(stream)
+            self._grown = True
             return
         if (stream := self._streams.get(frame.stream)) is None:
             if frame.stream > self._last_stream:
@@ -1002,7 +1033,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             return self._reset(
                 frame.stream, FLOW_CONTROL_ERROR, f'WINDOW_UPDATE frame over the window of stream {frame.stream}'
             )
-        self._write(stream)
+        self._grown = True
 
     def _write(self, stream: dict[str, Any]) -> None:
         # Protect from resume event recursion, and a stream waits for the window of its flow control
@@ -1146,8 +1177,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         stream['resume'] = resume
         ws.on('resume', resume)
         self._watch()
-        if early := stream.pop('early', b''):
-            self._read_websocket(stream, early)
+        if early := stream.pop('early', None):
+            self._read_websocket(stream, bytes(early))
         self._write(stream)
 
     # The messages of a WebSocket, whose rest waits for other events, as in Pyjo.Server.Daemon, and with it the window of the

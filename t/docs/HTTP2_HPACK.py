@@ -28,6 +28,9 @@ with subtest('Description'):
         except Pyjo.HTTP2.HPACK.Error as e:
             is_ok(e.compression, compression, f'compression {compression}')
 
+with subtest('Functions'):
+    ok(Pyjo.HTTP2.HPACK.is_valid('x-foo', 'bar'), 'is_valid')
+
 with subtest('Methods'):
     hpack = Pyjo.HTTP2.HPACK.new()
     headers = hpack.decode(b'\x82\x86\x84\x41\x8c\xf1\xe3\xc2\xe5\xf2\x3a\x6b\xa0\xab\x90\xf4\xff')
