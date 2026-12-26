@@ -136,6 +136,11 @@ is_ok(t.app.static.file('hello.txt').slurp(), b'Hello Mojo from a development st
 is_ok(t.app.static.file('does_not_exist.html'), None, 'no file')
 is_ok(t.app.moniker, 'pyjoyment_test', 'right moniker')
 is_ok(t.app.secrets[0], t.app.moniker, 'secret defaults to moniker')
+# The reminder about the insecure default secret is a warning, so it is visible in production too (Mojolicious 9.56)
+fresh = Pyjoyment.new()
+with fresh.log.capture('warn') as secret_logs:
+    is_ok(fresh.secrets[0], fresh.moniker, 'secret of a fresh application defaults to moniker')
+like_ok(str(secret_logs), r'Your secret passphrase needs to be changed', 'the reminder is logged as a warning')
 is_ok(t.app.renderer.template_handler({'template': 'foo/bar/index', 'format': 'html'}), 'epl', 'right handler')
 is_ok(str(t.app.build_controller().req.url), '', 'no URL')
 is_ok(t.app.build_controller().render_to_string('does_not_exist'), None, 'no result')

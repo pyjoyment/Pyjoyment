@@ -597,7 +597,7 @@ class Pyjoyment_App(_Base):
         Secret passphrases used for signed cookies and the like, defaults to the
         :attr:`moniker` of this application, which is not very secure, so you
         should change it!!! As long as you are using the insecure default there
-        will be debug messages in the log file reminding you to change your
+        will be warnings in the log file reminding you to change your
         passphrase. Only the first passphrase is used to create new signatures,
         but all of them for verification. So you can increase security without
         invalidating all your existing signed cookies by rotating passphrases,
@@ -608,7 +608,7 @@ class Pyjoyment_App(_Base):
         """
         if self._secrets is None:
             # Warn developers about insecure default
-            self.log.trace('Your secret passphrase needs to be changed (see FAQ for more)')
+            self.log.warn('Your secret passphrase needs to be changed (see FAQ for more)')
 
             # Default to moniker
             self._secrets = [self.moniker]
