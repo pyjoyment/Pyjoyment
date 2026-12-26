@@ -430,6 +430,14 @@ with subtest('html_unescape (special entities)'):
 with subtest('html_unescape (multi-character entity)'):
     is_ok(html_unescape('&acE;'), '∾̳', 'right HTML unescaped result')
 
+with subtest('html_unescape (long names)'):
+    long = 'a' * 100
+    is_ok(html_unescape(f'&{long};'), f'&{long};', 'nothing to unescape')
+    is_ok(html_unescape(f'&amp{long};'), f'&{long};', 'right unescaped result')
+    is_ok(html_unescape('&CounterClockwiseContourIntegral;x'), '\u2233x', 'right unescaped result')
+    is_ok(html_attr_unescape(f'&amp{long};'), f'&amp{long};', 'nothing to unescape')
+    is_ok(html_attr_unescape(f'&amp;{long}'), f'&{long}', 'right unescaped result')
+
 with subtest('html_unescape (invalid code points)'):
     is_ok(html_unescape('&#0;'), '�', 'null character reference')
     is_ok(html_unescape('&#x0;'), '�', 'null character reference')
@@ -762,6 +770,10 @@ with subtest('network_contains'):
     ok(network_contains('255.255.255.255/32', '255.255.255.255'), 'v4 network contains addresss')
     ok(network_contains('10.10.10.8/29', '10.10.10.10'), 'v4 network contains addresss')
     ok(network_contains('127.0.0.1', '127.0.0.1'), 'v4 network contains addresss')
+
+    ok(network_contains('10.0.0.0/8', '::ffff:10.10.10.10'), 'v4 network contains v4-mapped v6 address')
+    ok(network_contains('10.0.0.1', '::FFFF:10.0.0.1'), 'v4 network contains v4-mapped v6 address')
+    ok(not network_contains('10.0.0.0/8', '::ffff:11.10.10.10'), 'v4 network does not contain v4-mapped v6 address')
 
     ok(not network_contains('0.0.0.0/32', '0.0.0.1'), 'v4 network does not contain address')
     ok(not network_contains('192.168.1.0/24', '192.168.0.1'), 'v4 network does not contain address')
