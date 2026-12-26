@@ -254,6 +254,7 @@ class Pyjo_Log(Pyjo.EventEmitter.object):
         self._handle = handle
         self._finalizer: weakref.finalize[[], Any] | None = None
         self._opened: str | None = None
+        self._pid: int | None = None
         self._parent: Pyjo_Log | None = None
 
         self.on('message', _message)
@@ -425,6 +426,7 @@ class Pyjo_Log(Pyjo.EventEmitter.object):
             else:
                 # Not in Mojolicious: the name of the file of the period of a pattern
                 self._opened = name = self._name(path)
+                self._pid = os.getpid()
                 handle = self._handle = Pyjo.File.new(name).open('a', encoding='UTF-8')
 
                 # Not in Mojolicious: the file is closed with the object, as Perl closes it with the last reference
@@ -459,9 +461,12 @@ class Pyjo_Log(Pyjo.EventEmitter.object):
 
         Append message to :attr:`handle`.
         """
-        # Not in Mojolicious: a file of the next period of a pattern of path
-        if self._finalizer is not None and (path := self.path) is not None and self._name(path) != self._opened:
-            self._release()
+        # Not in Mojolicious: a file of the next period of a pattern of path, and a file that a fork inherited, which is
+        # reopened so that each process has its own handle and the lock of a write works between them, as Mojo 9.56 does
+        if self._finalizer is not None:
+            path = self.path
+            if (path is not None and self._name(path) != self._opened) or self._pid != os.getpid():
+                self._release()
         if (handle := self.handle) is None:
             return
         fd = _fileno(handle)

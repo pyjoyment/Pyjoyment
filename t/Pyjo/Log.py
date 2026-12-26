@@ -39,6 +39,23 @@ with subtest('Logging to file'):
     unlike_ok(content, r'\[.*\] \[\d+\] \[debug\] Does not work', 'no debug message')
     unlike_ok(content, r'\[.*\] \[\d+\] \[debug\] And this too\n', 'right debug message')
 
+# Not in Mojolicious at this name: a forked process reopens the log file, so each has its own handle and the lock works
+with subtest('A forked process reopens the log file'):
+    with tempdir() as logdir:
+        logfile = logdir.child('fork.log')
+        forklog = Pyjo.Log.new(path=logfile.to_str())
+        forklog.info('from the parent')
+        before = forklog.handle
+        # A forked child runs with a different pid, so the handle it inherited is reopened on the next write
+        forklog._pid += 1  # pyright: ignore[reportPrivateUsage]
+        forklog.info('from the child')
+        isnt_ok(forklog.handle, before, 'the handle is reopened after the pid changes')
+        is_ok(forklog._pid, os.getpid(), 'the pid is the current one again')  # pyright: ignore[reportPrivateUsage]
+        del forklog
+        forkcontent = decode('UTF-8', logfile.slurp())
+        like_ok(forkcontent, r'from the parent', 'the message of the parent')
+        like_ok(forkcontent, r'from the child', 'the message of the child')
+
 # Not in Mojolicious: the files of a period of a pattern of path
 with subtest('Files of a period'):
     now = [time.struct_time((2026, 11, 10, 23, 59, 59, 1, 314, 0))]
