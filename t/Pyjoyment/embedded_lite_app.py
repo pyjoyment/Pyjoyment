@@ -166,6 +166,10 @@ with subtest('Echo from myapp.pl'):
 with subtest('Stream from myapp.pl'):
     t.get_ok('/x/1/stream').status_is(200).content_is('hello!')
 
+with subtest('Prefix without separator'):
+    t.get_ok('/x/1stream').status_is(404)
+    t.get_ok('/x/1index.html').status_is(404)
+
 with subtest('URL from myapp.pl'):
     t.get_ok('/x/1/url/☃').status_is(200).content_is('/x/1/url/%E2%98%83.json -> /x/1/%E2%98%83/stream!')
 
