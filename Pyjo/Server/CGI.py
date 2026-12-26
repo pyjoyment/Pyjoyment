@@ -144,7 +144,13 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
         tx = self.build_tx()
         tx.local_port = int(port) if (port := os.environ.get('SERVER_PORT')) else None
         self._remote_address(tx, os.environ.get('REMOTE_ADDR'))
-        req = tx.req.parse(dict(os.environ))
+
+        # Not in Mojolicious: the paths are the bytes of the web server, as the characters 0-255, where os.environ has them
+        # decoded with the encoding of the system
+        env = dict(os.environ)
+        if 'PATH_INFO' in env:
+            env['PATH_INFO'] = os.fsencode(env['PATH_INFO']).decode('latin-1')
+        req = tx.req.parse(env)
 
         # Request body (may block if we try to read too much)
         stdin = cast(BinaryIO, sys.stdin.buffer)
@@ -163,7 +169,12 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
         resumed: list[Any] = []
         tx.on('resume', resumed.append)
         tx.on('abort', resumed.append)
-        tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
+        # Bad requests never reach the application
+        if req._bad:  # pyright: ignore[reportPrivateUsage]
+            tx.res.code = 400
+            tx.resume()
+        else:
+            tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         while not resumed:
             Pyjo.IOLoop.one_tick()
         _check(tx)

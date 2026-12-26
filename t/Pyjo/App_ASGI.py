@@ -167,10 +167,10 @@ with subtest('Path of a route'):
         t.get_ok('/prefixx').status_is(404)
         t.get_ok('/prefix.json').status_is(404)
 
-        # Escaped, as UTF-8, and as they are on the wire in the raw path
+        # Escaped, as UTF-8, and escaped in the raw path, where an escaped slash of the request is a slash
         t.get_ok('/prefix/a%20b/%E2%99%A5/%2F').status_is(200)
         is_ok(t.tx.res.json('/path'), '/prefix/a b/♥//', 'right path')
-        is_ok(t.tx.res.json('/raw_path'), '/prefix/a%20b/%E2%99%A5/%2F', 'right raw path')
+        is_ok(t.tx.res.json('/raw_path'), '/prefix/a%20b/%E2%99%A5//', 'right raw path')
 
     # Placeholders
     with Pyjo.App.ASGI.new(app=echo) as asgi:

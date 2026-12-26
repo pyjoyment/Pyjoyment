@@ -658,21 +658,11 @@ mtime = Pyjo.Date.new(Pyjo.Asset.File.new(path=path_.to_str()).mtime).to_str()
 # Renamed from Mojolicious: Pyjoyment, the directory of this test, where Mojo has mojolicious
 
 # Try to access a file which is not under the web root via path traversal
-(
-    t.get_ok('/../../Pyjoyment/secret.txt')
-    .status_is(404)
-    .header_is('Server', 'Pyjoyment (Python)')
-    .content_like(r'Page Not Found')
-)
+t.get_ok('/../../Pyjoyment/secret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 # Try to access a file which is not under the web root via path traversal (goes
 # back and forth one directory)
-(
-    t.get_ok('/another/../../../Pyjoyment/secret.txt')
-    .status_is(404)
-    .header_is('Server', 'Pyjoyment (Python)')
-    .content_like(r'Page Not Found')
-)
+t.get_ok('/another/../../../Pyjoyment/secret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 # Try to access a file which is not under the web root via path traversal
 # (triple dot)
@@ -700,6 +690,14 @@ mtime = Pyjo.Date.new(Pyjo.Asset.File.new(path=path_.to_str()).mtime).to_str()
     .header_is('Server', 'Pyjoyment (Python)')
     .content_like(r'Page Not Found')
 )
+
+# Try to access a file which is not under the web root via path traversal
+# (escaped slashes)
+t.get_ok('/assets%2F..%2F..%2Fsecret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
+
+# Try to access a file which is not under the web root via path traversal
+# (mixed slashes)
+t.get_ok('/assets/..%2F..%2Fsecret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 # Check that backslashes in query or fragment parts don't block access
 t.get_ok('/another/file?one=\\1#two=\\2').status_is(200).content_like(r'Hello Mojolicious!')

@@ -482,6 +482,28 @@ with subtest('Started by the web server'):
             process.send_signal(signal.SIGTERM)
             is_ok(process.wait(30), 0, 'stopped gracefully')
 
+with subtest('Normalized path'):
+    with Pyjo.Server.Daemon.new(app=app, listen=['fcgi://127.0.0.1'], silent=True) as normalized:
+        paths = []
+        normalized.unsubscribe('request')
+
+        @normalized.on('request')
+        def normalized_request(server, tx):
+            paths.append(list(tx.req.url.path.parts))
+            tx.res.code = 200
+            tx.resume()
+
+        def status(path):
+            client = Client(address='127.0.0.1', port=port)
+            client.send(request(path=path))
+            return client.response()[0]['Status']
+
+        port = normalized.start().ports()[0]
+        is_ok(status('/caf\xc3\xa9/%61'), '200 OK', 'right status')
+        is_deeply_ok(paths, [['café', '%61']], 'not unescaped again')
+        is_ok(status('/foo/../bar'), '400 Bad Request', 'right status')
+        is_ok(len(paths), 1, 'request has not reached the application')
+
 with subtest('Invalid location'):
     throws_ok(
         lambda: Pyjo.Server.Daemon.new(app=app, listen=['fcgis://127.0.0.1'], silent=True).start(),

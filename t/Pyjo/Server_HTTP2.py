@@ -1178,6 +1178,31 @@ with subtest('Ping flood of a WebSocket without reading pongs'):
         ok(flooded['waiting'] < 262144, f'pong responses do not pile up ({flooded["waiting"]})')
         client.close()
 
+with subtest('Normalized path'):
+    with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
+        paths = []
+        daemon.unsubscribe('request')
+
+        @daemon.on('request')
+        def normalized_request(server, tx):
+            paths.append(list(tx.req.url.path.parts))
+            tx.res.code = 200
+            tx.resume()
+
+        client = Client(port=daemon.start().ports()[0])
+        client.get(1, '/caf%C3%A9/a%2Fb/%2561')
+        is_ok(client.response(1)[0][':status'], '200', 'right status')
+        is_deeply_ok(paths, [['café', 'a', 'b', '%61']], 'unescaped once')
+        client.get(3, '/foo%2F..%2Fbar')
+        is_ok(client.response(3)[0][':status'], '400', 'right status')
+        connect(client, 5, '/ws/../bar')
+        client.wait(lambda: 5 in client.headers)
+        is_ok(client.headers[5][0][':status'], '400', 'WebSocket is rejected')
+        client.get(7, '/hello')
+        is_ok(client.response(7)[0][':status'], '200', 'connection is still usable')
+        is_ok(len(paths), 2, 'bad requests have not reached the application')
+        client.close()
+
 with subtest('UNIX domain socket'):
     if not hasattr(__import__('socket'), 'AF_UNIX'):
         plan(skip_all='UNIX domain sockets are required')

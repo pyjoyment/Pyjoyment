@@ -172,6 +172,7 @@ from Pyjo.HTTP2.Frame import (
 )
 from Pyjo.HTTP2.HPACK import is_valid
 from Pyjo.Message.Request import AUTHORITY_RE, TOKEN_RE
+from Pyjo.Util import url_unescape
 from Pyjo.WebSocket import server_handshake
 
 import re
@@ -826,7 +827,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         path, _, query = target.partition('?')
         env = {
             'REQUEST_METHOD': method,
-            'PATH_INFO': path,
+            'PATH_INFO': url_unescape(path),
             'QUERY_STRING': query,
             'SERVER_PROTOCOL': 'HTTP/2',
         }
@@ -870,6 +871,11 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         tx: Pyjo.Transaction.HTTP.object = stream['tx']
         if error := tx.req.error:
             self._trace(error['message'])
+
+        # Bad requests never reach the application
+        if tx.req._bad:  # pyright: ignore[reportPrivateUsage]
+            tx.res.code = 400
+            return self._respond(stream)
 
         ref = weakref.ref(self)
 

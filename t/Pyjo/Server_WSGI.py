@@ -446,4 +446,22 @@ with subtest('Response given later'):
     is_ok(b''.join(chunks[1:]), b'Hello later!', 'right content')
     os.environ.pop('PYJO_HELLO', None)
 
+with subtest('Dot segments'):
+    env = {
+        'PATH_INFO': '/foo/../bar',
+        'REQUEST_METHOD': 'GET',
+        'SCRIPT_NAME': '/',
+        'HTTP_HOST': 'localhost:8080',
+        'SERVER_PROTOCOL': 'HTTP/1.1',
+        'wsgi.url_scheme': 'http',
+        'wsgi.input': io.BytesIO(),
+    }
+    started = []
+    body = Pyjo.Server.WSGI.new(app=app).to_wsgi_app()(
+        env, lambda status, headers, exc_info=None: started.append(status)
+    )
+    b''.join(body)
+    body.close()
+    is_ok(started, ['400 Bad Request'], 'right status')
+
 done_testing()

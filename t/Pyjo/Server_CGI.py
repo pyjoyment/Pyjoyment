@@ -10,6 +10,7 @@ from Pyjoyment.Lite import app, get, post
 import contextlib
 import io
 import os
+import re
 import sys
 
 from unittest.mock import patch
@@ -379,5 +380,20 @@ with subtest('Trusted proxies (no REMOTE_ADDR)'):
     is_ok(res.headers.content_length, '5', 'right "Content-Length" value')
     is_ok(res.headers.content_type, 'text/html;charset=UTF-8', 'right "Content-Type" value')
     is_ok(res.body, b'https', 'right content')
+
+with subtest('Dot segments'):
+    with local(
+        {
+            'PATH_INFO': '/foo/../bar',
+            'REQUEST_METHOD': 'GET',
+            'SCRIPT_NAME': '/',
+            'HTTP_HOST': 'localhost:8080',
+            'SERVER_PROTOCOL': 'HTTP/1.0',
+        }
+    ) as stdout:
+        status = Pyjoyment.Command.cgi.new(app=app).run()
+        msg = stdout.getvalue()
+    is_ok(status, 400, 'right status')
+    like_ok(msg.decode(), re.compile(r'^Status: 400 Bad Request', re.M), 'right response')
 
 done_testing()

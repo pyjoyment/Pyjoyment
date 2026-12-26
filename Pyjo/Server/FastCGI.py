@@ -362,7 +362,13 @@ class Pyjo_Server_FastCGI(Pyjo.Base.object):
 
         req['resume'] = resume
         tx.on('resume', resume)
-        tx._in_context(daemon.emit, 'request', tx)
+
+        # Bad requests never reach the application
+        if tx.req._bad:
+            tx.res.code = 400
+            tx.resume()
+        else:
+            tx._in_context(daemon.emit, 'request', tx)
         self._write()
 
     def _send(self, data: bytes, cb: Any = None) -> None:
@@ -476,10 +482,10 @@ def _environ(params: dict[str, str]) -> dict[str, str]:
     if not env.get('PATH_INFO') and env.get('SCRIPT_NAME'):
         env['PATH_INFO'], env['SCRIPT_NAME'] = env['SCRIPT_NAME'], ''
 
-    # A path is bytes as the characters 0-255, so the bytes beyond ASCII are percent-encoded, as the path is escaped
-    for key in ('PATH_INFO', 'SCRIPT_NAME'):
-        if key in env:
-            env[key] = url_escape(env[key].encode('latin-1'), rb'\x80-\xff').decode('ascii')
+    # The base path is bytes as the characters 0-255, so the bytes beyond ASCII are percent-encoded, as the path is
+    # escaped, where PATH_INFO is escaped once the request is parsed
+    if 'SCRIPT_NAME' in env:
+        env['SCRIPT_NAME'] = url_escape(env['SCRIPT_NAME'].encode('latin-1'), rb'\x80-\xff').decode('ascii')
 
     # The web server removes the chunked framing of a request
     env.pop('HTTP_TRANSFER_ENCODING', None)

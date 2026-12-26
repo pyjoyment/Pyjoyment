@@ -60,7 +60,7 @@ import Pyjo.Message
 import Pyjo.Parameters
 import Pyjo.URL
 
-from Pyjo.Util import b64_decode, b64_encode, b64url_encode, decode, sha1_bytes, url_unescape
+from Pyjo.Util import b64_decode, b64_encode, b64url_encode, decode, sha1_bytes, url_escape, url_unescape
 
 import builtins
 import os
@@ -267,7 +267,9 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             url = req.url
             req.url = Pyjo.URL.new()
 
-        HTTP request URL, defaults to a :mod:`Pyjo.URL` object. ::
+        HTTP request URL, defaults to a :mod:`Pyjo.URL` object. Note that the path of
+        received requests is normalized and that ``%2F`` will be treated as ``/`` for
+        security reasons. ::
 
             # Get request information
             info = req.url.to_abs().userinfo
@@ -379,11 +381,12 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         target = m[2].decode('latin-1')
         if self.method == 'CONNECT':
             url.host_port = target
-        elif re.match(r'[^:/?#]+:', target):
+            return True
+        if re.match(r'[^:/?#]+:', target):
             url.parse(target).fragment = None
         else:
             url.path_query = target
-        return True
+        return self._normalize_path()
 
     def fix_headers(self) -> Self:
         """::
@@ -686,6 +689,17 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         else:
             self.body = b''.join(bytes(chunk) for chunk in cast(Iterable[bytes], data))
 
+    # Router, static files and access checks all have to see the same path, so "%2F" stays a path separator here
+    def _normalize_path(self) -> bool:
+        parts = self.url.path.parts
+        path = '/'.join(parts)
+        parts[:] = path.split('/') if path else []
+        if not re.search(r'(?:^|/)\.\.?(?:/|\Z)', path):
+            return True
+        self._bad = True
+        self.error = {'message': 'Bad request path'}
+        return False
+
     def _parse_env(self, env: Mapping[str, Any]) -> None:
         # Bypass normal message parser
         self._state = 'cgi'
@@ -732,8 +746,9 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         if str(env.get('HTTPS', '')).upper() == 'ON':
             base.scheme = 'https'
 
-        # Path
-        path = url.path.parse(str(env['PATH_INFO']) if env.get('PATH_INFO') else '')
+        # Path (already decoded by the server)
+        path_info = str(env.get('PATH_INFO') or '')
+        path = url.path.parse(url_escape(_path_bytes(path_info), rb"^A-Za-z0-9\-._~!$&'()*+,;=:@/").decode('ascii'))
 
         # Base path
         if value := env.get('SCRIPT_NAME'):
@@ -742,14 +757,16 @@ class Pyjo_Message_Request(Pyjo.Message.object):
             # Make sure there is a trailing slash (important for merging)
             base.path.parse(value if value.endswith('/') else f'{value}/')
 
-            # Remove SCRIPT_NAME prefix if necessary (unless the server already did it)
+            # Remove SCRIPT_NAME prefix if necessary (only if the whole request path is in PATH_INFO)
             buffer = path.to_str()
             value = re.sub(r'^/|/$', '', value)
             uri = url_unescape(re.sub(r'\?.*$', '', str(env.get('REQUEST_URI') or ''), count=1))
-            if not uri.startswith(f'/{value}' + str(env.get('PATH_INFO') or '')):
+            if env.get('REQUEST_URI') is None or uri == path_info:
                 buffer = re.sub(rf'^/?{re.escape(value)}(?:/|$)', '', buffer, count=1)
             buffer = re.sub(r'^/', '', buffer, count=1)
             path.parse(buffer)
+
+        self._normalize_path()
 
     # Unlike Mojolicious: a method with whitespace, which would end the line or a part of it, is an error, as such a value of
     # a header is; Mojo writes it as it is
@@ -781,6 +798,15 @@ class Pyjo_Message_Request(Pyjo.Message.object):
 
         self._start_buffer = f'{method} {path} HTTP/{self.version}\x0d\x0a'.encode('latin-1')
         return self._start_buffer
+
+
+# Not in Mojolicious: the path of a CGI environment as bytes, which are the characters 0-255, as in PEP 3333, unless it
+# has other characters
+def _path_bytes(path: str) -> bytes:
+    try:
+        return path.encode('latin-1')
+    except UnicodeEncodeError:
+        return path.encode('utf-8', 'surrogateescape')
 
 
 def _basic(header: str | None) -> str | None:

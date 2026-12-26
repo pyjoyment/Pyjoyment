@@ -219,8 +219,8 @@ with subtest('Path of a route'):
 
         # Escaped, as the bytes of the path
         t.get_ok('/prefix/env/a%20b/%E2%99%A5').status_is(200)
-        # The bytes of the path in the parameter, which the server of Pyjo escapes beyond ASCII
-        is_ok(t.tx.res.json('/env/PATH_INFO'), '/env/a b/%E2%99%A5', 'right path')
+        # The bytes of the path in the parameter, as the characters 0-255
+        is_ok(t.tx.res.json('/env/PATH_INFO'), '/env/a b/\xe2\x99\xa5', 'right path')
 
 with subtest('Directory of the scripts'):
     url, requests, id = responder(stdout(b'Status: 200\r\n\r\nOK') + end())
@@ -245,7 +245,7 @@ with subtest('Directory of the scripts'):
 
         # Not above the directory
         count = len(requests)
-        t.get_ok('/php/%2E%2E/etc/passwd').status_is(404)
+        t.get_ok('/php/%2E%2E/etc/passwd').status_is(400)
         is_ok(len(requests), count, 'no request to the application')
 
     # The one script for a path that names no script of the directory, as the one entry of an application

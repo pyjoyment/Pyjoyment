@@ -183,8 +183,26 @@ with subtest('Path with escaped and non-ASCII characters'):
 
     app = server(path)
     ASGIClient.run(app, *ASGIClient.http('GET', '/café/a/b', raw_path=b'/caf%C3%A9/a%2Fb'))
-    is_ok(got['path'], '/caf%C3%A9/a%2Fb', 'right path')
-    is_deeply_ok(got['parts'], ['café', 'a/b'], 'right parts')
+    is_ok(got['path'], '/caf%C3%A9/a/b', 'right path')
+    is_deeply_ok(got['parts'], ['café', 'a', 'b'], 'right parts')
+
+with subtest('Path that is escaped twice'):
+    got = {}
+    app = server(path)
+    ASGIClient.run(app, *ASGIClient.http('GET', '/%61dmin/%2F', raw_path=b'/%2561dmin/%252F'))
+    is_deeply_ok(got['parts'], ['%61dmin', '%2F'], 'unescaped once')
+    ASGIClient.run(app, *ASGIClient.http('GET', '/café/%61dmin', raw_path=None))
+    is_deeply_ok(got['parts'], ['café', '%61dmin'], 'not unescaped without a raw path')
+
+with subtest('Dot segments'):
+    got = {}
+    app = server(path)
+    sent = ASGIClient.run(app, *ASGIClient.http('GET', '/foo/../bar', raw_path=b'/foo%2F..%2Fbar'))
+    is_ok(sent[0]['status'], 400, 'right status')
+    is_deeply_ok(got, {}, 'request has not reached the application')
+    sent = ASGIClient.run(app, *ASGIClient.websocket('/foo/../bar'))
+    is_deeply_ok(sent, [{'type': 'websocket.close', 'code': 1008}], 'WebSocket is rejected')
+    is_deeply_ok(got, {}, 'handshake has not reached the application')
 
 with subtest('Repeated headers'):
     got = {}

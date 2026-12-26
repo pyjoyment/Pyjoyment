@@ -258,7 +258,7 @@ with subtest('Static files'):
         else:
             t.get_ok('/leak').status_is(200).content_is(Pyjo.File.path('/etc/passwd').slurp().decode())
         t.get_ok('/uploads/report.txt').status_is(404)
-        t.get_ok('/uploads/../../../etc/passwd').status_is(404)
+        t.get_ok('/uploads/../../../etc/passwd').status_is(400)
 
     app = Pyjoyment.new()
     app.static.paths = [EXAMPLES.child('public').to_str()]
