@@ -72,6 +72,29 @@ with subtest('Bad PID file'):
     like_ok(log, r"Can't create process id file", 'right message')
     prefork.app.log.unsubscribe('message', cb)
 
+# Not in Mojolicious at this name: a process id file is not created through a symbolic link that an attacker put there
+with subtest('PID file is not created through a symbolic link'):
+    dir = tempdir()
+    target = dir.child('target')
+    link = dir.child('prefork.pid')
+    try:
+        os.symlink(target.to_str(), link.to_str())
+        symlinked = True
+    except (OSError, NotImplementedError):
+        symlinked = False
+    if symlinked:
+        prefork = Pyjo.Server.Prefork.new(pid_file=link)
+        prefork.app.log.level = 'fatal'
+        try:
+            prefork.ensure_pid_file(os.getpid())
+            err = None
+        except Exception as e:
+            err = str(e)
+        like_ok(err, r"Can't create process id file", 'the file is not created')
+        ok(not os.path.exists(target.to_str()), 'the target of the symbolic link was not created through it')
+    else:
+        ok(True, 'symbolic links are not available')
+
 with subtest('Multiple workers and graceful shutdown'):
     dir = tempdir()
     file = dir.child('prefork.pid')
