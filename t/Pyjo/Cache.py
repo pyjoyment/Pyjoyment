@@ -42,6 +42,20 @@ with subtest('Bigger cache'):
     is_ok(cache.get('baz'), 'yada', 'right result')
     is_ok(cache.get('yada'), 23, 'right result')
 
+with subtest('Replacing a value in a full cache keeps the other entries'):
+    cache = Pyjo.Cache.new(max_keys=3)
+    cache.set('a', 1).set('b', 2).set('c', 3)
+    # The cache is full; replacing a key that is not the oldest must not evict the oldest one
+    cache.set('c', 30)
+    is_ok(cache.get('a'), 1, 'the oldest entry is kept')
+    is_ok(cache.get('b'), 2, 'other entry kept')
+    is_ok(cache.get('c'), 30, 'replaced value')
+    # The replaced key keeps its place in the queue, so a new key still evicts the oldest
+    cache.set('d', 4)
+    is_ok(cache.get('a'), None, 'the oldest entry is evicted')
+    is_ok(cache.get('c'), 30, 'the replaced entry is kept')
+    is_ok(cache.get('d'), 4, 'the new entry')
+
 with subtest('Cache disabled'):
     cache = Pyjo.Cache.new(max_keys=0)
     is_ok(cache.get('foo'), None, 'no result')
