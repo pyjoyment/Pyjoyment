@@ -1028,5 +1028,26 @@ with subtest('Path traversal (embedded application)'):
     t.get_ok('/embedded/%2561ssets/foo.ab1234cd5678ef.css').status_is(404)
     t.get_ok('/embedded/assets/..%252F..%252Fsecret.txt').status_is(404)
 
+with subtest('Escaped characters in generated URLs (embedded application)'):
+    app_ = Pyjoyment.new()
+    embedded = Pyjoyment.new()
+    for a in (app_, embedded):
+        a.log.level = 'fatal'
+    embedded.routes.get('/foo', lambda c: c.render(text=c.url_for('/bar?a=b')))
+    app_.routes.any('/x/:name').set(partial=True).to(app=embedded)
+    app_.routes.any('/*name/y').set(partial=True).to(app=embedded)
+    t = Pyjo.Test.Pyjo.new(app_)
+    t.get_ok('/x/a%3Fb/foo').status_is(200).content_is('/x/a%3Fb/bar?a=b')
+    t.get_ok('/%2Fexample.com/y/foo').status_is(200).content_is('/.//example.com/y/bar?a=b')
+
+with subtest('Escaped slash in generated URLs'):
+    app_ = Pyjoyment.new()
+    c = app_.build_controller()
+    app_.routes.get('/users/:id').name = 'user'
+    for base in ('', '/base'):
+        c.req.url.base.path = base
+        is_ok(c.url_for('/users/..%2Fadmin'), f'{base}/users/..%2Fadmin', 'right URL')
+        is_ok(c.url_for('user', id='../admin'), f'{base}/users/..%2Fadmin', 'right URL')
+        is_ok(c.url_for('user', id='a%2Fb'), f'{base}/users/a%252Fb', 'right URL')
 
 done_testing()
