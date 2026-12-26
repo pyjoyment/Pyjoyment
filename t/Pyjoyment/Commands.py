@@ -1284,6 +1284,24 @@ with contextlib.redirect_stdout(buffer):
 like_ok(buffer.getvalue(), r'Python', 'right output')
 like_ok(buffer.getvalue(), r'You might want to update your Pyjoyment to 1000!', 'right output')
 
+with subtest('Invalid latest version'):
+    url = None
+
+    @version.app.ua.once('start')
+    def start(ua, tx):
+        global url
+        url = tx.req.url.to_str()
+        tx.req.via_proxy = False
+        tx.req.url = ua.server.url().set(path='/')
+
+    version.app.plugins.once('before_dispatch', lambda c: c.render(json={'info': {'version': '1000\x1b[31m'}}))
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        version.run()
+    like_ok(url, r'^https:', 'right scheme')
+    like_ok(buffer.getvalue(), r'Python', 'right output')
+    unlike_ok(buffer.getvalue(), r'You might want to update', 'no latest version')
+
 # Hooks
 app = Pyjoyment.new()
 

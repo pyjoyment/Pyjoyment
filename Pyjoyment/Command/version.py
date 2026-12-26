@@ -25,7 +25,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Command::version
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Command/version.pm>`_ of Mojolicious 9.49.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Command/version.pm>`_ of Mojolicious 9.56.
 
 Classes
 -------
@@ -107,6 +107,9 @@ OPTIONAL
             ua.proxy.detect()
             latest = str(ua.get('https://pypi.org/pypi/Pyjoyment/json').result.json()['info']['version'])
         except Exception:
+            return
+        # Unlike Mojolicious: a version of PEP 440, as "0.7.1rc1", where the ones of Mojo are numbers
+        if not re.fullmatch(r'[0-9A-Za-z.!+]+', latest):
             return
 
         msg = 'This version is up to date, have fun!'
