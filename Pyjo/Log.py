@@ -115,8 +115,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Log <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojo/Log.pm>`_
-of Mojolicious 9.52.
+Ported from `Mojo::Log <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Log.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.EventEmitter

@@ -15,6 +15,7 @@ Pyjoyment.Plugin.Mount - Application mount plugin
     embedded = example.pattern.defaults['app']
     embedded.config(foo='bar')
     embedded.log = app.log
+    embedded.sessions.cookie_name = 'example'
 
     # Mount application with host
     plugin('Mount', {'example.com': '/home/sri/myapp.py'})
@@ -68,6 +69,11 @@ object of them. An application that is not one of :mod:`Pyjoyment` gets the
 server that runs it with :meth:`~Pyjo.App.Pyjo_App.server` before the server
 starts, as the application that mounts it does.
 
+Note that mounted applications of :mod:`Pyjoyment` use the secrets of the host
+application, so sessions are shared between all applications with the same
+:attr:`~Pyjoyment.Sessions.Pyjoyment_Sessions.cookie_name`. Applications with
+their own users should use a different name.
+
 The path is a pattern of a route that matches the beginning of the path of a
 request, as in Mojolicious, so that ``/php`` matches ``/php.css`` too, which
 an application of another framework does not get, as its ``SCRIPT_NAME`` or
@@ -93,7 +99,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Plugin::Mount
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Plugin/Mount.pm>`_ of Mojolicious 9.49.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Plugin/Mount.pm>`_ of Mojolicious 9.56.
 
 Classes
 -------

@@ -133,7 +133,7 @@ See also
 
 It has no counterpart in Mojolicious; it is inspired by
 :mod:`Pyjo.Server.Prefork`, the counterpart of `Mojo::Server::Prefork
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server/Prefork.pm>`_,
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/Prefork.pm>`_,
 as `Thrall <https://metacpan.org/pod/Thrall>`_ is by Starlight.
 
 Classes

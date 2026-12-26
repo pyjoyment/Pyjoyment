@@ -120,7 +120,7 @@ See also
 
 It has no counterpart in Mojolicious; :mod:`Pyjo.Server.WSGI` is the
 counterpart of
-`Mojo::Server::PSGI <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server/PSGI.pm>`_.
+`Mojo::Server::PSGI <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/PSGI.pm>`_.
 """
 
 import Pyjo.Content.Single

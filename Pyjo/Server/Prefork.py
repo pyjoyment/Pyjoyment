@@ -214,8 +214,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server::Prefork <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server/Prefork.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Server::Prefork <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/Prefork.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
