@@ -216,8 +216,8 @@ can use to generate route structures.
 
 The minimal route above will load and instantiate the class of the module
 ``MyApp.Controller.Foo`` and call its ``welcome`` method. Routes are usually
-configured in the ``startup`` method of the application class, but the router
-can be accessed from everywhere (even at runtime).
+configured in the ``startup`` method of the application class, and are
+considered final once the application has started handling requests.
 
 .. literalinclude:: routing/minimal/MyApp/Controller/Foo.py
     :language: python
@@ -1212,5 +1212,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Routing
-<https://github.com/mojolicious/mojo/blob/v9.53/lib/Mojolicious/Guides/Routing.pod>`_
-of Mojolicious 9.53.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Guides/Routing.pod>`_
+of Mojolicious 9.56.

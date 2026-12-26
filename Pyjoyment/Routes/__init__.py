@@ -24,6 +24,9 @@ Pyjoyment.Routes - Always find your destination with routes
     blog.patch(lambda c: c.render(text='Go away!', status=405))
 
 :mod:`Pyjoyment.Routes` is the core of the :mod:`Pyjoyment` web framework.
+Routes are considered final once the application has started handling requests,
+changes after that are not supported and might be ignored by the
+:attr:`~Pyjoyment_Routes.cache`.
 
 Types
 -----
@@ -42,8 +45,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Routes <https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Routes.pm>`_
-of Mojolicious 9.55.
+Ported from `Mojolicious::Routes <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Routes.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.App
@@ -105,7 +108,9 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
             cache = r.cache
             r.cache = Pyjo.Cache.new()
 
-        Routing cache, defaults to a :mod:`Pyjo.Cache` object.
+        Routing cache, defaults to a :mod:`Pyjo.Cache` object. Note that cached
+        results are not invalidated when routes change, see
+        :mod:`Pyjoyment.Routes`.
         """
 
         # Not in Mojolicious: the condition of the routes of management, which Pyjoyment.Routes.Match knows
@@ -266,8 +271,7 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
 
         Find route by name with
         :meth:`~Pyjoyment.Routes.Route.Pyjoyment_Routes_Route.find` and cache
-        all results for future lookups, until routes get added, removed or
-        renamed.
+        all results for future lookups.
         """
         if self._reverse is None:
             self._reverse = self._index()

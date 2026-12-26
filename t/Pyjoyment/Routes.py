@@ -239,14 +239,7 @@ with subtest('Cached lookup'):
     is_ok(r.lookup('fast'), fast, 'fast route found')
     faster = r.any('/faster').set(name='fast')
     is_ok(r.find('fast'), faster, 'faster route found')
-    is_ok(r.lookup('fast'), faster, 'faster route found')
-    faster.name = 'fastest'
-    is_ok(r.lookup('fastest'), faster, 'renamed route found')
     is_ok(r.lookup('fast'), fast, 'fast route found')
-    faster.remove()
-    is_ok(r.lookup('fastest'), None, 'removed route not found')
-    late = r.any('/late').set(name='late')
-    is_ok(r.lookup('late'), late, 'route added later found')
 
 
 # A function, whose r is its own, as the one of the subtest of Mojo is

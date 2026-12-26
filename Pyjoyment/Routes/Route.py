@@ -36,7 +36,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Routes::Route
-<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Routes/Route.pm>`_ of Mojolicious 9.55.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Routes/Route.pm>`_ of Mojolicious 9.56.
 """
 
 import Pyjo.Base
@@ -394,7 +394,6 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
 
     @name.setter
     def name(self, value: str) -> None:
-        _invalidate(self)
         self._name, self._custom = value, True
 
     def options(self, *args: Any, **constraints: 'Pyjoyment.Routes.Pattern.Constraint') -> 'Pyjoyment_Routes_Route':
@@ -556,7 +555,8 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
 
         Activate conditions for this route. Note that this automatically
         disables the routing cache, since conditions are too complex for
-        caching, but the one of ``management``, which the cache knows. ::
+        caching, but the one of ``management``, which the cache knows, so it
+        needs to happen before the application starts handling requests. ::
 
             # Route with condition and destination
             r.get('/foo').requires(host=re.compile(r'mojolicious\\.org')).to('foo#bar')
@@ -826,7 +826,7 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
 
 def _invalidate(route: Pyjoyment_Routes_Route | None) -> None:
     while route is not None:
-        route._prefix_index = route._reverse = None  # pyright: ignore[reportPrivateUsage]
+        route._prefix_index = None  # pyright: ignore[reportPrivateUsage]
         route = route.parent
 
 
