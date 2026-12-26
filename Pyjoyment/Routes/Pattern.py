@@ -62,8 +62,14 @@ _PLACEHOLDER_RE = re.compile(r'([\0-\2])(\??)((?:[^\0-\2\\()\[\]{}|?*+^$.]|\\.)*
 _TAIL_RE = re.compile(rf'(?:{_PLACEHOLDER_RE.pattern}){{2,}}\Z', re.DOTALL)
 _PART_RE = re.compile(r'(?:[\0\1]\??(?:[^\0-\2\\/()\[\]{}|?*+^$.]|\\.)*){2,}(?=/|\(\?:/|\)|\Z)', re.DOTALL)
 
-# Successive standard placeholders followed by a slash, a dot or the end of the pattern
-_SUCCESSIVE_RE = re.compile(r'((?:\0\??(?:[^\0\\/.()\[\]{}|?*+^$]|\\[^.])*){2,})(?=/|\\\.|\)|\Z)', re.DOTALL)
+# Successive standard placeholders, and the text that follows a custom one
+_SUCCESSIVE_RE = re.compile(r'(?:\0\??(?:[^\0\\/.()\[\]{}|?*+^$]|\\[^.])*){2,}', re.DOTALL)
+_CUSTOM_TEXT_RE = re.compile(r'\??(?:[^\0\\/.()\[\]{}|?*+^$]|\\[^.])*', re.DOTALL)
+
+# The groups of a regular expression, next to the escaped characters and the character classes, which can look like one
+_CLASS_RE = r'\\.|\[\^?\]?(?:\\.|[^\]\\])*\]'
+_GROUP_RE = re.compile(rf'{_CLASS_RE}|\((?!\?)|\(\?P<\w+>', re.DOTALL)
+_CHAR_RE = re.compile(rf'{_CLASS_RE}|[^()|?*+{{}}^$]', re.DOTALL)
 
 
 class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
@@ -273,7 +279,10 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
             path = pattern.render({'id': 24}, True)
 
         Render pattern into a path with parameters, format rendering is
-        disabled by default.
+        disabled by default. ::
+
+            # "/test/a%2Fb"
+            Pyjoyment.Routes.Pattern.new('/test/:id').render({'id': 'a/b'})
         """
         values = values if values is not None else {}
 
@@ -304,6 +313,11 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
                     optional = False
                 elif optional:
                     part = ''
+
+                # Only wildcard placeholders can contain more than one path segment
+                part = part.replace('%', '%25')
+                if len(token) < 3 or token[2] != 'wildcard':
+                    part = part.replace('/', '%2F')
 
             parts.append(part)
 
@@ -362,10 +376,17 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
         regex = _compile_relaxed(regex, format, 'format' in defaults)
 
         # Successive standard placeholders can only end in one place, so backtracking would be a waste of time
-        regex = _SUCCESSIVE_RE.sub(_compile_successive, regex).replace(_STANDARD, '([^/.]+)')
+        custom = [_compile_req(c) for c in [*types.values(), *constraints.values()] if not isinstance(c, bool)]
+        end = _compile_format(format, 'format' in defaults)
+
+        def successive(m: re.Match[str]) -> str:
+            ahead = _compile_ahead(regex[m.end() :], custom, end)
+            return m[0] if ahead is None else _compile_successive(m[0], f's{m.start()}', ahead)
+
+        regex = _SUCCESSIVE_RE.sub(successive, regex).replace(_STANDARD, '([^/.]+)')
 
         # Format
-        regex += _compile_format(format, 'format' in defaults)
+        regex += end
 
         self.regex = self._compiled = re.compile(f'^{regex}', re.DOTALL)
         return self.regex
@@ -434,6 +455,39 @@ class Pyjoyment_Routes_Pattern(Pyjo.Base.object):
         self.unparsed = pattern
         self.tree = tree
         return self
+
+
+# What has to match after successive standard placeholders, as the rest of the pattern that follows them starts with it,
+# or None if they can end in more than one place
+# Unlike Mojolicious: the end is checked with everything that can tell it from another one, as the text after a custom
+# placeholder, the format, or all of the rest if a custom placeholder can match the separator that follows it, so that no
+# path that matches without this check is rejected
+def _compile_ahead(rest: str, custom: list[str], format: str) -> str | None:
+    ahead = ''
+    reqs: list[str] = []
+    while req := next((c for c in custom if rest.startswith(c)), None):
+        text = _CUSTOM_TEXT_RE.match(rest, len(req))
+        assert text is not None
+        ahead += req + text[0]
+        reqs.append(req)
+        rest = rest[text.end() :]
+
+    # The end of what is optional, after which everything is
+    rest = re.sub(r'^\)\?', '', rest)
+    separator = re.match(r'/|\\\.', rest)
+    optional = not rest or rest.startswith('(?:/')
+    if not reqs:
+        return '' if separator or optional else None
+
+    if separator and not any(_can_match(req, separator[0][-1]) for req in reqs):
+        ahead += separator[0]
+    elif optional and not (rest and format):
+        ahead += format
+    elif optional and not any(_can_match(req, '/') for req in [*reqs, format.replace('/?', '', 1)]):
+        ahead += f'(?:/|{format})'
+    else:
+        ahead += rest.replace(_STANDARD, '(?:[^/.]+)') + format
+    return _compile_uncaptured(ahead)
 
 
 def _compile_format(format: Constraint | None, has_default: bool, group: str = '(') -> str:
@@ -529,19 +583,42 @@ def _compile_req(req: Constraint) -> str:
     return f'({req})'
 
 
-def _compile_successive(successive: re.Match[str]) -> str:
+def _compile_successive(successive: str, prefix: str, ahead: str) -> str:
     # Only try to find the end of a placeholder if everything after it can still match
     # Unlike Mojolicious: a lookahead, whose groups are matched again after it, as PyPy loses the groups of an atomic one
     regex = rest = again = ''
-    for num, part in enumerate(reversed(re.findall(r'\0[^\0]*', successive[1]))):
-        name = f's{successive.start()}_{num}'
+    for num, part in enumerate(reversed(re.findall(r'\0[^\0]*', successive))):
+        name = f'{prefix}_{num}'
         optional = part[1:2] == '?'
         text = part[2:] if optional else part[1:]
-        regex = f'(?P<{name}>[^/.]+)' + part[1:] + (f'(?={rest})' if num > 1 else '') + regex
+
+        # The last placeholder has to be followed by the one of another kind
+        follow = f'(?={ahead})' if ahead and num == 0 else f'(?={rest})' if num > 1 else ''
+        regex = f'(?P<{name}>[^/.]+)' + part[1:] + follow + regex
         again = (f'(?({name})(?P={name}))' if optional else f'(?P={name})') + text + again
-        rest = f'(?>[^/.]{"*" if optional else "+"}?{text}){rest}'
+        rest = f'(?>[^/.]{"*" if optional else "+"}?{text}{follow if num == 0 else ""}){rest}'
 
     return f'(?={regex}){again}'
+
+
+# If a regular expression has a part that can match the character, or one that is not known
+def _can_match(regex: str, char: str) -> bool:
+    for part in _CHAR_RE.findall(regex):
+        try:
+            if part[1:].isdigit() or re.fullmatch(part, char, re.DOTALL):
+                return True
+        except re.error:
+            return True
+    return False
+
+
+# The regular expression without the groups that capture, or None if it needs them
+def _compile_uncaptured(regex: str) -> str | None:
+    uncaptured = _GROUP_RE.sub(lambda m: '(?:' if m[0][0] == '(' else m[0], regex)
+    try:
+        return None if re.compile(uncaptured).groups else uncaptured
+    except re.error:
+        return None
 
 
 # The source of a compiled regular expression with its flags, as Perl stringifies a qr// with (?^flags:...)

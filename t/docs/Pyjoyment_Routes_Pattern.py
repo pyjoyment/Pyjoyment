@@ -156,5 +156,6 @@ with subtest('render'):
     is_ok(path, '/user/24', 'path')
     path = pattern.render({'id': 24, 'format': 'json'}, True)
     is_ok(path, '/user/24.json', 'path with format')
+    is_ok(Pyjoyment.Routes.Pattern.new('/test/:id').render({'id': 'a/b'}), '/test/a%2Fb', 'escaped')
 
 done_testing()
