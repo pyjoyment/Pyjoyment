@@ -11,7 +11,7 @@ __DATA__
 
       // Subscribe to "log" event
       events.addEventListener('log', function (event) {
-        document.body.innerHTML += event.data + '<br/>';
+        document.body.append(event.data, document.createElement('br'));
       }, false);
     </script>
   </body>

@@ -1003,6 +1003,14 @@ with subtest('Reverse proxy with "X-Forwarded-For"'), local(PYJO_REVERSE_PROXY='
         .content_like(r'http://127\.0\.0\.1:\d+/0-192\.0\.2\.1-0$')
     )
 
+with subtest('Reverse proxy with "X-Forwarded-For" and whitespace'), local(PYJO_REVERSE_PROXY='1'):
+    t = Pyjo.Test.Pyjo.new()
+    (
+        t.get_ok('/0', {'X-Forwarded-For': '192.0.2.3  192.0.2.2 \t , \t192.0.2.1'})
+        .status_is(200)
+        .content_like(r'http://127\.0\.0\.1:\d+/0-192\.0\.2\.1-0$')
+    )
+
 with (
     subtest('Reverse proxy with "X-Forwarded-For" and trusted proxies'),
     local(PYJO_TRUSTED_PROXIES='127.0.0.1, 192.0.2.1'),
@@ -1072,6 +1080,15 @@ with subtest('Reverse proxy with "X-Forwarded-Proto"'), local(PYJO_REVERSE_PROXY
         .content_like(r'-0$')
         .content_unlike(r'-192\.0\.2\.1-0$')
     )
+
+with subtest('Reverse proxy with "X-Forwarded-Proto" and trusted proxies'):
+    with subtest('Trusted'), local(PYJO_TRUSTED_PROXIES='127.0.0.0/8'):
+        t = Pyjo.Test.Pyjo.new()
+        t.get_ok('/0', {'X-Forwarded-Proto': 'https'}).status_is(200).content_like(r'^https://127\.0\.0\.1:')
+
+    with subtest('Untrusted'), local(PYJO_TRUSTED_PROXIES='192.0.2.1'):
+        t = Pyjo.Test.Pyjo.new()
+        t.get_ok('/0', {'X-Forwarded-Proto': 'https'}).status_is(200).content_like(r'^http://127\.0\.0\.1:')
 
 # "X-Forwarded-For"
 t.ua.server.restart()

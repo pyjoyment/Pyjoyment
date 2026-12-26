@@ -106,6 +106,22 @@ def _hot(*args):
     return result
 
 
+with subtest('Upgrade timeout after the old server has been stopped'):
+    dir = tempdir()
+    hot = Pyjo.Server.Hot.new()
+    hot.prefork.pid_file = dir.child('hot.pid')
+    hot.prefork.app.log.level = 'fatal'
+
+    # New server that has taken over
+    new = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'])
+    hot._new, hot._upgrade = new.pid, time.monotonic() - hot.upgrade_timeout
+    os.environ['PYJO_HOT_PID'] = str(os.getpid())
+    hot._finish()
+    hot._manage()
+    del os.environ['PYJO_HOT_PID']
+    new.terminate()
+    is_ok(new.wait(), -signal.SIGTERM, 'new server has not been killed')
+
 with subtest('Hot deployment'):
     dir = tempdir()
     script = dir.child('myapp.py')

@@ -32,7 +32,7 @@ with subtest('Keys of Python types'):
 with subtest('Updated value keeps its place'):
     cache = Pyjo.Cache.new(max_keys=3)
     cache.set('a', 1).set('b', 2).set('c', 3).set('b', 4)
-    is_ok(cache.get('b'), 4, 'updated value')
+    # The value is not read before the eviction, as an entry that has been used is kept
     cache.max_keys = 2
     cache.set('d', 5)
     ok('a' not in cache, 'first evicted')

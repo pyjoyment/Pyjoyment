@@ -1,4 +1,5 @@
-% import importlib.metadata, os, platform, sys, time
+% import importlib.metadata, os, platform, re, sys, time
+% from Pyjo.Util import xml_escape
 %# Renamed from Mojolicious: the files of the page are in pyjo/, where Mojo has them in mojo/, its stylesheet is
 %# pyjo/pyjo.css, where Mojo has mojo/mojo.css, and the language of highlight.js for templates is pyjoyment, where Mojo
 %# has mojolicious; the links of the page are those of Pyjoyment
@@ -225,7 +226,8 @@
                   % unparsed = pattern.unparsed or '/'
                   % unparsed = f'+{unparsed}' if depth else unparsed
                   % pattern.match('/', route.is_endpoint and not route.partial)
-                  % regex = pattern.regex.pattern
+                  %# The tooltip is HTML in an attribute, so the regular expression is escaped for both
+                  % regex = xml_escape(pattern.regex.pattern)
                   <tr data-bs-toggle="tooltip" data-bs-placement="left" data-bs-html="true"
                     data-bs-title="<b>Regex:</b> <code><%= regex %></code>">
                     <td class="value">
@@ -314,6 +316,7 @@
           <div class="row">
             % if c.app.log.history {
                 % log = ''.join(c.app.log.format(*entry) for entry in c.app.log.history)
+                % log = re.sub(r'\x1b\[[\d;]*m', '', log)
                 <pre class="mojo-terminal"><code class="nohighlight"><%= log %></code></pre>
             % }
             % else {

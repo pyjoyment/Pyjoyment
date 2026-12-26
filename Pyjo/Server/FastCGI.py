@@ -113,7 +113,7 @@ https://mojolicious.org.
 
 It has no counterpart in Mojolicious; :mod:`Pyjo.Server.CGI` is the
 counterpart of `Mojo::Server::CGI
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server/CGI.pm>`_.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/CGI.pm>`_.
 
 Classes
 -------

@@ -17,15 +17,16 @@ Pyjo.Cache - Naive in-memory cache
     cache.set('foo', 'bar')
     foo = cache.get('foo')
 
-:mod:`Pyjo.Cache` is a naive in-memory cache with size limits.
+:mod:`Pyjo.Cache` is a naive in-memory cache with size limits. Recently used
+entries are kept, and the oldest unused entries are removed first.
 
 See also
 --------
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Cache <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Cache.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Cache <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Cache.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Base
@@ -33,7 +34,7 @@ import Pyjo.Base
 import builtins
 
 from collections.abc import Hashable
-from typing import Self
+from typing import Any, Self
 
 
 type Anything = builtins.object
@@ -63,8 +64,8 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
         ``0`` will disable caching.
         """
 
-        # The order of the keys of a dict is the queue of Mojo
-        self._cache: dict[K, V] = {}
+        # The order of the keys of a dict is the queue of Mojo, and an entry is the value, and if it has been used
+        self._cache: dict[K, list[Any]] = {}
 
     # Not in Mojolicious: the protocol of a container
     def __contains__(self, key: Anything) -> bool:
@@ -93,7 +94,10 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
 
         Get cached value.
         """
-        return self._cache.get(key)
+        if (entry := self._cache.get(key)) is None:
+            return None
+        entry[1] = True
+        return entry[0]
 
     # The set() of Pyjo.Base sets attributes, the set() of Mojo caches a value
     def set(self, key: K, value: V) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -108,14 +112,18 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
 
         cache = self._cache
 
-        # Replacing the value of a key does not make the cache any larger, so it evicts nothing
-        if key in cache:
-            cache[key] = value
+        # Replacing a value does not make the cache any larger
+        if (entry := cache.get(key)) is not None:
+            entry[0] = value
             return self
 
+        # Entries used since the last eviction get a second chance, so popular ones survive many distinct keys
         while len(cache) >= max:
-            del cache[next(iter(cache))]
-        cache[key] = value
+            entry = cache.pop(old := next(iter(cache)))
+            if entry[1]:
+                entry[1] = False
+                cache[old] = entry
+        cache[key] = [value, False]
 
         return self
 

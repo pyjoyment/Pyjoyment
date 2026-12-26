@@ -39,8 +39,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Parameters <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Parameters.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Parameters <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Parameters.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------

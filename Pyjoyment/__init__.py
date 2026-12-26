@@ -222,7 +222,7 @@ See also
 
 :mod:`Pyjo`, https://mojolicious.org.
 
-Ported from `Mojolicious <https://github.com/mojolicious/mojo/blob/v9.53/lib/Mojolicious.pm>`_ of Mojolicious 9.53.
+Ported from `Mojolicious <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious.pm>`_ of Mojolicious 9.56.
 """
 
 # Not in Mojolicious: a namespace that other distributions can add modules to, open before the package imports its
@@ -383,7 +383,8 @@ class Pyjoyment_App(_Base):
 
         The router, defaults to a :mod:`Pyjoyment.Routes` object. You use this
         in your startup method to define the url endpoints for your
-        application. ::
+        application. Routes are considered final once the application has
+        started handling requests. ::
 
             # Add routes
             r = app.routes

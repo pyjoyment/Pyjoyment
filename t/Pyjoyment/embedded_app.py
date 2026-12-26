@@ -7,6 +7,7 @@ Hello from the main app!
 
 import Pyjo.File
 import Pyjo.Test.Pyjo
+import Pyjoyment
 
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, get, hook, plugin
@@ -103,5 +104,10 @@ with subtest('Static file from external app with a bit of everything'):
 
 with subtest('External app with a bit of everything again'):
     t.get_ok('/♥/123/test', {'Host': 'test.foo-bar.de'}).status_is(200).content_is('works%21')
+
+with subtest('External app uses the mode of the host app'):
+    app = Pyjoyment.new(mode='production')
+    route = app.plugin('Mount', {'/x': external})
+    is_ok(route.pattern.defaults['app'].mode, 'production', 'right mode')
 
 done_testing()

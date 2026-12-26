@@ -24,9 +24,9 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Util <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojo/Util.pm>`_
-and `Mojo::BaseUtil <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojo/BaseUtil.pm>`_
-of Mojolicious 9.52.
+Ported from `Mojo::Util <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Util.pm>`_
+and `Mojo::BaseUtil <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/BaseUtil.pm>`_
+of Mojolicious 9.56.
 
 Functions
 ---------
@@ -768,6 +768,7 @@ def network_contains(cidr: str, addr: str) -> bool:
         network_contains('10.0.0.0/8', '10.10.10.10')
         network_contains('10.10.10.10', '10.10.10.10')
         network_contains('fc00::/7', 'fc00::c0:ff:ee')
+        network_contains('10.0.0.0/8', '::ffff:10.10.10.10')
 
         # False
         network_contains('10.0.0.0/29', '10.10.10.10')
@@ -780,6 +781,10 @@ def network_contains(cidr: str, addr: str) -> bool:
     # Parse inputs
     net, slash, mask = cidr.partition('/')
     v6 = ':' in net
+
+    # IPv4-mapped IPv6 address
+    if not v6:
+        addr = re.sub(r'^::ffff:(?=[0-9.]+\Z)', '', addr, flags=re.I)
     if v6 != (':' in addr):
         return False
 

@@ -381,5 +381,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::FAQ
-<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Guides/FAQ.pod>`_
-of Mojolicious 9.55.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Guides/FAQ.pod>`_
+of Mojolicious 9.56.

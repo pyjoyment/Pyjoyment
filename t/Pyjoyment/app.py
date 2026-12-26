@@ -858,6 +858,17 @@ t.get_ok('/redispatch/secret').status_is(200).header_is('Server', 'Pyjoyment (Py
 # SingleFileTestApp.Redispatch.secret
 (t.get_ok('/redispatch/secret?rly=1').status_is(200).header_is('Server', 'Pyjoyment (Python)').content_is('Secret!'))
 
+with subtest('One-time hook does not affect other hooks'):
+    app = Pyjoyment.new()
+    hooks = []
+    app.plugins.once('custom_hook', lambda: hooks.append('once'))
+    app.hook('custom_hook', lambda: hooks.append('first'))
+    app.hook('custom_hook', lambda: hooks.append('second'))
+    app.plugins.emit_hook('custom_hook')
+    is_deeply_ok(hooks, ['once', 'first', 'second'], 'right hooks')
+    app.plugins.emit_hook('custom_hook')
+    is_deeply_ok(hooks, ['once', 'first', 'second', 'first', 'second'], 'right hooks')
+
 with subtest('Override deployment plugins'):
     t = Pyjo.Test.Pyjo.new(
         'SingleFileTestApp',

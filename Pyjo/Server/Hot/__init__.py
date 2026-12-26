@@ -330,8 +330,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server::Hypnotoad <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Server/Hypnotoad.pm>`_
-and `script/hypnotoad <https://github.com/mojolicious/mojo/blob/v9.49/script/hypnotoad>`_ of Mojolicious 9.49.
+Ported from `Mojo::Server::Hypnotoad <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/Hypnotoad.pm>`_
+and `script/hypnotoad <https://github.com/mojolicious/mojo/blob/v9.56/script/hypnotoad>`_ of Mojolicious 9.56.
 
 Classes
 -------
@@ -541,8 +541,6 @@ class Pyjo_Server_Hot(Pyjo.Base.object):
         self._new = self._upgrade = None
 
     def _finish(self) -> None:
-        # Unlike Mojolicious: no upgrade once the server is finished, where Mojo sets "finish" and checks "finished", so
-        # that HUP during a graceful shutdown still starts a new manager
         self._finished = True
         if not (new := self._new):
             return

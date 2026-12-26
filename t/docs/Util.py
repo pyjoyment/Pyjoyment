@@ -247,6 +247,7 @@ with subtest('network_contains'):
     ok(network_contains('10.0.0.0/8', '10.10.10.10'), 'network')
     ok(network_contains('10.10.10.10', '10.10.10.10'), 'single address')
     ok(network_contains('fc00::/7', 'fc00::c0:ff:ee'), 'IPv6 network')
+    ok(network_contains('10.0.0.0/8', '::ffff:10.10.10.10'), 'IPv4-mapped IPv6 address')
 
     # False
     ok(not network_contains('10.0.0.0/29', '10.10.10.10'), 'outside the network')
