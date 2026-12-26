@@ -148,8 +148,9 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
         # Not in Mojolicious: the paths are the bytes of the web server, as the characters 0-255, where os.environ has them
         # decoded with the encoding of the system
         env = dict(os.environ)
-        if 'PATH_INFO' in env:
-            env['PATH_INFO'] = os.fsencode(env['PATH_INFO']).decode('latin-1')
+        for name in ('PATH_INFO', 'REQUEST_URI'):
+            if name in env:
+                env[name] = os.fsencode(env[name]).decode('latin-1')
         req = tx.req.parse(env)
 
         # Request body (may block if we try to read too much)

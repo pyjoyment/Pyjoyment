@@ -165,6 +165,14 @@ with subtest('with_jar'):
     req.with_jar = False
     ok(not req.with_jar, 'req.with_jar')
 
+with subtest('raw_path'):
+    req = Pyjo.Message.Request.new()
+    path = req.raw_path
+    is_ok(path, None, 'default')
+    req.parse(b'GET /docs%2Fa%2Cb.txt?foo=bar HTTP/1.1\x0d\x0a\x0d\x0a')
+    path = req.raw_path or req.url.path.to_str()
+    is_ok(path, '/docs%2Fa%2Cb.txt', 'path that the client has signed')
+
 with subtest('request_id'):
     req = Pyjo.Message.Request.new()
     request_id = req.request_id

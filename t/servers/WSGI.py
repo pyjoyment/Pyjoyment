@@ -31,6 +31,12 @@ wsgi.unsubscribe('request')
 def request(wsgi, tx):
     path = str(tx.req.url.path)
 
+    # Path as it was sent
+    if path.startswith('/raw/'):
+        tx.res.code = 200
+        tx.res.body = str(tx.req.raw_path).encode()
+        return tx.resume()
+
     # Chunked content
     if path == '/stream':
         tx.res.code = 200
@@ -163,6 +169,9 @@ with tempfile.TemporaryDirectory() as dir:
 
                 status, headers, body = server.request('GET', '/caf%C3%A9/a%20b')
                 is_ok(body, b"GET /caf%C3%A9/a%20b {} b''", 'path with UTF-8')
+
+                status, headers, body = server.request('GET', '/raw/a%2Fb%2Cc?d=e')
+                is_ok(body, b'/raw/a%2Fb%2Cc', 'raw path')
             except Exception:
                 diag(server.output())
                 raise

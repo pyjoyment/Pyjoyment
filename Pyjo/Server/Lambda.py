@@ -244,6 +244,9 @@ class Pyjo_Server_Lambda(Pyjo.Server.object):
         tx = self.build_tx()
         self._remote_address(tx, request.remote_address)
         req = tx.req.parse(env)
+
+        # The path as it was sent, which only the format 2.0 has
+        req._target = request.path if request.v2 else None  # pyright: ignore[reportPrivateUsage]
         if request.body:
             req.parse(request.body)
 

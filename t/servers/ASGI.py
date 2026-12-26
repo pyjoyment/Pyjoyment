@@ -54,6 +54,12 @@ def request(asgi, tx):
         tx.res.code = 101
         return tx.resume()
 
+    # Path as it was sent
+    if path.startswith('/raw/'):
+        tx.res.code = 200
+        tx.res.body = str(tx.req.raw_path).encode()
+        return tx.resume()
+
     # Response given later
     if path == '/later':
 
@@ -152,6 +158,9 @@ with tempfile.TemporaryDirectory() as dir:
                 status, headers, body = server.request('HEAD', '/foo')
                 is_ok(status, 200, 'HEAD request')
                 is_ok(body, b'', 'no content')
+
+                status, headers, body = server.request('GET', '/raw/a%2Fb%2Cc?d=e')
+                is_ok(body, b'/raw/a%2Fb%2Cc', 'raw path')
 
                 with server.websocket('/ws') as ws:
                     ws.send('hi')

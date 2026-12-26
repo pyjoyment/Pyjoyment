@@ -396,4 +396,24 @@ with subtest('Dot segments'):
     is_ok(status, 400, 'right status')
     like_ok(msg.decode(), re.compile(r'^Status: 400 Bad Request', re.M), 'right response')
 
+with subtest('Raw path'):
+    raw = []
+
+    @app.hook('before_dispatch')
+    def raw_path(c):
+        raw.append((c.req.raw_path, c.req.url.path.to_str()))
+
+    with local(
+        {
+            'PATH_INFO': '/a/b',
+            'REQUEST_METHOD': 'GET',
+            'REQUEST_URI': '/a%2Fb?c=d',
+            'SCRIPT_NAME': '/',
+            'HTTP_HOST': 'localhost:8080',
+            'SERVER_PROTOCOL': 'HTTP/1.0',
+        }
+    ):
+        Pyjoyment.Command.cgi.new(app=app).run()
+    is_deeply_ok(raw, [('/a%2Fb', 'a/b')], 'right raw path')
+
 done_testing()

@@ -179,12 +179,14 @@ with subtest('Path with escaped and non-ASCII characters'):
     def path(tx):
         got['path'] = tx.req.url.path
         got['parts'] = list(tx.req.url.path.parts)
+        got['raw'] = tx.req.raw_path
         hello(tx)
 
     app = server(path)
     ASGIClient.run(app, *ASGIClient.http('GET', '/café/a/b', raw_path=b'/caf%C3%A9/a%2Fb'))
     is_ok(got['path'], '/caf%C3%A9/a/b', 'right path')
     is_deeply_ok(got['parts'], ['café', 'a', 'b'], 'right parts')
+    is_ok(got['raw'], '/caf%C3%A9/a%2Fb', 'right raw path')
 
 with subtest('Path that is escaped twice'):
     got = {}
@@ -193,6 +195,7 @@ with subtest('Path that is escaped twice'):
     is_deeply_ok(got['parts'], ['%61dmin', '%2F'], 'unescaped once')
     ASGIClient.run(app, *ASGIClient.http('GET', '/café/%61dmin', raw_path=None))
     is_deeply_ok(got['parts'], ['café', '%61dmin'], 'not unescaped without a raw path')
+    is_ok(got['raw'], None, 'no raw path')
 
 with subtest('Dot segments'):
     got = {}

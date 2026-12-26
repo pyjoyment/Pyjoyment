@@ -213,6 +213,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         self._params: Pyjo.Parameters.object | None = None
         self._request_id = request_id
         self._start_buffer: bytes | None = None
+        self._target: str | None = None
         self._url = url
 
         # Not in Mojolicious: a request of urllib or http.server
@@ -242,6 +243,32 @@ class Pyjo_Message_Request(Pyjo.Message.object):
     @max_cookies.setter
     def max_cookies(self, value: int) -> None:
         self._max_cookies = value
+
+    # Not in Mojolicious: the path before it is normalized, as a signature of the request signs it
+    @property
+    def raw_path(self) -> str | None:
+        """::
+
+            path = req.raw_path
+
+        Path of a received request as it was sent, still percent-encoded and
+        without the query string, or ``None`` if it is not known, as for a request
+        that has not been received or a server that does not give it. It is the
+        whole path, also with the base path of an application that is mounted or
+        behind ``SCRIPT_NAME``. For ``CGI``, ``FastCGI`` and ``WSGI`` it comes from
+        ``REQUEST_URI`` or ``RAW_URI`` of the environment. ::
+
+            # Path that the client has signed, as with Signature Version 4 of AWS
+            path = req.raw_path or req.url.path.to_str()
+
+        Note that this path is not normalized, and the router and the static files
+        do not use it, so it is not safe for access checks, which need the path of
+        :attr:`url`.
+        """
+        target = self._target
+        if target is None and (target := self.env.get('REQUEST_URI') or self.env.get('RAW_URI')) is None:
+            return None
+        return re.sub(r'^[^:/?#]+:(?://[^/?#]*)?|[?#].*', '', str(target), flags=re.S)
 
     @property
     def request_id(self) -> str:
@@ -382,6 +409,7 @@ class Pyjo_Message_Request(Pyjo.Message.object):
         if self.method == 'CONNECT':
             url.host_port = target
             return True
+        self._target = target
         if re.match(r'[^:/?#]+:', target):
             url.parse(target).fragment = None
         else:

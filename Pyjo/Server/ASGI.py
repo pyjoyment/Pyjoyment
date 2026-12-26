@@ -223,6 +223,7 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
 
         tx = self._build(scope)
         req = tx.req.parse(env)
+        req._target = _target(scope)  # pyright: ignore[reportPrivateUsage]
         if body is not None:
             req.parse(body)
         else:
@@ -317,6 +318,7 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
         # Handshake
         tx = self._build(scope)
         tx.req.parse(_environ(scope))
+        tx.req._target = _target(scope)  # pyright: ignore[reportPrivateUsage]
 
         # Bad requests never reach the application
         if tx.req._bad:  # pyright: ignore[reportPrivateUsage]
@@ -529,6 +531,12 @@ def _environ(scope: Scope) -> dict[str, str]:
             env[key] = f'{env[key]}{"; " if key == "HTTP_COOKIE" else ", "}{value}' if key in env else value
 
     return env
+
+
+# The path as it was sent, for raw_path of the request, if the ASGI server has it
+def _target(scope: Scope) -> str | None:
+    raw: bytes | None = scope.get('raw_path')
+    return raw.decode('latin-1') if raw else None
 
 
 new = Pyjo_Server_ASGI.new

@@ -526,18 +526,20 @@ with subtest('Streaming runtime client'):
     is_ok(body['errorMessage'], 'Not started', 'message')
 
 with subtest('Normalized path'):
-    paths = []
+    paths, raw = [], []
     normalized = Pyjo.Server.Lambda.new(app=app)
     normalized.unsubscribe('request')
 
     @normalized.on('request')
     def request(server, tx):
         paths.append(list(tx.req.url.path.parts))
+        raw.append(tx.req.raw_path)
         tx.res.code = 200
         tx.resume()
 
     is_ok(normalized.run(http_api(path='/caf%C3%A9/a%2Fb/%2561'), None)['statusCode'], 200, 'right status')
     is_deeply_ok(paths, [['café', 'a', 'b', '%61']], 'unescaped once')
+    is_deeply_ok(raw, ['/caf%C3%A9/a%2Fb/%2561'], 'right raw path')
     is_ok(normalized.run(http_api(path='/foo%2F..%2Fbar'), None)['statusCode'], 400, 'right status')
     is_ok(len(paths), 1, 'request has not reached the application')
 

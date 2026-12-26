@@ -2864,6 +2864,30 @@ with subtest('Invalid characters in method'):
         req.url.parse('http://127.0.0.1/')
         throws_ok(req.to_bytes, re.compile(r'^Invalid characters in request method'), 'right error')
 
+# Not in Mojolicious: the path before it is normalized
+with subtest('Raw path'):
+    for target, raw, path in (
+        ('/o/docs%2Fb%2Cc%2dd.txt?a=%2F', '/o/docs%2Fb%2Cc%2dd.txt', '/o/docs/b,c-d.txt'),
+        ('//foo//bar/', '//foo//bar/', '//foo//bar/'),
+        ('/foo:bar://baz', '/foo:bar://baz', '/foo:bar://baz'),
+        ('http://example.com:8080/a%2Fb?c=/d', '/a%2Fb', '/a/b'),
+        ('http://example.com', '', ''),
+        ('/caf\xe9', '/caf\xe9', '/caf%C3%A9'),
+        ('/foo%2F..%2Fbar', '/foo%2F..%2Fbar', None),
+    ):
+        req = Pyjo.Message.Request.new().parse(f'GET {target} HTTP/1.1\x0d\x0a\x0d\x0a'.encode('latin-1'))
+        is_ok(req.raw_path, raw, 'right raw path')
+        if path is None:
+            is_ok(req.error['message'], 'Bad request path', 'right error')
+        else:
+            is_ok(req.url.path.to_str(), path, 'right path')
+
+    req = Pyjo.Message.Request.new().parse(b'CONNECT example.com:443 HTTP/1.1\x0d\x0a\x0d\x0a')
+    is_ok(req.raw_path, None, 'no path of a tunnel')
+    req = Pyjo.Message.Request.new(url=Pyjo.URL.new('http://127.0.0.1/a%2Fb'))
+    is_ok(req.raw_path, None, 'not a received request')
+    is_ok(req.url.path.to_str(), '/a%2Fb', 'right path')
+
 with subtest('Abstract methods'):
     throws_ok(
         lambda: Pyjo.Message.new().cookies(), re.compile(r'Method "cookies" not implemented by subclass'), 'right error'
