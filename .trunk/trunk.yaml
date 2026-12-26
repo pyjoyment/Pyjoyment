@@ -178,7 +178,7 @@ lint:
         - biome
       paths:
         - .trunk/trunk.yaml
-    # Libraries and stylesheets that Pyjoyment bundles as they are, from
+    # Libraries, stylesheets and a script that Pyjoyment bundles as they are, from
     # their own projects or from Mojolicious, so that a newer version replaces
     # them without a diff of formatting, and the lock of npm, which npm writes
     - linters:
@@ -188,6 +188,7 @@ lint:
         - Pyjoyment/resources/public/pyjo/bootstrap/**
         - Pyjoyment/resources/public/pyjo/highlight.js/**
         - Pyjoyment/resources/public/pyjo/pyjo.css
+        - Pyjoyment/resources/public/pyjo/pyjo.js
     # Configuration files of the tests, which are templates of Pyjo.Template
     # before they are JSON, TOML or YAML, as those of Mojolicious
     - linters:

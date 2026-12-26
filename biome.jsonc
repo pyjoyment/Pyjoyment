@@ -3,7 +3,7 @@
   "files": {
     "includes": [
       "**",
-      // Libraries and stylesheets that Pyjoyment bundles as they are, from
+      // Libraries, stylesheets and a script that Pyjoyment bundles as they are, from
       // their own projects or from Mojolicious, so that a newer version
       // replaces them without a diff of formatting, and the lock of npm, which
       // npm writes
@@ -11,6 +11,7 @@
       "!**/Pyjoyment/resources/public/pyjo/bootstrap",
       "!**/Pyjoyment/resources/public/pyjo/highlight.js",
       "!**/Pyjoyment/resources/public/pyjo/pyjo.css",
+      "!**/Pyjoyment/resources/public/pyjo/pyjo.js",
       // The sources of the images, which rsvg-convert renders, drawn rather than
       // written
       "!**/*.svg",

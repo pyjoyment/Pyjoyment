@@ -197,8 +197,16 @@ with subtest('Nonce'):
         other.app.mode = mode
         other.get_ok('/missing').status_is(404).header_is('Cache-Control', 'private')
         nonce_of(other)
-        other.get_ok('/dies').status_is(500).header_is('Cache-Control', 'private')
-        nonce_of(other)
+        other.get_ok('/dies').status_is(500)
+
+        # The page of an exception in development has only files
+        if mode == 'development':
+            other.header_unlike('Content-Security-Policy', r'nonce').element_exists_not(
+                'script:not([src]), style, [style]'
+            )
+        else:
+            other.header_is('Cache-Control', 'private')
+            nonce_of(other)
     other.app.mode = 'development'
 
     # The policy of the report-only header gets the nonce too
