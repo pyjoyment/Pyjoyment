@@ -314,7 +314,7 @@ Since auto-detection depends on a path you might have to supply a
 
 .. code-block:: python
 
-    c.render(inline="<%= args[0].param('foo') %>", handler='epl')
+    c.render(inline="<%== args[0].param('foo') %>", handler='epl')
 
 Rendering text
 ~~~~~~~~~~~~~~
@@ -326,6 +326,13 @@ content will be automatically encoded with
 .. code-block:: python
 
     c.render(text='I ♥ Pyjoyment!')
+
+The content is not escaped and will be served as HTML by default, for plain
+text you can change the ``format``.
+
+.. code-block:: python
+
+    c.render(text=c.param('msg'), format='txt')
 
 Rendering data
 ~~~~~~~~~~~~~~
@@ -1413,5 +1420,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Rendering
-<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Guides/Rendering.pod>`_
-of Mojolicious 9.55.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Guides/Rendering.pod>`_
+of Mojolicious 9.56.

@@ -77,10 +77,10 @@ A reverse proxy architecture is a deployment technique used in many
 production environments, where a *reverse proxy* server is put in front of
 your application to act as the endpoint accessible by external clients. It
 can provide a lot of benefits, like terminating SSL connections from the
-outside, limiting the number of concurrent open sockets towards the
-Pyjoyment application (or even using Unix sockets), balancing load across
-multiple instances, or supporting several applications through the same
-IP/port.
+outside, buffering requests from slow clients, limiting the number of
+concurrent open sockets towards the Pyjoyment application (or even using
+Unix sockets), balancing load across multiple instances, or supporting
+several applications through the same IP/port.
 
 .. mermaid::
 
@@ -477,16 +477,15 @@ very simple one will do for now.
     COPY . .
     RUN uv sync --no-dev
     EXPOSE 3000
-    CMD [".venv/bin/python", "myapp.py", "prefork"]
+    CMD [".venv/bin/python", "myapp.py", "prefork", "-m", "production"]
 
 It uses the `Python container <https://hub.docker.com/_/python>`_ from Docker
 Hub, copies all the contents of your application directory into the
 container, installs the dependencies with `uv <https://docs.astral.sh/uv/>`_,
 and then starts the application on port ``3000`` with the pre-forking web
 server. With :mod:`Pyjoyment.Command.Author.generate.dockerfile` there is also
-a helper command to generate a ``Dockerfile`` for you, with a smaller image,
-the operating mode ``production`` and a server that stops gracefully in the
-time a container gets.
+a helper command to generate a ``Dockerfile`` for you, with a smaller image
+and a server that stops gracefully in the time a container gets.
 
 .. code-block:: console
 
@@ -1111,7 +1110,7 @@ available that works with all built-in web servers.
 
 .. code-block:: console
 
-    $ ./myapp.py prefork -P /tmp/first.pid -l 'http://*:8080?reuse=1'
+    $ ./myapp.py prefork -m production -P /tmp/first.pid -l 'http://*:8080?reuse=1'
     Web application available at http://127.0.0.1:8080
 
 All you have to do, is to start a second web server listening to the same
@@ -1119,7 +1118,7 @@ port, and stop the first web server gracefully afterwards.
 
 .. code-block:: console
 
-    $ ./myapp.py prefork -P /tmp/second.pid -l 'http://*:8080?reuse=1'
+    $ ./myapp.py prefork -m production -P /tmp/second.pid -l 'http://*:8080?reuse=1'
     Web application available at http://127.0.0.1:8080
     $ kill -s TERM $(cat /tmp/first.pid)
 
@@ -1202,6 +1201,7 @@ features, such as WebSockets, are not available.
 
 .. code-block:: apache
 
+    SetEnv PYJO_MODE production
     ScriptAlias / /home/sri/myapp/myapp.py/
 
 Envoy
@@ -1472,6 +1472,7 @@ needs no command.
 
     <VirtualHost *:80>
       ServerName localhost
+      FcgidInitialEnv PYJO_MODE production
       ScriptAlias / /home/sri/myapp/myapp.py/
       <Directory /home/sri/myapp>
         SetHandler fcgid-script
@@ -1507,6 +1508,14 @@ HTTP/3 with ``--quic-bind``, which needs Hypercorn with its extra ``h3``.
     $ PYJO_ASGI=1 hypercorn --certfile cert.pem --keyfile key.pem --bind 0.0.0.0:443 myapp:application
     $ PYJO_ASGI=1 hypercorn --certfile cert.pem --keyfile key.pem --bind 0.0.0.0:443 \
         --quic-bind 0.0.0.0:443 myapp:application
+
+The operating mode of your application is set with the ``PYJO_MODE``
+environment variable, which defaults to ``development``, whose error pages
+show the internals of the application.
+
+.. code-block:: console
+
+    $ PYJO_MODE=production PYJO_WSGI=1 gunicorn myapp:application
 
 The ``PYJO_REVERSE_PROXY`` environment variable can be used to enable proxy
 support, this allows :mod:`Pyjoyment` to automatically pick up the
@@ -3522,5 +3531,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Cookbook
-<https://github.com/mojolicious/mojo/blob/v9.53/lib/Mojolicious/Guides/Cookbook.pod>`_
-of Mojolicious 9.53.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Guides/Cookbook.pod>`_
+of Mojolicious 9.56.

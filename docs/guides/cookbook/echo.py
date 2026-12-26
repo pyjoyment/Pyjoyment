@@ -11,7 +11,7 @@ __DATA__
 
       // Incoming messages
       ws.onmessage = function (event) {
-        document.body.innerHTML += event.data + '<br/>';
+        document.body.append(event.data, document.createElement('br'));
       };
 
       // Outgoing messages

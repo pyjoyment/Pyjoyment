@@ -9,7 +9,7 @@ __DATA__
     <script>
       const ws = new WebSocket('<%= url_for('echo').to_abs() %>');
       ws.onmessage = function (event) {
-        document.body.innerHTML += JSON.parse(event.data).msg;
+        document.body.append(JSON.parse(event.data).msg);
       };
       ws.onopen = function (event) {
         ws.send(JSON.stringify({msg: 'I ♥ Pyjoyment!'}));
