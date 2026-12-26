@@ -332,8 +332,8 @@ class Pyjo_URL(Pyjo.Base.object, Pyjo.String.Mixin.object):
         if isinstance(url, bytes):
             url = url.decode('latin-1')
 
-        # Official regex from RFC 3986
-        m = re.match(r'^(([^:/?#]+):)?(//([^/?#]*))?([^?#]*)(\?([^#]*))?(#(.*))?', url)
+        # Official regex from RFC 3986 (but the authority also ends at a backslash, like in browsers)
+        m = re.match(r'^(([^:/?#]+):)?(//([^/\\?#]*))?([^?#]*)(\?([^#]*))?(#(.*))?', url)
         assert m is not None
         if m[2] is not None:
             self.scheme = m[2]
