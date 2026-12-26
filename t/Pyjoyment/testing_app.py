@@ -74,20 +74,10 @@ with subtest('Foo.bar in testing mode (missing action)'):
     t.get_ok('/foo/baz').status_is(500).header_is('Server', 'Pyjoyment (Python)').content_like(r'Testing')
 
 with subtest('Path traversal in testing mode'):
-    (
-        t.get_ok('/../../Pyjoyment/secret.txt')
-        .status_is(404)
-        .header_is('Server', 'Pyjoyment (Python)')
-        .content_like(r'Testing not found')
-    )
+    t.get_ok('/../../Pyjoyment/secret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 with subtest('Path traversal in testing mode (goes back and forth one directory)'):
-    (
-        t.get_ok('/another/../../../Pyjoyment/secret.txt')
-        .status_is(404)
-        .header_is('Server', 'Pyjoyment (Python)')
-        .content_like(r'Testing not found')
-    )
+    t.get_ok('/another/../../../Pyjoyment/secret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 with subtest('Path traversal in testing mode (triple dot)'):
     (
@@ -112,6 +102,12 @@ with subtest('Path traversal in testing mode (escaped backslashes)'):
         .header_is('Server', 'Pyjoyment (Python)')
         .content_like(r'Testing not found')
     )
+
+with subtest('Path traversal in testing mode (escaped slashes)'):
+    t.get_ok('/assets%2F..%2F..%2Fsecret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
+
+with subtest('Path traversal in testing mode (mixed slashes)'):
+    t.get_ok('/assets/..%2F..%2Fsecret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 with subtest('Backslashes in query or fragment parts in testing mode'):
     t.get_ok('/hello.txt?one=\\1#two=\\2').status_is(200).content_like(r'Hello Mojo from a static file!')

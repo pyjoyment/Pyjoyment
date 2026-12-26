@@ -2790,7 +2790,30 @@ with subtest('Parse lots of special characters in URL'):
     ok(req.is_finished, 'request is finished')
     is_ok(req.method, 'GET', 'right method')
     is_ok(req.version, '1.1', 'right version')
-    is_ok(req.url, "/09azAZ!$%&'()*+,-./:;=?@%5B%5C%5D%5E_%60%7B%7C%7D~%C3%83%C2%9F", 'right URL')
+    is_ok(req.url, "/09azAZ!$%25&'()*+,-./:;=?@%5B%5C%5D%5E_%60%7B%7C%7D~%C3%83%C2%9F", 'right URL')
+
+with subtest('Normalize path'):
+    with subtest('Escaped characters'):
+        for target in ('/foo%2Fbar', '/foo%2fbar', '/%66oo/bar', 'http://example.com/foo%2Fbar'):
+            req = Pyjo.Message.Request.new()
+            req.parse(f'GET {target}?a=%2F HTTP/1.1\x0d\x0aHost: example.com\x0d\x0a\x0d\x0a'.encode())
+            is_ok(req.url.path, '/foo/bar', 'right path')
+            is_ok(req.url.to_abs(), 'http://example.com/foo/bar?a=%2F', 'right absolute URL')
+
+        req = Pyjo.Message.Request.new()
+        req.parse(b'GET /foo/%2F/b%C3%A4r/b\xc3\xa4z%252F HTTP/1.1\x0d\x0aHost: example.com\x0d\x0a\x0d\x0a')
+        is_ok(req.url.path, '/foo///b%C3%A4r/b%C3%A4z%252F', 'right path')
+        is_deeply_ok(req.url.path.parts, ['foo', '', '', 'bär', 'bäz%2F'], 'right structure')
+
+    with subtest('Dot segments'):
+        for target in ('/foo/../bar', '/foo/.', '/foo%2F..%2Fbar', '/foo/%2e%2E/bar', 'http://example.com/foo/../bar'):
+            req = Pyjo.Message.Request.new()
+            req.parse(f'GET {target} HTTP/1.1\x0d\x0aHost: example.com\x0d\x0a\x0d\x0a'.encode())
+            is_ok(req.error['message'], 'Bad request path', 'right error')
+
+        req = Pyjo.Message.Request.new()
+        req.parse(b'GET /.../..foo?a=/../ HTTP/1.1\x0d\x0aHost: example.com\x0d\x0a\x0d\x0a')
+        ok(not req.error, 'no error')
 
 with subtest('Headers from a request with different content'):
     headers = {'Content-Length': '100', 'Transfer-Encoding': 'chunked'}

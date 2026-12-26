@@ -160,7 +160,7 @@ import Pyjo.Server
 import Pyjo.Transaction
 
 from Pyjo.Server.WSGI import _IO, _aborted  # pyright: ignore[reportPrivateUsage]
-from Pyjo.Util import b64_encode, die, extract_usage, getopt, url_escape
+from Pyjo.Util import b64_encode, die, extract_usage, getopt, url_unescape
 
 import base64
 import http.client
@@ -255,7 +255,12 @@ class Pyjo_Server_Lambda(Pyjo.Server.object):
 
         tx.on('resume', resume)
         tx.on('abort', resume)
-        tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
+        # Bad requests never reach the application
+        if req._bad:  # pyright: ignore[reportPrivateUsage]
+            tx.res.code = 400
+            tx.resume()
+        else:
+            tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         while not resumed:
             Pyjo.IOLoop.one_tick()
 
@@ -419,11 +424,10 @@ class _Request:
         self.base = path[: -len(self.path)] or None if path != self.path and path.endswith(self.path) else None
 
     def environ(self) -> dict[str, Any]:
-        # The CGI environment that Pyjo.Message.Request parses, with a path whose bytes beyond ASCII are
-        # percent-encoded, as the path is escaped
+        # The CGI environment that Pyjo.Message.Request parses, with the path unescaped, as bytes in the characters 0-255
         env: dict[str, Any] = {
             'REQUEST_METHOD': self.method,
-            'PATH_INFO': url_escape(self.path.encode(), rb'\x80-\xff').decode('ascii'),
+            'PATH_INFO': url_unescape(self.path.encode()).decode('latin-1'),
             'QUERY_STRING': self.query,
             'SERVER_PROTOCOL': self.protocol or 'HTTP/1.1',
         }

@@ -131,7 +131,7 @@ import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
 import Pyjo.Transaction.WebSocket
 
-from Pyjo.Util import url_escape
+from Pyjo.Util import url_unescape
 from Pyjo.WebSocket import (
     WS_BINARY,
     WS_CLOSE,
@@ -234,7 +234,12 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
         resumed = _Resumed(tx)
         tx.on('abort', resumed.resume)
         try:
-            tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
+            # Bad requests never reach the application
+            if req._bad:  # pyright: ignore[reportPrivateUsage]
+                tx.res.code = 400
+                tx.resume()
+            else:
+                tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
             await resumed.wait()
             _check(tx)
 
@@ -312,6 +317,13 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
         # Handshake
         tx = self._build(scope)
         tx.req.parse(_environ(scope))
+
+        # Bad requests never reach the application
+        if tx.req._bad:  # pyright: ignore[reportPrivateUsage]
+            tx.closed()
+            await send({'type': 'websocket.close', 'code': 1008})
+            return
+
         if not tx.req.is_handshake:
             tx.req.headers.upgrade = 'websocket'
         ws = Pyjo.Transaction.WebSocket.new(handshake=tx)
@@ -489,12 +501,13 @@ async def _body(receive: Receive):
 
 # The CGI environment of a connection scope
 def _environ(scope: Scope) -> dict[str, str]:
-    # The raw path is bytes, which a path of Pyjoyment takes as characters, so the bytes beyond ASCII are percent-encoded,
-    # as the path is escaped
-    raw = scope.get('raw_path')
-    path = url_escape(raw.split(b'?', 1)[0], rb'\x80-\xff').decode('ascii') if raw else scope.get('path', '')
+    # The path unescaped, as bytes in the characters 0-255, from the raw one, or from the characters of an ASGI server that
+    # has no raw path
+    raw: bytes | None = scope.get('raw_path')
+    chars: str = scope.get('path', '')
+    path = url_unescape(raw.split(b'?', 1)[0]) if raw else chars.encode('utf-8', 'surrogateescape')
     env = {
-        'PATH_INFO': path,
+        'PATH_INFO': path.decode('latin-1'),
         'QUERY_STRING': scope.get('query_string', b'').decode('latin-1'),
         'REQUEST_METHOD': scope.get('method', 'GET'),
         'SCRIPT_NAME': scope.get('root_path', ''),

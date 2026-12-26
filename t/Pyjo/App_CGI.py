@@ -274,7 +274,7 @@ with subtest('Directory of the programs'):
         t.get_ok('/cgi-bin/missing.cgi').status_is(404)
         t.get_ok('/cgi-bin/').status_is(404)
         t.get_ok('/cgi-bin/sub').status_is(404)
-        t.get_ok('/cgi-bin/%2E%2E/secret.cgi').status_is(404)
+        t.get_ok('/cgi-bin/%2E%2E/secret.cgi').status_is(400)
         if links:
             t.get_ok('/cgi-bin/link.cgi').status_is(404)
 

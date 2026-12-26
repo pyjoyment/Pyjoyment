@@ -207,7 +207,12 @@ class Pyjo_Server_WSGI(Pyjo.Server.object):
 
         tx.once('resume', resume)
         tx.on('abort', resume)
-        tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
+        # Bad requests never reach the application
+        if req._bad:  # pyright: ignore[reportPrivateUsage]
+            tx.res.code = 400
+            tx.resume()
+        else:
+            tx._in_context(self.emit, 'request', tx)  # pyright: ignore[reportPrivateUsage]
         return tx, resumed
 
     def _response(
@@ -349,11 +354,10 @@ class _Unchunk:
 def _environ(environ: WSGIEnvironment) -> dict[str, Any]:
     env = dict(environ)
 
-    # A path is bytes as the characters 0-255, which a path of Pyjoyment takes as characters, so the bytes beyond ASCII
-    # are percent-encoded, as the path is escaped
-    for key in ('PATH_INFO', 'SCRIPT_NAME'):
-        if key in env:
-            env[key] = url_escape(env[key].encode('latin-1'), rb'\x80-\xff').decode('ascii')
+    # The base path is bytes as the characters 0-255, which a path of Pyjoyment takes as characters, so the bytes beyond
+    # ASCII are percent-encoded, as the path is escaped, where PATH_INFO is escaped once the request is parsed
+    if 'SCRIPT_NAME' in env:
+        env['SCRIPT_NAME'] = url_escape(env['SCRIPT_NAME'].encode('latin-1'), rb'\x80-\xff').decode('ascii')
 
     # The server removes the chunked framing of a request
     env.pop('HTTP_TRANSFER_ENCODING', None)

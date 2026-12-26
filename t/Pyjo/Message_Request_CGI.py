@@ -584,6 +584,22 @@ with subtest('Parse PSGI like environment (SCRIPT_NAME prefix already removed)')
     is_ok(req.url.path, 'appadmin', 'right path')
     is_ok(req.url.to_abs().to_str(), 'http://localhost:8080/app/appadmin', 'right absolute URL')
 
+    for uri in ('//app/app/admin', '/app//app/admin', '/x/../app/app/admin'):
+        req = Pyjo.Message.Request.new()
+        req.parse(
+            {
+                'PATH_INFO': '/app/admin',
+                'REQUEST_METHOD': 'GET',
+                'REQUEST_URI': uri,
+                'SCRIPT_NAME': '/app',
+                'HTTP_HOST': 'localhost:8080',
+                'SERVER_PROTOCOL': 'HTTP/1.1',
+            }
+        )
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.url.path, 'app/admin', 'right path')
+        is_ok(req.url.to_abs().to_str(), 'http://localhost:8080/app/app/admin', 'right absolute URL')
+
 with subtest('Parse CGI environment (SCRIPT_NAME prefix without segment boundary)'):
     req = Pyjo.Message.Request.new()
     req.parse(
@@ -598,6 +614,30 @@ with subtest('Parse CGI environment (SCRIPT_NAME prefix without segment boundary
     ok(req.is_finished, 'request is finished')
     is_ok(req.url.path, 'appadmin', 'right path')
     is_ok(req.url.to_abs().to_str(), 'http://localhost:8080/app/appadmin', 'right absolute URL')
+
+with subtest('Parse CGI environment (decoded PATH_INFO)'):
+    for name in ('', '/app'):
+        req = Pyjo.Message.Request.new()
+        req.parse(
+            {
+                'PATH_INFO': '/b\xc3\xa4r/%61dmin/foo%2Fbar',
+                'REQUEST_METHOD': 'GET',
+                'SCRIPT_NAME': name,
+                'HTTP_HOST': 'localhost:8080',
+                'SERVER_PROTOCOL': 'HTTP/1.1',
+            }
+        )
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.url.path.to_route(), '/bär/%61dmin/foo%2Fbar', 'right route')
+        is_ok(
+            req.url.to_abs().to_str(),
+            f'http://localhost:8080{name}/b%C3%A4r/%2561dmin/foo%252Fbar',
+            'right absolute URL',
+        )
+
+    # Not in Mojolicious: characters beyond 255, which are no bytes
+    req = Pyjo.Message.Request.new().parse({'PATH_INFO': '/♥/%61', 'REQUEST_METHOD': 'GET'})
+    is_ok(req.url.path.to_route(), '/♥/%61', 'right route')
 
 with subtest('Parse IIS 7.5 like CGI environment (HTTPS=off)'):
     req = Pyjo.Message.Request.new()

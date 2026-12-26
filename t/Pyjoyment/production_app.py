@@ -155,12 +155,7 @@ with subtest('Foo.bar in production mode (missing action)'):
     )
 
 with subtest('Path traversal in production mode'):
-    (
-        t.get_ok('/../../Pyjoyment/secret.txt')
-        .status_is(404)
-        .header_is('Server', 'Pyjoyment (Python)')
-        .content_like(r'Page Not Found')
-    )
+    t.get_ok('/../../Pyjoyment/secret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 with subtest('Path traversal in production mode (triple dot)'):
     (
@@ -185,6 +180,12 @@ with subtest('Path traversal in production mode (escaped backslashes)'):
         .header_is('Server', 'Pyjoyment (Python)')
         .content_like(r'Page Not Found')
     )
+
+with subtest('Path traversal in production mode (escaped slashes)'):
+    t.get_ok('/assets%2F..%2F..%2Fsecret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
+
+with subtest('Path traversal in production mode (mixed slashes)'):
+    t.get_ok('/assets/..%2F..%2Fsecret.txt').status_is(400).header_is('Server', 'Pyjoyment (Python)')
 
 with subtest('Backslashes in query or fragment parts in production mode'):
     t.get_ok('/hello.txt?one=\\1#two=\\2').status_is(200).content_like(r'Hello Mojo from a static file!')
