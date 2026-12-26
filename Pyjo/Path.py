@@ -96,8 +96,7 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
 
             part = path[0]
 
-        Alias for :attr:`parts`. Note that this will normalize the path and that
-        ``%2F`` will be treated as ``/`` for security reasons. ::
+        Alias for :attr:`parts`. Note that this will normalize the path. ::
 
             print(path[0])
         """
@@ -108,8 +107,7 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
 
             parts = list(path)
 
-        Alias for :attr:`parts`. Note that this will normalize the path and that
-        ``%2F`` will be treated as ``/`` for security reasons. ::
+        Alias for :attr:`parts`. Note that this will normalize the path. ::
 
             for part in path:
                 print(part)
@@ -121,8 +119,7 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
 
             size = len(path)
 
-        Alias for :attr:`parts`. Note that this will normalize the path and that
-        ``%2F`` will be treated as ``/`` for security reasons.
+        Alias for :attr:`parts`. Note that this will normalize the path.
         """
         return len(self.parts)
 
@@ -151,6 +148,9 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
 
             # "/foo/bar"
             Pyjo.Path.new('/foo/.../bar').canonicalize()
+
+            # "/foo/..%2Fbar"
+            Pyjo.Path.new('/foo/..%2Fbar').canonicalize()
         """
         parts = self.parts
         new: list[str] = []
@@ -210,8 +210,7 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
             boolean = path.leading_slash
             path.leading_slash = boolean
 
-        Path has a leading slash. Note that this method will normalize the path and
-        that ``%2F`` will be treated as ``/`` for security reasons. ::
+        Path has a leading slash. Note that this method will normalize the path. ::
 
             # "/foo/bar"
             Pyjo.Path.new('foo/bar').set(leading_slash=True)
@@ -234,8 +233,7 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
             path = path.merge('foo/bar')
             path = path.merge(Pyjo.Path.new())
 
-        Merge paths. Note that this method will normalize both paths if necessary and
-        that ``%2F`` will be treated as ``/`` for security reasons. ::
+        Merge paths. Note that this method will normalize both paths if necessary. ::
 
             # "/baz/yada"
             Pyjo.Path.new('/foo/bar').merge('/baz/yada')
@@ -279,11 +277,13 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
             parts = path.parts
             path.parts = ['foo', 'bar', 'baz']
 
-        The path parts. Note that this method will normalize the path and that
-        ``%2F`` will be treated as ``/`` for security reasons. ::
+        The path parts. Note that this method will normalize the path. ::
 
             # Part with slash
             path.parts.append('foo/bar')
+
+            # "foo/bar"
+            Pyjo.Path.new('/foo%2Fbar/baz').parts[0]
         """
         return self._parse()
 
@@ -373,8 +373,7 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
             boolean = path.trailing_slash
             path.trailing_slash = boolean
 
-        Path has a trailing slash. Note that this method will normalize the path and
-        that ``%2F`` will be treated as ``/`` for security reasons. ::
+        Path has a trailing slash. Note that this method will normalize the path. ::
 
             # "/foo/bar/"
             Pyjo.Path.new('/foo/bar').set(trailing_slash=True)
@@ -402,14 +401,30 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
 
     def _parse(self) -> list[str]:
         if self._parts is None:
-            path = self._decode(url_unescape(self._path or ''))
+            path = self._path if self._path is not None else ''
             self._path = None
 
-            self._leading_slash = path.startswith('/')
-            path = path.removeprefix('/')
-            self._trailing_slash = path.endswith('/')
-            path = path.removesuffix('/')
-            self._parts = path.split('/') if path else []
+            # Split before decoding, since "%2F" is not a path separator
+            if isinstance(path, bytes):
+                self._leading_slash = path.startswith(b'/')
+                path = path.removeprefix(b'/')
+                self._trailing_slash = path.endswith(b'/')
+                path = path.removesuffix(b'/')
+                bparts = path.split(b'/') if path else []
+                if re.search(rb'[%\x80-\xff]', path):
+                    self._parts = [self._decode(url_unescape(p)) for p in bparts]
+                else:
+                    self._parts = [p.decode('latin-1') for p in bparts]
+            else:
+                self._leading_slash = path.startswith('/')
+                path = path.removeprefix('/')
+                self._trailing_slash = path.endswith('/')
+                path = path.removesuffix('/')
+                sparts = path.split('/') if path else []
+                if re.search(r'[%\x80-\xff]', path):
+                    self._parts = [self._decode(url_unescape(p)) for p in sparts]
+                else:
+                    self._parts = list(sparts)
 
         return self._parts
 

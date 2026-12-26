@@ -661,7 +661,7 @@ with subtest('Heavily escaped path and empty fragment'):
     is_ok(url.fragment, '', 'right fragment')
     is_ok(str(url), 'http://example.com/mojo%2Fg%2B%2B-4%2E2_4%2E2%2E3-2ubuntu7_i386%2Edeb#', 'right format')
     url.path.canonicalize()
-    is_ok(str(url), 'http://example.com/mojo/g++-4.2_4.2.3-2ubuntu7_i386.deb#', 'right format')
+    is_ok(str(url), 'http://example.com/mojo%2Fg++-4.2_4.2.3-2ubuntu7_i386.deb#', 'right format')
 
 with subtest('"%" in path'):
     url = Pyjo.URL.new('http://mojolicious.org/100%_fun')

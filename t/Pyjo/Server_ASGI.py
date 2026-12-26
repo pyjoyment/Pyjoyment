@@ -183,8 +183,8 @@ with subtest('Path with escaped and non-ASCII characters'):
 
     app = server(path)
     ASGIClient.run(app, *ASGIClient.http('GET', '/café/a/b', raw_path=b'/caf%C3%A9/a%2Fb'))
-    is_ok(got['path'], '/caf%C3%A9/a/b', 'right path')
-    is_deeply_ok(got['parts'], ['café', 'a', 'b'], 'right parts')
+    is_ok(got['path'], '/caf%C3%A9/a%2Fb', 'right path')
+    is_deeply_ok(got['parts'], ['café', 'a/b'], 'right parts')
 
 with subtest('Repeated headers'):
     got = {}
