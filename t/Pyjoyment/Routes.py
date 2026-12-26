@@ -624,7 +624,7 @@ with subtest('Special characters'):
     m = Pyjoyment.Routes.Match.new(root=r)
     m.find(c, method='GET', path='/wildcards/1/%foo%bar%')
     is_deeply_ok(m.stack, [{'testcase': 'wild', 'action': 'card', 'wildcard': '%foo%bar%'}], 'right structure')
-    is_ok(m.path_for()['path'], '/wildcards/1/%foo%bar%', 'right path')
+    is_ok(m.path_for()['path'], '/wildcards/1/%25foo%25bar%25', 'right path')
 
 with subtest('Format'):
     c = Pyjoyment.Controller.new()
