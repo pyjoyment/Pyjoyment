@@ -31,8 +31,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Date <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Date.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Date <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Date.pm>`_
+of Mojolicious 9.56.
 
 Classes
 -------
@@ -52,8 +52,8 @@ from typing import Self
 
 RFC3339_RE = re.compile(
     r"""
-  ^(\d+)-(\d+)-(\d+)\D+(\d+):(\d+):(\d+(?:\.\d+)?)   # Date and time
-  (?:Z|([+-])(\d+):(\d+))?$                          # Offset
+  ^(\d{1,4})-(\d+)-(\d+)\D+(\d+):(\d+):(\d+(?:\.\d+)?)   # Date and time
+  (?:Z|([+-])(\d+):(\d+))?$                               # Offset
 """,
     re.X | re.I,
 )
@@ -204,9 +204,7 @@ class Pyjo_Date(Pyjo.Base.object, Pyjo.String.Mixin.object):
         # RFC 822/1123 (Sun, 06 Nov 1994 08:49:37 GMT)
         # RFC 850/1036 (Sunday, 06-Nov-94 08:49:37 GMT)
         offset = 0
-        # Unlike Mojolicious before 9.56: the seconds are possessive, so a date without a trailing time zone, as
-        # "Sun, 06 Nov 1994 08:49:37", does not match with the seconds cut short and a digit taken for the zone
-        if m := re.search(r'^\w+\W+(\d+)\W+(\w+)\W+(\d+)\W+(\d+):(\d+):(\d++)\W*\w+$', date):
+        if m := re.search(r'^\w+\W+(\d+)\W+(\w+)\W+(\d{1,4})\W+(\d+):(\d+):(\d++)\W*\w+$', date):
             day, month, year, h, mi, s = m[1], MONTH_NUMBERS.get(m[2]), m[3], m[4], m[5], m[6]
 
         # RFC 3339 (1994-11-06T08:49:37Z)
@@ -216,7 +214,7 @@ class Pyjo_Date(Pyjo.Base.object, Pyjo.String.Mixin.object):
                 offset = ((int(m[8]) * 3600) + (int(m[9]) * 60)) * (-1 if m[7] == '+' else 1)
 
         # ANSI C asctime() (Sun Nov  6 08:49:37 1994)
-        elif m := re.search(r'^\w+\s+(\w+)\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d+)$', date):
+        elif m := re.search(r'^\w+\s+(\w+)\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d{1,4})$', date):
             month, day, h, mi, s, year = MONTH_NUMBERS.get(m[1]), m[2], m[3], m[4], m[5], m[6]
 
         # Invalid
