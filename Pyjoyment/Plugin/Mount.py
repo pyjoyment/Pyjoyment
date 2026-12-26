@@ -142,6 +142,9 @@ class Pyjoyment_Plugin_Mount(Pyjoyment.Plugin.object):
         embed: Any = _load(conf[key])
         if isinstance(embed, Pyjoyment.object):
             embed.secrets = app.secrets
+            # The mounted application uses the mode of the host, so it does not show the pages of the development mode in
+            # production, which reveal its configuration and secrets
+            embed.mode = app.mode
 
         # Not in Mojolicious: another application of Pyjo, as one of Pyjo.App.WSGI, gets the server that runs it before it
         # starts and after it stops, as the application that mounts it gets it
