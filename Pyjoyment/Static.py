@@ -273,21 +273,16 @@ class Pyjoyment_Static(Pyjo.Base.object):
         if method != 'GET' and method != 'HEAD':
             return None
 
-        # Canonical path
+        # Only canonical paths are served, so access checks can rely on the path they have seen
         stash = c.stash()
-        path = req.url.path
-        path = path.new(stash['path']) if stash.get('path') else path.clone()
-        if not (parts := path.canonicalize().parts):
-            return None
-
-        # Serve static file and prevent path traversal
-        canon_path = '/'.join(parts)
-        if re.search(r'^\.\./|\\', canon_path) or not self.serve(c, canon_path):
+        path = str(req.url.path.to_route() if stash.get('path') is None else stash['path'])
+        path = re.sub(r'^/|/$', '', path)
+        if re.search(r'(?:^|/)\.{0,3}(?:/|$)|\\', path) or not self.serve(c, path):
             return None
         stash['mojo.static'] = True
 
         # Development assets will be rebuilt a lot, do not let browsers cache them
-        if c.app.mode == 'development' and canon_path.startswith(self.asset_dir):
+        if c.app.mode == 'development' and path.startswith(self.asset_dir):
             c.res.headers.cache_control = 'no-cache'
 
         return bool(c.rendered())
