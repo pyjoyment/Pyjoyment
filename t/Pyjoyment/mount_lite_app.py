@@ -1,6 +1,7 @@
 import Pyjo.Test.Pyjo
 import Pyjoyment
 
+from Pyjo.File import tempdir
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, get, plugin
 
@@ -71,5 +72,27 @@ with subtest('Operating mode of the host'):
         embedded = Pyjoyment.new()
         host.plugin('Mount', {re.compile(r'/sub(?P<path>/.*)?'): embedded})
         is_ok(embedded.mode, mode, f'the mounted application uses the mode of the host ({mode})')
+
+    # An application of a script has it when it starts
+    script = (
+        tempdir()
+        .child('mode.py')
+        .spew(b"""
+import Pyjoyment
+
+
+class MyApp(Pyjoyment.object):
+    def startup(self):
+        mode = self.mode
+        self.routes.get('/').to(cb=lambda c: c.render(text=mode))
+
+
+MyApp.new().start()
+""")
+    )
+    host = Pyjoyment.new(mode='production')
+    host.log.level = 'fatal'
+    host.plugin('Mount', {'/sub': script.to_str()})
+    Pyjo.Test.Pyjo.new(host).get_ok('/sub').status_is(200).content_is('production')
 
 done_testing()
