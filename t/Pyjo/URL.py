@@ -741,4 +741,19 @@ with subtest('Resolve RFC 1808 examples'):
     url = Pyjo.URL.new('../../g')
     is_ok(str(url.to_abs(base)), 'http://a/g', 'right absolute version')
 
+with subtest('Backslash in authority'):
+    url = Pyjo.URL.new('http://example.com\\@mojolicious.org/foo')
+    is_ok(url.host, 'example.com', 'right host')
+    is_ok(url.userinfo, None, 'no userinfo')
+    is_ok(str(url), 'http://example.com/%5C@mojolicious.org/foo', 'right format')
+
+with subtest('Escaped slash'):
+    base = Pyjo.URL.new('http://example.com/foo%2Fbar/baz')
+    is_ok(
+        str(Pyjo.URL.new('..%2Fadmin').to_abs(base)),
+        'http://example.com/foo%2Fbar/..%2Fadmin',
+        'right absolute version',
+    )
+    is_ok(str(base.set(path='..%2Fadmin')), 'http://example.com/foo%2Fbar/..%2Fadmin', 'right format')
+
 done_testing()
