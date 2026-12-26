@@ -1267,6 +1267,19 @@ with subtest('While'):
 """)
     is_ok(output, '012', 'while')
 
+# Not in Mojolicious: tags without text between them are statements of their own, as the newline ends one in Python
+with subtest('Tags next to each other'):
+    output = Pyjo.Template.new().render(
+        '<% for i in [1, 2, 3] { %><% if i == 2 { %>two<% } else { %><%= i %><% } %><% } %>\n'
+        '<% x = 1 %><% y = 2 %><%= x + y %>\n'
+        '<% z = max( %><% 3, 4) %><%= z %>\n'
+        '<% for i in [1]: %><% if i: %>one<% end %><% end %>'
+    )
+    is_ok(output, '1two3\n3\n4\none\n', 'tags next to each other')
+
+    output = Pyjo.Template.new().render('<% x = 1 %><% raise Exception("dead") %>\n')
+    is_ok(output.line[0], 1, 'right line')
+
 # Not in Mojolicious: the braces of Python are not blocks
 with subtest('Braces of Python'):
     mt = Pyjo.Template.new()
