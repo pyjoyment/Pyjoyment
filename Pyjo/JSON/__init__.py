@@ -48,8 +48,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::JSON <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/JSON.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::JSON <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/JSON.pm>`_
+of Mojolicious 9.56.
 
 Functions
 ---------
@@ -95,7 +95,9 @@ _RE_LOW_SURROGATE = re.compile(r'\\u([Dd][C-Fc-f]..)')
 _RE_NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?')
 _RE_OBJECT_END = re.compile(r'[\x20\x09\x0a\x0d]*\}')
 _RE_QUOTE = re.compile(r'[\x20\x09\x0a\x0d]*"')
-_RE_STRING = re.compile(r'(?:[^\x00-\x1f\\"]+|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*')
+# Unlike Mojolicious: possessive, so that a long string takes no memory for its escaped characters, where Mojo matches it
+# in small pieces
+_RE_STRING = re.compile(r'(?:[^\x00-\x1f\\"]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+')
 _RE_UNESCAPE = re.compile(r'([^\\]*)\\(?:([^u])|u(.{4}))', re.S)
 _RE_WS = re.compile(r'[\x20\x09\x0a\x0d]*')
 

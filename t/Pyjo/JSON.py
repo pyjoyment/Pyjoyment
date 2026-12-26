@@ -14,6 +14,7 @@ from Pyjo.Test import *  # noqa: E402
 from Pyjo.Util import encode  # noqa: E402
 
 import re  # noqa: E402
+import sys  # noqa: E402
 
 
 class JSONTest(Pyjo.Base.object):
@@ -440,6 +441,28 @@ with subtest('Errors'):
     # Left out from Mojolicious: the two errors that name the file of the
     # caller, as croak adds it to the message and Python keeps it in the
     # traceback
+
+with subtest('Long strings'):
+    chars = 'a' * 1500 + '\\n' * 1500 + 'b\\u2665' * 1500
+    is_deeply_ok(decode_json(f'["{chars}"]'), ['a' * 1500 + '\n' * 1500 + 'b♥' * 1500], 'right structure')
+    throws_ok(
+        lambda: decode_json(f'["{chars}\\x"]'),
+        re.compile(
+            r'Malformed JSON: Unexpected character or invalid escape while parsing string at line 1, offset 15002'
+        ),
+        'right error',
+    )
+
+    # Not in Mojolicious: the memory for the escaped characters of a string, which PyPy has no tracemalloc to measure
+    if sys.implementation.name == 'cpython':
+        import tracemalloc
+
+        data = '["' + 'a\\n' * 100_000 + '"]'
+        tracemalloc.start()
+        Pyjo.JSON._RE_STRING.match(data, 2)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        ok(peak < 1_000_000, 'no memory for the escaped characters while the string is matched')
 
 with subtest('Maximum nesting level'):
     ok(decode_json('[' * 512 + ']' * 512), 'decode deeply nested array')
