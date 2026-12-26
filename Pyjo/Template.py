@@ -891,6 +891,9 @@ class _Compiler:
         # Code lines of the template that are not compiled yet, as lines with their numbers
         self.buffer: list[tuple[int, str]] = []
 
+        # The code of a tag that ended is in the buffer
+        self.tag_ended = False
+
         # An expression of several lines
         self.expr: list[tuple[int, str]] | None = None
         self.expr_op = ''
@@ -906,6 +909,7 @@ class _Compiler:
             op, value = (tree[i - 1] + [''])[:2]
             if op == 'line':
                 self.line += 1
+                self.tag_ended = False
                 if len(self.buffer):
                     self.buffer.append((self.line, ''))
                 if self.expr is not None:
@@ -924,6 +928,8 @@ class _Compiler:
             if op == 'text':
                 if value or newline:
                     self.flush()
+                else:
+                    self.tag_ended = True
                 self.text(value, newline)
 
             # Multi-line expression
@@ -1007,6 +1013,11 @@ class _Compiler:
             return
         if not len(self.buffer):
             self.buffer.append((self.line, ''))
+
+        # The end of a tag ends a statement, as a newline does, so that tags can be next to each other
+        elif self.tag_ended:
+            self.buffer.append((self.line, ''))
+        self.tag_ended = False
         first, *rest = value.split('\n')
         num, text = self.buffer[-1]
         self.buffer[-1] = (num, text + first)

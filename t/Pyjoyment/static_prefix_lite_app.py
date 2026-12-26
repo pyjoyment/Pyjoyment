@@ -77,7 +77,7 @@ with subtest('Bundled template'):
         t.get_ok('/doesnotexist')
         .status_is(404)
         .element_exists('link[href=/static/favicon.ico]')
-        .element_exists('link[href=/static/pyjo/pyjo.css]')
+        .element_exists('link[href^=/static/pyjo/pyjo.css?v=]')
     )
 
 with subtest('Helpers with prefix'):

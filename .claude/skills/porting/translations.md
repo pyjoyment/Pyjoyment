@@ -597,12 +597,12 @@ pattern.match_partial(path)`.
 - The files that Mojolicious bundles in `lib/Mojolicious/resources` are in
   `Pyjoyment/resources`, with `pyjo` in the place of `mojo` in their paths, as
   `pyjo/logo-white.png` for `mojo/logo-white.png`. The artwork of Mojolicious,
-  as its logo, the raptors, the favicon and the pinstripes, is not copied: it
-  is under CC-BY-SA, and the license of Mojolicious does not grant its logo.
-  Its place is taken by the artwork of Pyjoyment, in the same formats and
-  sizes: a joystick for the logo, and a unicat, a cat with the horn of a
-  unicorn and a rainbow, for the raptor, whose images are named after it,
-  `failunicat.png` and `nounicat.png` for `failraptor.png` and `noraptor.png`.
+  as its logo, the raptors and the favicon, is not copied: it is under
+  CC-BY-SA, and the license of Mojolicious does not grant its logo. Its place
+  is taken by the artwork of Pyjoyment, in the same formats and sizes: a
+  joystick for the logo, and a broken one, drawn of the parts of the logo, for
+  the raptor, whose images are named after it, `failjoystick.png` and
+  `nojoystick.png` for `failraptor.png` and `noraptor.png`.
   The code, templates and tests that use these paths have a
   `# Renamed from Mojolicious:` comment. Each image has its source next to it,
   an SVG of the same name, which is edited and rendered again with
@@ -633,9 +633,14 @@ pattern.match_partial(path)`.
   checked in a browser, and the templates follow its API. `bootstrap.js` is the
   bundle of Bootstrap, which has Popper, so Pyjoyment has no `popper.js`, and
   the build of highlight.js has Python among its languages. Each library has
-  the text of its license in a `LICENSE` next to it. The stylesheet
-  `mojo/mojo.css` is `pyjo/pyjo.css`, the theme of highlight.js
-  `highlight-mojo-dark.css` is the one of Mojolicious, and `pyjoyment.min.js`,
+  the text of its license in a `LICENSE` next to it. Mojolicious makes one
+  `mojo/mojo.js` and one `mojo/mojo.css` of the libraries and of its own
+  `assets` with Vite, while the page of Pyjoyment loads the builds of the
+  libraries, so that they need no build step: `pyjo/pyjo.css` is
+  `assets/css/mojo.css` with the rules of Pyjoyment, which make the source code
+  and the routes light in the light theme, after it, `pyjo/pyjo.js` is `assets/main.js`
+  without its imports, the theme of highlight.js `highlight-mojo-dark.css` is
+  the one of `assets/css`, and `pyjoyment.min.js`,
   the language of highlight.js for the templates, is `mojolicious.min.js` with
   Python in the place of Perl; the copy leaves them as they are. Trunk does not
   lint or format any of them, so that a newer version replaces them as they

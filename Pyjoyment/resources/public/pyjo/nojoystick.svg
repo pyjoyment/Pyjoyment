@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="113" height="134" viewBox="0 0 113 134">
+<defs>
+<clipPath id="ball"><circle cx="117" cy="40" r="30"/></clipPath>
+<linearGradient id="stick" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#ffc233"/><stop offset="1" stop-color="#d9480f"/>
+</linearGradient>
+<filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+<feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000" flood-opacity="0.25"/>
+</filter>
+</defs>
+<g transform="translate(20 58) scale(1.12) translate(-117 -40)">
+<g filter="url(#shadow)" fill="#ffffff" stroke="#ffffff" stroke-width="9" stroke-linejoin="round"><path d="M111 49 L121 52 L107.8 104 L104.8 98.5 L102.2 106.5 L100.4 99.5 L96.6 102 Z" transform="rotate(-66 117 40)"/><circle cx="117" cy="40" r="30"/></g>
+<path d="M111 49 L121 52 L107.8 104 L104.8 98.5 L102.2 106.5 L100.4 99.5 L96.6 102 Z" fill="url(#stick)" transform="rotate(-66 117 40)"/>
+<g clip-path="url(#ball)"><polygon points="81.42,0 89.96,28.89 60.21,17.74" fill="#ffd447" stroke="#ffd447" stroke-width="0.6"/>
+<polygon points="81.42,0 110.55,0 111.19,20.41" fill="#f6cb3e" stroke="#f6cb3e" stroke-width="0.6"/>
+<polygon points="81.42,0 111.19,20.41 89.96,28.89" fill="#faca3c" stroke="#faca3c" stroke-width="0.6"/>
+<polygon points="110.55,0 129.93,0 111.19,20.41" fill="#fec131" stroke="#fec131" stroke-width="0.6"/>
+<polygon points="129.93,0 139.33,15.02 111.19,20.41" fill="#ffc83a" stroke="#ffc83a" stroke-width="0.6"/>
+<polygon points="129.93,0 147.19,0 139.33,15.02" fill="#f9c232" stroke="#f9c232" stroke-width="0.6"/>
+<polygon points="147.19,0 159.52,18.76 139.33,15.02" fill="#f9c02f" stroke="#f9c02f" stroke-width="0.6"/>
+<polygon points="60.21,17.74 89.96,28.89 59.22,39.47" fill="#ffd143" stroke="#ffd143" stroke-width="0.6"/>
+<polygon points="89.96,28.89 90.78,42.88 59.22,39.47" fill="#f5c436" stroke="#f5c436" stroke-width="0.6"/>
+<polygon points="89.96,28.89 111.19,20.41 90.78,42.88" fill="#ffc635" stroke="#ffc635" stroke-width="0.6"/>
+<polygon points="111.19,20.41 107.14,45.32 90.78,42.88" fill="#feba2e" stroke="#feba2e" stroke-width="0.6"/>
+<polygon points="111.19,20.41 139.33,15.02 107.14,45.32" fill="#f9b729" stroke="#f9b729" stroke-width="0.6"/>
+<polygon points="139.33,15.02 131.28,40.92 107.14,45.32" fill="#fbc02f" stroke="#fbc02f" stroke-width="0.6"/>
+<polygon points="139.33,15.02 159.52,18.76 158.53,47.06" fill="#fab328" stroke="#fab328" stroke-width="0.6"/>
+<polygon points="139.33,15.02 158.53,47.06 131.28,40.92" fill="#f8b427" stroke="#f8b427" stroke-width="0.6"/>
+<polygon points="59.22,39.47 90.78,42.88 60.64,65.83" fill="#febf30" stroke="#febf30" stroke-width="0.6"/>
+<polygon points="90.78,42.88 80.9,68.59 60.64,65.83" fill="#ffc131" stroke="#ffc131" stroke-width="0.6"/>
+<polygon points="90.78,42.88 107.14,45.32 80.9,68.59" fill="#febc2f" stroke="#febc2f" stroke-width="0.6"/>
+<polygon points="107.14,45.32 114.07,67.12 80.9,68.59" fill="#ffbb2e" stroke="#ffbb2e" stroke-width="0.6"/>
+<polygon points="107.14,45.32 131.28,40.92 114.07,67.12" fill="#ffbe34" stroke="#ffbe34" stroke-width="0.6"/>
+<polygon points="131.28,40.92 137.78,63.13 114.07,67.12" fill="#faa622" stroke="#faa622" stroke-width="0.6"/>
+<polygon points="131.28,40.92 158.53,47.06 137.78,63.13" fill="#ffb12d" stroke="#ffb12d" stroke-width="0.6"/>
+<polygon points="158.53,47.06 157.01,67.45 137.78,63.13" fill="#f7ad23" stroke="#f7ad23" stroke-width="0.6"/>
+<polygon points="80.9,68.59 114.07,67.12 86.24,90.6" fill="#f7a620" stroke="#f7a620" stroke-width="0.6"/>
+<polygon points="114.07,67.12 102.65,87.41 86.24,90.6" fill="#f6af24" stroke="#f6af24" stroke-width="0.6"/>
+<polygon points="114.07,67.12 137.78,63.13 102.65,87.41" fill="#f8af25" stroke="#f8af25" stroke-width="0.6"/>
+<polygon points="137.78,63.13 126.89,82.1 102.65,87.41" fill="#ffb831" stroke="#ffb831" stroke-width="0.6"/>
+<polygon points="137.78,63.13 157.01,67.45 126.89,82.1" fill="#f8a922" stroke="#f8a922" stroke-width="0.6"/>
+<polygon points="157.01,67.45 147.21,92.13 126.89,82.1" fill="#ff9f21" stroke="#ff9f21" stroke-width="0.6"/>
+<path d="M87 40 A30 30 0 0 0 147 40 A30 25 0 0 1 87 40 Z" fill="#b8440f" opacity="0.3"/>
+</g>
+<ellipse cx="106" cy="27" rx="10" ry="6" fill="#ffffff" opacity="0.55" transform="rotate(-30 106 27)"/>
+</g>
+</svg>

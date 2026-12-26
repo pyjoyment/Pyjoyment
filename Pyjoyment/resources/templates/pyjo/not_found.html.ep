@@ -1,5 +1,5 @@
-%# Renamed from Mojolicious: the image of the unicat is pyjo/nounicat.png, where Mojo has mojo/noraptor.png, and its
-%# element is #nounicat, where Mojo has #noraptor
+%# Renamed from Mojolicious: the image of the broken joystick is pyjo/nojoystick.png, where Mojo has
+%# mojo/noraptor.png, and its element is #nojoystick, where Mojo has #noraptor
 %# Unlike Mojolicious: the inline styles and scripts are of the tag helpers, which give them the nonce of a
 %# Content-Security-Policy
 <!DOCTYPE html>
@@ -14,7 +14,7 @@
       body {
         background-color: #caecf6;
       }
-      #nounicat {
+      #nojoystick {
         left: 0%;
         position: fixed;
         top: 60%;
@@ -34,7 +34,7 @@
   </head>
   <body>
     %= link_to(url_for().base, begin
-      %= image('/pyjo/nounicat.png', alt='Bye!', id='nounicat')
+      %= image('/pyjo/nojoystick.png', alt='Bye!', id='nojoystick')
     % end)
     <div id="notfound"></div>
   </body>

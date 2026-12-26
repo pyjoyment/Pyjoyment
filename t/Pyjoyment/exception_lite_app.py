@@ -26,17 +26,17 @@ works!
 """
 
 import Pyjo.Base
-import Pyjo.DOM
 import Pyjo.Exception
 import Pyjo.Log
 import Pyjo.Test.Pyjo
 import Pyjoyment
 
 from Pyjo.Test import *
-from Pyjoyment.Lite import app, get, helper, hook
+from Pyjoyment.Lite import any, app, get, helper, hook
 
 import os
 import re
+import traceback
 
 
 # BEGIN { $ENV{MOJO_MODE} = 'development' }, before the mode of the application is read
@@ -103,6 +103,13 @@ def logger(c):
     msg = c.param('message')
     getattr(c.app.log, level)(msg)
     c.render(text=f'{level}: {msg}')
+
+
+@get('/one_frame')
+def one_frame(c):
+    e = Pyjo.Exception.new('One frame')
+    e.frames = [traceback.FrameSummary('foo.py', 23, 'bar', lookup_line=False)]
+    c.reply.exception(e)
 
 
 @get('/custom_exception')
@@ -211,6 +218,9 @@ def custom(c):
     raise Exception('CUSTOM\n')
 
 
+any('/user/<name:num>', lambda c: c.render(text='User'))
+
+
 @get('/txt/exception')
 def txt_exception(c):
     c.exception_format('txt').res.headers.header('X-Text', c.exception_format())
@@ -255,7 +265,17 @@ with subtest('Fatal'):
     like_ok(log, r'fatal:five', 'right result')
 
 with subtest('"debug.html.ep" route suggestion'):
-    t.get_ok('/does_not_exist').status_is(404).element_exists('nav').content_like(r'/does_not_exist')
+    # Renamed from Mojolicious: the script of the page is pyjo/pyjo.js, where Mojo has mojo/mojo.js
+    (
+        t.get_ok('/does_not_exist')
+        .status_is(404)
+        .element_exists('nav')
+        .element_exists('script[src^=/pyjo/pyjo.js?v=][type=module]')
+        .element_exists('.badge.name-generated')
+        .element_exists('#infos.collapse')
+        .element_exists('button[data-bs-target=#infos]')
+        .content_like(r'/does_not_exist')
+    )
 
 with subtest('"debug.html.ep" route suggestion'):
     t.post_ok('/does_not_exist').status_is(404).content_like(r'/does_not_exist')
@@ -263,25 +283,155 @@ with subtest('"debug.html.ep" route suggestion'):
 with subtest('"debug.html.ep" log'):
     t.app.log.history = []
 
-    # Left out from Mojolicious: the class of the log level, which the page of Pyjoyment does not have
+    with subtest('Log level'):
+        t.get_ok('/dead_action').status_is(500).text_like('.mojo-terminal .mojo-log-error', r'dead action!')
+
     with subtest('Terminal colors'):
         format = t.app.log.format
         t.app.log.format = Pyjo.Log.new(color=True).format
-        t.get_ok('/dead_action').status_is(500)
-        t.text_like('.mojo-terminal code', r'\[error\].* dead action!').content_unlike(r'\x1b\[')
+        (
+            t.get_ok('/dead_action')
+            .status_is(500)
+            .text_like('.mojo-terminal .mojo-log-error', r'dead action!')
+            .content_unlike(r'\x1b\[')
+        )
         t.app.log.format = format
 
-# Unlike Mojolicious: a tooltip has the regular expression of a route, where Mojo has the element .route-regex
+with subtest('"debug.html.ep" code preview'):
+    with subtest('Template and generated Python code'):
+        (
+            t.get_ok('/dead_template')
+            .status_is(500)
+            .text_is('.source-tabs button[data-bs-target=#context].active', 'Template')
+            .text_is('.source-tabs button[data-bs-target=#insight]', 'Python')
+            .text_like('#context.active .important code', r'^% raise')
+            .text_like('#insight:not(.active) .important code', r'^\s*raise')
+        )
+
+    with subtest('Only one source'):
+        (
+            t.get_ok('/dead_action')
+            .status_is(500)
+            .element_exists('#context.active .important')
+            .element_exists_not('.source-tabs')
+            .element_exists_not('#insight')
+        )
+
+with subtest('"debug.html.ep" stack trace'):
+    with subtest('Many frames'):
+        (
+            t.get_ok('/dead_helper')
+            .status_is(500)
+            .element_count_is('.mojo-frames > table tr', 5)
+            .element_exists('#frames tr')
+            .element_exists('button[data-bs-target=#frames]')
+        )
+
+    with subtest('One frame'):
+        (
+            t.get_ok('/one_frame')
+            .status_is(500)
+            .text_is('.frame-name', 'bar')
+            .text_is('.frame-file', 'foo.py')
+            .text_is('.frame-file span', ':23')
+            .element_exists_not('#frames')
+            .element_exists_not('button[data-bs-target=#frames]')
+        )
+
+with subtest('"debug.html.ep" request'):
+    (
+        t.get_ok('/does_not_exist?foo=bar')
+        .status_is(404)
+        .text_is('#headers .mojo-bar', 'Headers')
+        .text_is('#more .mojo-bar', 'Application')
+        .element_count_is('#more > table tr', 3)
+        .element_exists('#infos tr')
+        .text_like('#request code.language-python', r"'foo': 'bar'")
+        .text_is('#request code.nohighlight.empty', '{}')
+    )
+
 with subtest('"debug.html.ep" routes'):
+    (
+        t.get_ok('/does_not_exist')
+        .status_is(404)
+        .text_is('.failed-request', 'No route could generate a response for GET /does_not_exist')
+        .text_is('.route-placeholder', '<name:num>')
+        .text_is('#routes pre.empty', '*')
+    )
+
     app_ = Pyjoyment.new(mode='development')
     app_.log.level = 'fatal'
+    for i in range(1, 13):
+        app_.routes.get(f'/route{i}')
     app_.routes.get('/regex/:foo', foo=re.compile(r'[^<]+'))
+    app_.routes.any('/parent').get('/:child').name = 'nested'
     t_ = Pyjo.Test.Pyjo.new(app_)
-    t_.get_ok('/does_not_exist').status_is(404)
-    tooltip = t_.tx.res.dom().at('tr[data-bs-toggle=tooltip]')['data-bs-title']
-    like_ok(
-        Pyjo.DOM.new(tooltip).at('code').text, r'\[\^<\]\+', 'the regular expression is text in the HTML of the tooltip'
-    )
+
+    with subtest('Few routes'):
+        (
+            t_.get_ok('/does_not_exist')
+            .status_is(404)
+            .element_count_is('.route-list > table tr[data-route]', 15)
+            .element_exists('[data-depth=1][data-route="/parent/:child GET nested"]')
+            .text_like('[data-route^="/regex"] .route-regex', re.escape('[^<]+'))
+            .element_exists('.route-filter')
+            .element_exists_not('#more-routes')
+        )
+
+    with subtest('Many routes'):
+        app_.routes.get('/one_too_many')
+        (
+            t_.get_ok('/does_not_exist')
+            .status_is(404)
+            .element_count_is('.route-list > table tr[data-route]', 15)
+            .element_count_is('#more-routes tr[data-route]', 1)
+            .element_exists('.route-filter')
+            .text_is('button[data-bs-target=#more-routes] .tap-more', 'Show 1 more')
+            .text_is('button[data-bs-target=#more-routes] .tap-less', 'Show less')
+        )
+
+    with subtest('WebSocket route'):
+        app_.routes.websocket('/socket').name = 'socket'
+        (
+            t_.get_ok('/does_not_exist')
+            .status_is(404)
+            .text_is('[data-route="/socket WebSocket socket"] .value pre', 'WebSocket')
+        )
+
+    # Not in Mojolicious: the depths of the routes are in a stylesheet, as a nonce of a Content-Security-Policy does not
+    # allow a style attribute
+    with subtest('Depths'):
+        (
+            t_.get_ok('/does_not_exist')
+            .status_is(404)
+            .text_like('style', r'\[data-depth="0"\] \{ --depth: 0; \}\s+\[data-depth="1"\] \{ --depth: 1; \}')
+            .element_exists_not('[style]')
+        )
+
+# Renamed from Mojolicious: the cookie of the theme is pyjo_theme, where Mojo has mojo_theme
+with subtest('"debug.html.ep" theme'):
+    with subtest('Light by default'):
+        (
+            t.get_ok('/does_not_exist')
+            .status_is(404)
+            .element_exists('html[data-bs-theme=light]')
+            .element_exists('.theme-toggle[aria-checked=false]')
+        )
+
+    with subtest('Dark'):
+        (
+            t.get_ok('/does_not_exist', {'Cookie': 'pyjo_theme=dark'})
+            .status_is(404)
+            .element_exists('html[data-bs-theme=dark]')
+            .element_exists('.theme-toggle[aria-checked=true]')
+        )
+
+    with subtest('Unknown theme'):
+        (
+            t.get_ok('/does_not_exist', {'Cookie': 'pyjo_theme=unknown'})
+            .status_is(404)
+            .element_exists('html[data-bs-theme=light]')
+        )
 
 with subtest('Custom exception'):
     t.get_ok('/custom_exception').status_is(500).content_like(r'Pyjo\.Base')
@@ -351,7 +501,7 @@ with subtest('Action dies twice'):
         t.get_ok('/double_dead_action_☃')
         .status_is(500)
         .content_like(r'get\(&#39;/double_dead_action_☃&#39;\)')
-        .content_like(r'File.+lite_app\.py", line \d')
+        .text_like('#trace .frame-file', r'lite_app\.py')
         .content_like(r'double dead action!')
     )
 
@@ -509,24 +659,25 @@ with subtest('Text exceptions'):
     )
     t.get_ok('/does_not_exist').status_is(404).content_type_is('text/plain;charset=UTF-8').content_is('Not Found')
 
-# Renamed from Mojolicious: the bundled files are in pyjo/, where Mojo has them in mojo/, the language of highlight.js
-# is pyjoyment.min.js, where Mojo has mojolicious.min.js, and the images of the unicat are failunicat.png and
-# nounicat.png, where Mojo has failraptor.png and noraptor.png
+# Renamed from Mojolicious: the bundled files are in pyjo/, where Mojo has them in mojo/, with pyjo.js and pyjo.css for
+# mojo.js and mojo.css, and the images of the broken joystick are failjoystick.png and nojoystick.png, where Mojo
+# has failraptor.png and noraptor.png
 with subtest('Bundled static files'):
+    t.get_ok('/pyjo/pyjo.js').status_is(200).content_type_is('application/javascript')
+    t.get_ok('/pyjo/pyjo.css').status_is(200).content_type_is('text/css')
+
+    # Not in Mojolicious: the files of the libraries, which Mojo has in mojo/mojo.js and mojo/mojo.css
     t.get_ok('/pyjo/highlight.js/highlight.min.js').status_is(200).content_type_is('application/javascript')
     t.get_ok('/pyjo/highlight.js/pyjoyment.min.js').status_is(200).content_type_is('application/javascript')
     t.get_ok('/pyjo/highlight.js/highlight-mojo-dark.css').status_is(200).content_type_is('text/css')
-
     t.get_ok('/pyjo/bootstrap/bootstrap.js').status_is(200).content_type_is('application/javascript')
     t.get_ok('/pyjo/bootstrap/bootstrap.css').status_is(200).content_type_is('text/css')
 
-    t.get_ok('/pyjo/failunicat.png').status_is(200).content_type_is('image/png')
+    t.get_ok('/pyjo/failjoystick.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo-white.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo-white-2x.png').status_is(200).content_type_is('image/png')
-    t.get_ok('/pyjo/nounicat.png').status_is(200).content_type_is('image/png')
+    t.get_ok('/pyjo/nojoystick.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/notfound.png').status_is(200).content_type_is('image/png')
-    t.get_ok('/pyjo/pinstripe-dark.png').status_is(200).content_type_is('image/png')
-    t.get_ok('/pyjo/pinstripe-light.png').status_is(200).content_type_is('image/png')
 
 done_testing()
