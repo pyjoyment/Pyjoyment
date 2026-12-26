@@ -387,12 +387,17 @@ def _resolve(string: str) -> Any:
         return True
     if re.fullmatch(r'false|False|FALSE', string):
         return False
-    if re.fullmatch(r'[-+]?[0-9]+', string):
-        return int(string)
-    if re.fullmatch(r'0o[0-7]+', string):
-        return int(string[2:], 8)
-    if re.fullmatch(r'0x[0-9a-fA-F]+', string):
-        return int(string[2:], 16)
+    # A number with more digits than int of Python converts, which limits them against a quadratic cost, stays a string,
+    # as CPAN::Meta::YAML keeps every number, rather than raising the ValueError of the limit
+    try:
+        if re.fullmatch(r'[-+]?[0-9]+', string):
+            return int(string)
+        if re.fullmatch(r'0o[0-7]+', string):
+            return int(string[2:], 8)
+        if re.fullmatch(r'0x[0-9a-fA-F]+', string):
+            return int(string[2:], 16)
+    except ValueError:
+        return string
     if re.fullmatch(r'[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?', string):
         return float(string)
     if m := re.fullmatch(r'([-+]?)\.(?:inf|Inf|INF)', string):

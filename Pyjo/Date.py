@@ -194,7 +194,11 @@ class Pyjo_Date(Pyjo.Base.object, Pyjo.String.Mixin.object):
 
         # epoch (784111777)
         if re.search(r'^\d+$|^\d+\.\d+$', date):
-            self.epoch = float(date) if '.' in date else int(date)
+            # Not in Mojolicious: a number with more digits than int of Python converts is not a date, not a ValueError
+            try:
+                self.epoch = float(date) if '.' in date else int(date)
+            except ValueError:
+                self.epoch = None
             return self
 
         # RFC 822/1123 (Sun, 06 Nov 1994 08:49:37 GMT)
@@ -218,7 +222,11 @@ class Pyjo_Date(Pyjo.Base.object, Pyjo.String.Mixin.object):
             self.epoch = None
             return self
 
-        epoch = _timegm(float(s), int(mi), int(h), int(day), month, int(year))
+        # Not in Mojolicious: a day or a year with more digits than int converts is not a date, not a ValueError
+        try:
+            epoch = _timegm(float(s), int(mi), int(h), int(day), month, int(year))
+        except (ValueError, OverflowError):
+            epoch = None
         self.epoch = epoch + offset if epoch is not None and epoch + offset >= 0 else None
         return self
 

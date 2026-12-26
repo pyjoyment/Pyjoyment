@@ -48,6 +48,9 @@ with subtest('Scalars'):
     is_deeply_ok(load("empty: ''\n"), {'empty': ''}, 'empty string')
     is_deeply_ok(load('foo:   spaced   \n'), {'foo': 'spaced'}, 'trimmed')
     is_deeply_ok(load('utf: утф\n'), {'utf': 'утф'}, 'Unicode')
+    # A number with more digits than int of Python converts stays a string, not a ValueError of the limit
+    is_deeply_ok(load('big: ' + '9' * 5000), {'big': '9' * 5000}, 'a number too large is a string')
+    is_deeply_ok(load('n: 42'), {'n': 42}, 'a normal number is an int')
 
 with subtest('Types'):
     is_deeply_ok(load('foo: 1\nbar: true\nbaz: 1.5\n'), {'foo': 1, 'bar': True, 'baz': 1.5}, 'types')
