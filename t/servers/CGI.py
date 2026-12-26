@@ -35,6 +35,12 @@ cgi.unsubscribe('request')
 def request(cgi, tx):
     path = str(tx.req.url.path)
 
+    # Path as it was sent
+    if path.startswith('raw/'):
+        tx.res.code = 200
+        tx.res.body = str(tx.req.raw_path).encode()
+        return tx.resume()
+
     # Status
     if path == 'created':
         tx.res.code = 201
@@ -142,6 +148,11 @@ with tempfile.TemporaryDirectory() as dir:
 
                 status, headers, body = server.request('GET', '/cgi-bin/app.py/caf%C3%A9/a%20b')
                 is_ok(body, b"GET /cgi-bin/app.py/ caf%C3%A9/a%20b {} b''", 'path with UTF-8')
+
+                status, headers, body = server.request('GET', '/cgi-bin/app.py/raw/a%2Fb%2Cc?d=e')
+                # http.server gives the script no REQUEST_URI
+                raw = b'None' if name == 'http.server' else b'/cgi-bin/app.py/raw/a%2Fb%2Cc'
+                is_ok(body, raw, 'raw path')
 
                 # A chunked request has no CONTENT_LENGTH: http.server passes no request body to the script, and
                 # uWSGI does not answer, which holds its only worker, so this request is the last one

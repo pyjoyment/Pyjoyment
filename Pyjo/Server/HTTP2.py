@@ -742,7 +742,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
         if (environ := self._environ(fields)) is None:
             return self._reset(id, PROTOCOL_ERROR, f'Malformed request on stream {id}')
-        env, scheme, protocol = environ
+        env, scheme, protocol, target = environ
 
         # The extended CONNECT of a WebSocket is its handshake, as of HTTP/1.1, so that the routes and the applications
         # take it as one, and the stream carries its frames; another protocol is not one the server speaks
@@ -758,6 +758,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
         if stream['chunked']:
             env['HTTP_TRANSFER_ENCODING'] = 'chunked'
         tx.req.parse(env)
+        tx.req._target = target  # pyright: ignore[reportPrivateUsage]
 
         # The scheme of the request, where the environment of CGI has the protocol of SERVER_PROTOCOL
         tx.req.url.base.scheme = scheme
@@ -800,7 +801,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
 
     # The environment of CGI that Pyjo.Message.Request parses, of the pseudo-headers and the headers of a request, or
     # None for a request that HTTP/2 calls malformed
-    def _environ(self, fields: list[tuple[str, str]]) -> tuple[dict[str, str], str, str | None] | None:
+    def _environ(self, fields: list[tuple[str, str]]) -> tuple[dict[str, str], str, str | None, str | None] | None:
         pseudo: dict[str, str] = {}
         headers: dict[str, list[str]] = {}
         for name, value in fields:
@@ -851,7 +852,7 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
             env['CONTENT_LENGTH'] = length
         if 'HTTP_CONTENT_TYPE' in env:
             env['CONTENT_TYPE'] = env.pop('HTTP_CONTENT_TYPE')
-        return env, pseudo.get(':scheme', 'http').lower(), protocol
+        return env, pseudo.get(':scheme', 'http').lower(), protocol, pseudo.get(':path')
 
     # A field of headers or trailers, which HTTP/2 has in lowercase, without pseudo-headers and those of a connection
     @staticmethod

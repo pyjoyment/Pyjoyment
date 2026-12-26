@@ -676,4 +676,14 @@ with subtest('Parse CGI environment variables with a method and a query of 0'):
     req.parse({'PATH_INFO': '/', 'REQUEST_METHOD': '', 'HTTP_HOST': 'localhost'})
     is_ok(req.method, '', 'empty method')
 
+# Not in Mojolicious: the path before it is normalized, from the target of the web server
+with subtest('Raw path'):
+    env = {'PATH_INFO': '/a/b', 'SCRIPT_NAME': '/app', 'HTTP_HOST': 'localhost'}
+    req = Pyjo.Message.Request.new().parse(env)
+    is_ok(req.raw_path, None, 'not known')
+    for name in 'REQUEST_URI', 'RAW_URI':
+        req = Pyjo.Message.Request.new().parse({**env, name: '/app/a%2Fb?c=d'})
+        is_ok(req.raw_path, '/app/a%2Fb', 'right raw path')
+        is_ok(req.url.path, 'a/b', 'right path')
+
 done_testing()

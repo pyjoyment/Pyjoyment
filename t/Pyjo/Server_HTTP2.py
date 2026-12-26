@@ -1180,19 +1180,21 @@ with subtest('Ping flood of a WebSocket without reading pongs'):
 
 with subtest('Normalized path'):
     with Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True) as daemon:
-        paths = []
+        paths, raw = [], []
         daemon.unsubscribe('request')
 
         @daemon.on('request')
         def normalized_request(server, tx):
             paths.append(list(tx.req.url.path.parts))
+            raw.append(tx.req.raw_path)
             tx.res.code = 200
             tx.resume()
 
         client = Client(port=daemon.start().ports()[0])
-        client.get(1, '/caf%C3%A9/a%2Fb/%2561')
+        client.get(1, '/caf%C3%A9/a%2Fb/%2561?a=%2F')
         is_ok(client.response(1)[0][':status'], '200', 'right status')
         is_deeply_ok(paths, [['café', 'a', 'b', '%61']], 'unescaped once')
+        is_deeply_ok(raw, ['/caf%C3%A9/a%2Fb/%2561'], 'right raw path')
         client.get(3, '/foo%2F..%2Fbar')
         is_ok(client.response(3)[0][':status'], '400', 'right status')
         connect(client, 5, '/ws/../bar')
