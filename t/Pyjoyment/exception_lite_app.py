@@ -26,8 +26,11 @@ works!
 """
 
 import Pyjo.Base
+import Pyjo.DOM
 import Pyjo.Exception
+import Pyjo.Log
 import Pyjo.Test.Pyjo
+import Pyjoyment
 
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, get, helper, hook
@@ -256,6 +259,29 @@ with subtest('"debug.html.ep" route suggestion'):
 
 with subtest('"debug.html.ep" route suggestion'):
     t.post_ok('/does_not_exist').status_is(404).content_like(r'/does_not_exist')
+
+with subtest('"debug.html.ep" log'):
+    t.app.log.history = []
+
+    # Left out from Mojolicious: the class of the log level, which the page of Pyjoyment does not have
+    with subtest('Terminal colors'):
+        format = t.app.log.format
+        t.app.log.format = Pyjo.Log.new(color=True).format
+        t.get_ok('/dead_action').status_is(500)
+        t.text_like('.mojo-terminal code', r'\[error\].* dead action!').content_unlike(r'\x1b\[')
+        t.app.log.format = format
+
+# Unlike Mojolicious: a tooltip has the regular expression of a route, where Mojo has the element .route-regex
+with subtest('"debug.html.ep" routes'):
+    app_ = Pyjoyment.new(mode='development')
+    app_.log.level = 'fatal'
+    app_.routes.get('/regex/:foo', foo=re.compile(r'[^<]+'))
+    t_ = Pyjo.Test.Pyjo.new(app_)
+    t_.get_ok('/does_not_exist').status_is(404)
+    tooltip = t_.tx.res.dom().at('tr[data-bs-toggle=tooltip]')['data-bs-title']
+    like_ok(
+        Pyjo.DOM.new(tooltip).at('code').text, r'\[\^<\]\+', 'the regular expression is text in the HTML of the tooltip'
+    )
 
 with subtest('Custom exception'):
     t.get_ok('/custom_exception').status_is(500).content_like(r'Pyjo\.Base')
