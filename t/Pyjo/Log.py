@@ -159,6 +159,21 @@ with subtest('Formatting'):
     log.format = lambda time, level, *lines: ':'.join(map(str, (level, time, *lines)))
     like_ok(log.format(time.time(), 'debug', 'Test', '1', '2', '3'), r'^debug:[0-9.]+:Test:1:2:3$', 'right format')
 
+with subtest('Control characters are escaped'):
+    # A value of a request cannot inject terminal escape sequences or lines into the log
+    log = Pyjo.Log.new()
+    line = log.format(time.time(), 'info', 'esc\x1bcr\rdel\x7fc1\x9ftab\tlf\n')
+    ok('\\x1b' in line, 'escape sequence escaped')
+    ok('\\x0d' in line, 'carriage return escaped')
+    ok('\\x7f' in line, 'delete escaped')
+    ok('\\x9f' in line, 'C1 control escaped')
+    ok('\t' in line and 'tab' in line, 'tab is kept')
+    ok(line.count(chr(10)) == 2, 'the line feed of the message and the one that ends the line are kept')
+    os.environ['PYJO_LOG_SHORT'] = '1'
+    short = Pyjo.Log.new(short=True)
+    ok('\\x1b' in short.format(time.time(), 'info', 'a\x1bb'), 'escaped in the short format too')
+    del os.environ['PYJO_LOG_SHORT']
+
 with subtest('Short log messages (systemd)'):
     log = Pyjo.Log.new()
     ok(not log.short, 'long messages')

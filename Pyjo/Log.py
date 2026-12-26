@@ -129,6 +129,7 @@ import functools
 import json
 import logging
 import os
+import re
 import sys
 import time
 import weakref
@@ -753,6 +754,15 @@ class Handler(logging.Handler):
             self.handleError(record)
 
 
+# The control characters of a message are escaped, so that a value of a request cannot inject terminal escape sequences
+# or lines into the log; the tab and the line feed are kept
+_CONTROL_RE = re.compile(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]')
+
+
+def _escape(message: str) -> str:
+    return _CONTROL_RE.sub(lambda m: f'\\x{ord(m[0]):02x}', message)
+
+
 def _color(time: float, level: str, *lines: Any, tz: datetime.tzinfo | None = None) -> str:
     msg = _default(time, level, *lines, tz=tz)
     return f'\x1b[{COLORS[level]}m{msg}\x1b[0m' if level in COLORS else msg
@@ -764,7 +774,7 @@ def _default(time_: float, level: str, *lines: Any, tz: datetime.tzinfo | None =
     fraction = str(time_).split('.')[1] if '.' in str(time_) else '0'
     seconds = float(f'{t.tm_sec}.{fraction}')
     timestamp = f'{t.tm_year:04d}-{t.tm_mon:02d}-{t.tm_mday:02d} {t.tm_hour:02d}:{t.tm_min:02d}:{seconds:08.5f}'
-    return f'[{timestamp}] [{os.getpid()}] [{level}] {" ".join(map(str, lines))}\n'
+    return f'[{timestamp}] [{os.getpid()}] [{level}] {_escape(" ".join(map(str, lines)))}\n'
 
 
 def _fileno(handle: IO[str]) -> int | None:
@@ -828,12 +838,12 @@ def _message(log: Pyjo_Log, level: str, *lines: Any) -> None:
 
 
 def _plain(time: float, level: str, *lines: Any) -> str:
-    return f'[{level}] {" ".join(map(str, lines))}\n'
+    return f'[{level}] {_escape(" ".join(map(str, lines)))}\n'
 
 
 def _short(time: float, level: str, *lines: Any) -> str:
     magic, short = f'<{MAGIC[level]}>', level[0]
-    return f'{magic}[{os.getpid()}] [{short}] {" ".join(map(str, lines))}\n'
+    return f'{magic}[{os.getpid()}] [{short}] {_escape(" ".join(map(str, lines)))}\n'
 
 
 def _zone(tz: str | datetime.tzinfo | None) -> datetime.tzinfo | None:
