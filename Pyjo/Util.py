@@ -3599,6 +3599,17 @@ def _call_hint(e: TypeError, hint: str) -> None:  # pyright: ignore[reportUnused
         e.args = (f'{e}: {hint}', *e.args[1:])
 
 
+# Not in Mojolicious: .= of Perl for a buffer of data to write, as + of bytes copies the whole buffer, so that many small
+# writes would be quadratic. The only chunk of a buffer, as of most writes, is not copied
+def _append(buffer: bytes | bytearray | None, chunk: bytes) -> bytes | bytearray:  # pyright: ignore[reportUnusedFunction]
+    if not buffer:
+        return b'' + chunk
+    if not isinstance(buffer, bytearray):
+        buffer = bytearray(buffer)
+    buffer += chunk
+    return buffer
+
+
 # Not in Mojolicious: a callback that is given to be called once, later, as the one of a write, which runs in the context of
 # contextvars where it is given, as a callback of a promise and of a timer does
 def _bind_context[**P, R](cb: Callable[P, R]) -> Callable[P, R]:  # pyright: ignore[reportUnusedFunction]

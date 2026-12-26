@@ -6,6 +6,7 @@ import Pyjo.Content.Single
 from Pyjo.Test import *
 
 import re
+import time
 
 
 with subtest('Single'):
@@ -112,5 +113,24 @@ with subtest('Abstract methods'):
         re.compile(r'Method "get_body_chunk" not implemented by subclass'),
         'right error',
     )
+
+# Not in Mojolicious: the buffer of the writes, which is not copied by each of them, as 100,000 of them took seconds
+with subtest('Many writes'):
+    content = Pyjo.Content.Single.new()
+    content.write(b'a')
+    is_ok(content.generate_body_chunk(0), b'a', 'one write')
+    content.write(b'b').write(b'').write(b'c').write(b'd')
+    chunk = content.generate_body_chunk(1)
+    is_ok(chunk, b'bcd', 'several writes')
+    ok(isinstance(chunk, bytes), 'bytes')
+    throws_ok(lambda: content.write('e'), TypeError, 'the first write of characters fails at once')
+    throws_ok(lambda: content.write(b'e').write('f'), TypeError, 'and so does a later one')
+
+    content = Pyjo.Content.Single.new()
+    started = time.monotonic()
+    for _ in range(100_000):
+        content.write_chunk(b'x' * 50)
+    is_ok(len(content.generate_body_chunk(0)), 5_600_000 - 2, 'right size')
+    cmp_ok(time.monotonic() - started, '<', 3, 'the time is linear in the number of the writes')
 
 done_testing()

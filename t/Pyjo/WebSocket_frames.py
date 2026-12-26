@@ -4,6 +4,7 @@ from Pyjo.Test import *
 from Pyjo.WebSocket import WS_BINARY, WS_CLOSE, WS_CONTINUATION, WS_PING, WS_PONG, WS_TEXT, build_frame, parse_frame
 
 import struct
+import time
 import zlib
 
 
@@ -386,5 +387,23 @@ with subtest('Compressed messages round-trip between two transactions'):
         peer.parse_message(sender.build_message({'text': payload.encode()}))
 
     is_deeply_ok(got, payloads, 'all messages decoded')
+
+# Not in Mojolicious: the buffer of the frames, which is not copied by each message
+with subtest('Many messages before a write'):
+    ws = Pyjo.Transaction.WebSocket.new()
+    for i in range(3):
+        ws.send(f'message {i}')
+    data = ws.server_write()
+    is_ok(
+        data, b''.join(build_frame(0, 1, 0, 0, 0, WS_TEXT, f'message {i}'.encode()) for i in range(3)), 'right frames'
+    )
+    ok(isinstance(data, bytes), 'bytes')
+    is_ok(ws.server_write(), b'', 'nothing left')
+
+    started = time.monotonic()
+    for _ in range(100_000):
+        ws.send('x' * 100)
+    is_ok(len(ws.server_write()), 10_200_000, 'right size')
+    cmp_ok(time.monotonic() - started, '<', 3, 'the time is linear in the number of the messages')
 
 done_testing()
