@@ -58,20 +58,17 @@ with subtest('Zero in path'):
     is_ok(path.to_route(), '/0', 'right route')
 
 with subtest('Canonicalizing'):
-    path = Pyjo.Path.new('/%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd')
-    is_ok(str(path), '/%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd', 'same path')
+    path = Pyjo.Path.new('//../../../../../../../../../../etc/passwd')
+    is_ok(str(path), '//../../../../../../../../../../etc/passwd', 'same path')
     is_deeply_ok(path.parts, ['', *['..'] * 10, 'etc', 'passwd'], 'right structure')
-    is_ok(str(path), '//../../../../../../../../../../etc/passwd', 'normalized path')
     is_ok(str(path.canonicalize()), '/../../../../../../../../../../etc/passwd', 'canonicalized path')
     is_deeply_ok(path.parts, [*['..'] * 10, 'etc', 'passwd'], 'right structure')
     ok(path.leading_slash, 'has leading slash')
     ok(not path.trailing_slash, 'no trailing slash')
 
 with subtest('Canonicalizing (alternative)'):
-    path = Pyjo.Path.new('%2ftest%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd')
-    is_ok(str(path), '%2ftest%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc%2fpasswd', 'same path')
+    path = Pyjo.Path.new('/test/../../../../../../../../../etc/passwd')
     is_deeply_ok(path.parts, ['test', *['..'] * 9, 'etc', 'passwd'], 'right structure')
-    is_ok(str(path), '/test/../../../../../../../../../etc/passwd', 'normalized path')
     is_ok(str(path.canonicalize()), '/../../../../../../../../etc/passwd', 'canonicalized path')
     is_deeply_ok(path.parts, [*['..'] * 8, 'etc', 'passwd'], 'right structure')
     ok(path.leading_slash, 'has leading slash')
@@ -95,15 +92,13 @@ with subtest('Canonicalizing (empty parts and dots)'):
     is_ok(Pyjo.Path.new('foo//./bar/').canonicalize(), 'foo/bar/', 'canonicalized path')
     is_ok(Pyjo.Path.new('/foo/../').canonicalize(), '/', 'canonicalized path')
 
-with subtest('Canonicalizing (with escaped "%")'):
-    path = Pyjo.Path.new('%2ftest%2f..%252f..%2f..%2f..%2f..%2fetc%2fpasswd')
-    is_ok(str(path), '%2ftest%2f..%252f..%2f..%2f..%2f..%2fetc%2fpasswd', 'same path')
-    is_deeply_ok(path.parts, ['test', '..%2f..', '..', '..', '..', 'etc', 'passwd'], 'right structure')
-    is_ok(str(path), '/test/..%252f../../../../etc/passwd', 'normalized path')
-    is_ok(str(path.canonicalize()), '/../etc/passwd', 'canonicalized path')
-    is_deeply_ok(path.parts, ['..', 'etc', 'passwd'], 'right structure')
-    ok(path.leading_slash, 'has leading slash')
-    ok(not path.trailing_slash, 'no trailing slash')
+with subtest('Canonicalizing (with escaped slashes)'):
+    path = Pyjo.Path.new('/test/..%2f..%252f/../../etc%2fpasswd')
+    is_ok(str(path), '/test/..%2f..%252f/../../etc%2fpasswd', 'same path')
+    is_deeply_ok(path.parts, ['test', '../..%2f', '..', '..', 'etc/passwd'], 'right structure')
+    is_ok(str(path), '/test/..%2F..%252f/../../etc%2Fpasswd', 'normalized path')
+    is_ok(str(path.canonicalize()), '/etc%2Fpasswd', 'canonicalized path')
+    is_deeply_ok(path.parts, ['etc/passwd'], 'right structure')
 
 with subtest('Contains'):
     path = Pyjo.Path.new('/foo/bar')
@@ -169,6 +164,14 @@ with subtest('Merge'):
     ok(not path.trailing_slash, 'no trailing slash')
     is_ok(path.to_route(), '/foo/baz/yada', 'right route')
 
+with subtest('Merge (escaped)'):
+    path = Pyjo.Path.new('/foo%2Fbar/baz').merge('..%2Fyada')
+    is_ok(str(path), '/foo%2Fbar/..%2Fyada', 'right path')
+    is_deeply_ok(path.parts, ['foo/bar', '../yada'], 'right structure')
+    path = Pyjo.Path.new('/i/%E2%99%A5/').merge('♥')
+    is_ok(str(path), '/i/%E2%99%A5/%E2%99%A5', 'right path')
+    is_deeply_ok(path.parts, ['i', '♥', '♥'], 'right structure')
+
 with subtest('Empty path elements'):
     path = Pyjo.Path.new('//')
     is_ok(str(path), '//', 'right path')
@@ -178,10 +181,10 @@ with subtest('Empty path elements'):
     is_ok(str(path), '//', 'right normalized path')
     path = Pyjo.Path.new('%2F%2f')
     is_ok(str(path), '%2F%2f', 'right path')
-    is_deeply_ok(path.parts, [], 'no parts')
-    ok(path.leading_slash, 'has leading slash')
-    ok(path.trailing_slash, 'has trailing slash')
-    is_ok(str(path), '//', 'right normalized path')
+    is_deeply_ok(path.parts, ['//'], 'right structure')
+    ok(not path.leading_slash, 'no leading slash')
+    ok(not path.trailing_slash, 'no trailing slash')
+    is_ok(str(path), '%2F%2F', 'right normalized path')
     path = Pyjo.Path.new('/foo//bar/23/')
     is_ok(str(path), '/foo//bar/23/', 'right path')
     is_deeply_ok(path.parts, ['foo', '', 'bar', '23'], 'right structure')

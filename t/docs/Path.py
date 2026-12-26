@@ -6,7 +6,7 @@ with subtest('Synopsis'):
 
     # Parse
     path = Path('/foo%2Fbar%3B/baz.html')
-    is_ok(path[0], 'foo', 'path[0]')
+    is_ok(path[0], 'foo/bar;', 'path[0]')
 
     # Or import the module, as in Google Python Style Guide
 
@@ -14,7 +14,7 @@ with subtest('Synopsis'):
 
     # Parse
     path = Pyjo.Path.new('/foo%2Fbar%3B/baz.html')
-    is_ok(path[0], 'foo', 'path[0]')
+    is_ok(path[0], 'foo/bar;', 'path[0]')
 
     # Build
     path = Pyjo.Path.new('/i/♥')
@@ -44,20 +44,20 @@ with subtest('__bool__'):
 with subtest('__getitem__'):
     path = Pyjo.Path.new('/foo%2Fbar%3B/baz.html')
     part = path[0]
-    is_ok(part, 'foo', 'part')
+    is_ok(part, 'foo/bar;', 'part')
 
 with subtest('__iter__'):
     parts = list(path)
-    is_deeply_ok(parts, ['foo', 'bar;', 'baz.html'], 'parts')
-    is_deeply_ok([part for part in path], ['foo', 'bar;', 'baz.html'], 'for part in path')
+    is_deeply_ok(parts, ['foo/bar;', 'baz.html'], 'parts')
+    is_deeply_ok([part for part in path], ['foo/bar;', 'baz.html'], 'for part in path')
 
 with subtest('__len__'):
     size = len(path)
-    is_ok(size, 3, 'size')
+    is_ok(size, 2, 'size')
 
 with subtest('__str__'):
     string = str(path)
-    is_ok(string, '/foo/bar;/baz.html', 'string')
+    is_ok(string, '/foo%2Fbar;/baz.html', 'string')
 
 with subtest('canonicalize'):
     path = Pyjo.Path.new('/foo/../bar').canonicalize()
@@ -71,6 +71,9 @@ with subtest('canonicalize'):
 
     # "/foo/bar"
     is_ok(str(Pyjo.Path.new('/foo/.../bar').canonicalize()), '/foo/bar', "'/foo/.../bar'")
+
+    # "/foo/..%2Fbar"
+    is_ok(str(Pyjo.Path.new('/foo/..%2Fbar').canonicalize()), '/foo/..%2Fbar', "'/foo/..%2Fbar'")
 
 with subtest('clone'):
     clone = path.clone()
@@ -123,13 +126,16 @@ with subtest('merge'):
 
 with subtest('parse'):
     path = path.parse('/foo%2Fbar%3B/baz.html')
-    is_deeply_ok(path.parts, ['foo', 'bar;', 'baz.html'], 'path.parts')
+    is_deeply_ok(path.parts, ['foo/bar;', 'baz.html'], 'path.parts')
 
 with subtest('parts'):
     parts = path.parts
-    is_deeply_ok(parts, ['foo', 'bar;', 'baz.html'], 'parts')
+    is_deeply_ok(parts, ['foo/bar;', 'baz.html'], 'parts')
     path.parts = ['foo', 'bar', 'baz']
     is_ok(str(path), '/foo/bar/baz', 'path')
+
+    # "foo/bar"
+    is_ok(Pyjo.Path.new('/foo%2Fbar/baz').parts[0], 'foo/bar', "'/foo%2Fbar/baz'")
 
     # Part with slash
     path.parts.append('foo/bar')
