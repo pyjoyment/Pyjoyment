@@ -456,9 +456,20 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         if os.path.exists(file):
             return
 
-        # Create PID file
+        # Create PID file, without following a symbolic link, so that it cannot be created through one that an attacker
+        # put in its place: O_EXCL fails when the path exists, a symbolic link included, as Mojolicious 9.56 does
+        # O_EXCL fails when the path exists, a symbolic link included; O_NOFOLLOW adds to it where it exists; O_BINARY, on
+        # Windows, keeps os.write from translating the line feed to a carriage return
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
         try:
-            file.spew(f'{pid}\n'.encode()).chmod(0o644)
+            fd = os.open(os.fspath(file), flags, 0o644)
+            try:
+                os.write(fd, f'{pid}\n'.encode())
+                # Not on Windows, which has no fchmod and ignores the mode of a file anyway; os.open set it elsewhere
+                if hasattr(os, 'fchmod'):
+                    os.fchmod(fd, 0o644)
+            finally:
+                os.close(fd)
         except Exception as e:
             err = f'Can\'t create process id file "{file}": {e}'
             self.app.log.error(err)
