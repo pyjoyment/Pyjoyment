@@ -92,7 +92,7 @@ _TEXT_RE = re.compile(r'[^<]+')
 _STRAY_RE = re.compile(r'=\s*')
 
 # HTML elements that only contain raw text
-RAW = {'script', 'style'}
+RAW = {'iframe', 'noembed', 'noframes', 'script', 'style', 'xmp'}
 
 # HTML elements that only contain raw text and entities
 RCDATA = {'title', 'textarea'}
@@ -223,6 +223,7 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
         unclosed: set[str] = set()
         depth: dict[int, int] = {}
         tried: set[int] = set()
+        unquoted: dict[int, int] = {}
         incomplete = 0
         # Unlike Mojolicious: the parts of each text until the end, as adding to a string of a list copies it in Python
         texts: list[Tree] = []
@@ -232,6 +233,12 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
             if m := _TEXT_RE.match(string, offset):
                 pos = m.end()
                 _text(current[0], html_unescape(m[0]), texts)
+                continue
+
+            # The rest of an unquoted attribute value in an incomplete tag is text
+            if offset < incomplete and (end := unquoted.get(offset)):
+                pos = end
+                _text(current[0], html_unescape(string[offset:end]), texts)
                 continue
 
             # DOCTYPE, comment, CDATA and processing instruction (only trying the regex for the opener keeps failures fast)
@@ -284,6 +291,10 @@ class Pyjo_DOM_HTML(Pyjo.Base.object):
                     pos = a.end()
                     key = a[1] if xml else a[1].lower()
                     value = a[3] if a[3] is not None else a[4]
+
+                    # A "<" in an unquoted value does not start a tag
+                    if a[4] and (first := a[4].find('<')) >= 0:
+                        unquoted[a.start(4) + first] = a.end(4)
 
                     # Empty tag
                     if key == '/':
