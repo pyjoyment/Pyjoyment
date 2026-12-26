@@ -43,7 +43,7 @@ jobs:
       - name: Set up mise
         uses: jdx/mise-action@v5
         with:
-          version: 2026.12.15 # datasource=github-releases depName=jdx/mise
+          version: 2026.12.18 # datasource=github-releases depName=jdx/mise
 
       # zod, whose schemas t/Pyjo/JSON_Schema_zod.py compares with the ones of
       # Pyjo.JSON.Schema, on the Node.js of mise.toml, and JSON-Schema-Test-Suite,
@@ -128,7 +128,7 @@ jobs:
         if: ${{ matrix.python == 'mise' }}
         uses: jdx/mise-action@v5
         with:
-          version: 2026.12.15 # datasource=github-releases depName=jdx/mise
+          version: 2026.12.18 # datasource=github-releases depName=jdx/mise
 
       - name: Set up Python
         if: ${{ matrix.python != 'mise' }}
