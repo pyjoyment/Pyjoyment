@@ -107,6 +107,12 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
             return self
 
         cache = self._cache
+
+        # Replacing the value of a key does not make the cache any larger, so it evicts nothing
+        if key in cache:
+            cache[key] = value
+            return self
+
         while len(cache) >= max:
             del cache[next(iter(cache))]
         cache[key] = value
