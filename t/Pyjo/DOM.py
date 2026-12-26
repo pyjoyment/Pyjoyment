@@ -2747,6 +2747,16 @@ with subtest('Raw text end tags'):
     dom = Pyjo.DOM.new('<div><p>a</p/>b</div>')
     is_ok(str(dom), '<div><p>a</p>b</div>', 'right result')
 
+with subtest('Raw text elements'):
+    dom = Pyjo.DOM.new('<iframe><!--</iframe><p>a</p>')
+    is_ok(dom.at('iframe').text, '<!--', 'right text')
+    is_ok(dom.at('p').text, 'a', 'right text')
+    is_ok(str(dom), '<iframe><!--</iframe><p>a</p>', 'right result')
+
+    dom = Pyjo.DOM.new('<xmp><b>a</b></xmp><noembed><b>b</b></noembed><noframes><b>c</b></noframes>')
+    ok(not dom.at('b'), 'no b element')
+    is_ok(dom.at('noembed').text, '<b>b</b>', 'right text')
+
 with subtest('Raw text moved out of "style" and "script"'):
     dom = Pyjo.DOM.new('<p><style><img src=x onerror=alert(1)></style></p>')
     dom.find(':not(p)').each(lambda e, num: e.strip())
@@ -3368,6 +3378,12 @@ with subtest('Tags in the attributes of incomplete tags'):
 
     dom = Pyjo.DOM.new('<a b="<p>c</p>" 1 <a b="<i>d</i>" 1')
     is_ok(str(dom), '&lt;a b=&quot;<p>c</p>&quot; 1 &lt;a b=&quot;<i>d</i>&quot; 1', 'right result')
+
+    dom = Pyjo.DOM.new('<a b=<i/c="d 1">e')
+    is_ok(str(dom), '&lt;a b=&lt;i/c=&quot;d 1&quot;&gt;e', 'right result')
+
+    dom = Pyjo.DOM.new('<a/b=<a/b=<a/b= <p>c</p>')
+    is_ok(str(dom), '&lt;a/b=&lt;a/b=&lt;a/b= <p>c</p>', 'right result')
 
 with subtest('Optional end tags do not cross SVG elements'):
     dom = Pyjo.DOM.new('<table><tr><td>a<svg><tr><b>c<tr>d<svg><b><tr>e')
