@@ -139,11 +139,11 @@ class Pyjoyment_Plugin_Mount(Pyjoyment.Plugin.object):
         import Pyjoyment
 
         key: str | re.Pattern[str] = next(iter(conf))
-        embed: Any = _load(conf[key])
+        embed: Any = _load(conf[key], app.mode)
         if isinstance(embed, Pyjoyment.object):
             embed.secrets = app.secrets
-            # The mounted application uses the mode of the host, so it does not show the pages of the development mode in
-            # production, which reveal its configuration and secrets
+            # Not in Mojolicious: an application that is an object already gets the mode of the host too, as one of a script
+            # gets it before it starts
             embed.mode = app.mode
 
         # Not in Mojolicious: another application of Pyjo, as one of Pyjo.App.WSGI, gets the server that runs it before it
@@ -185,7 +185,7 @@ class Pyjoyment_Plugin_Mount(Pyjoyment.Plugin.object):
 # Not in Mojolicious: an application as an object, or as the name of a module and its attribute, as ASGI servers take
 # it, an ASGI or a WSGI application, which Pyjo.App.ASGI or Pyjo.App.WSGI runs, and the location of a FastCGI
 # application, which Pyjo.App.FastCGI connects to, where Mojolicious loads a script
-def _load(value: Any) -> Pyjo.Server.Application:
+def _load(value: Any, mode: str) -> Pyjo.Server.Application:
     if isinstance(value, str) and re.match(r'fcgi(\+unix)?://', value):
         return Pyjo.App.FastCGI.new(url=value)
     if isinstance(value, str) and re.fullmatch(r'[\w.]+:[\w.]+', value) and not os.path.exists(value):
@@ -197,7 +197,7 @@ def _load(value: Any) -> Pyjo.Server.Application:
         except Exception as e:
             raise Pyjo.Exception.new(f'Can\'t load application "{module}:{name}": {e}') from e
     elif isinstance(value, str | os.PathLike):
-        return Pyjo.Server.new().load_app(cast(str, value))
+        return Pyjo.Server.new().load_app(cast(str, value), mode=mode)
 
     if isinstance(value, Pyjo.App.object):
         return value
