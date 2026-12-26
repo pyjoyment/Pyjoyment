@@ -135,7 +135,7 @@ import Pyjo.Transaction.HTTP
 import Pyjo.WebSocket
 
 from Pyjo.JSON import encode_json, j
-from Pyjo.Util import _bind_context, decode, encode, steady_time, trim  # pyright: ignore[reportPrivateUsage]
+from Pyjo.Util import _append, _bind_context, decode, encode, steady_time, trim  # pyright: ignore[reportPrivateUsage]
 from Pyjo.WebSocket import WS_BINARY, WS_CLOSE, WS_PING, WS_PONG, WS_TEXT, Frame
 
 import builtins
@@ -231,7 +231,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         self._pong: bytes | None = None
         self._pongs = 0
         self._read = bytearray()
-        self._write: bytes | None = None
+        self._write: bytes | bytearray | None = None
 
     @property
     def max_websocket_size(self) -> int:
@@ -622,7 +622,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
             self.once('drain', _bind_context(cb))
         frame = self.build_message(msg) if isinstance(msg, str | Mapping) else msg
         fin, rsv1, rsv2, rsv3, op, payload = frame
-        self._write = (self._write or b'') + Pyjo.WebSocket.build_frame(self.masked, fin, rsv1, rsv2, rsv3, op, payload)
+        self._write = _append(self._write, Pyjo.WebSocket.build_frame(self.masked, fin, rsv1, rsv2, rsv3, op, payload))
         return self.emit('resume')
 
     def server_read(self, chunk: bytes) -> None:
@@ -671,7 +671,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
                 self._in_context(self.emit, 'drain')
         if not len(self._write or b'') and self._closing:
             self.completed()
-        write, self._write = self._write or b'', None
+        write, self._write = bytes(self._write or b''), None
         return write
 
     def with_compression(self) -> None:

@@ -121,7 +121,7 @@ import Pyjo.Headers
 import Pyjo.Promise
 
 from Pyjo.SSE import build_event, parse_event
-from Pyjo.Util import _bind_context  # pyright: ignore[reportPrivateUsage]
+from Pyjo.Util import _append, _bind_context  # pyright: ignore[reportPrivateUsage]
 
 import builtins
 import codecs
@@ -219,7 +219,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         # The state of the parser and of the generator, as the keys of Mojo's hash
         self._ambiguous = False
         self._body = False
-        self._body_buffer: bytes | None = None
+        self._body_buffer: bytes | bytearray | None = None
         self._buffer = bytearray()
         self._chunk_len = 0
         self._chunk_state: str | None = None
@@ -437,7 +437,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         if not len(self._body_buffer):
             self.emit('drain', offset)
         if len(self._body_buffer):
-            chunk, self._body_buffer = self._body_buffer, None
+            chunk, self._body_buffer = bytes(self._body_buffer), None
             return chunk
         if self._eof:
             return b''
@@ -717,7 +717,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         """
         self._dynamic = True
         if chunk is not None:
-            self._body_buffer = (self._body_buffer or b'') + chunk
+            self._body_buffer = _append(self._body_buffer, chunk)
         if cb is not None:
             self.once('drain', _bind_context(cb))
         if chunk is not None and not len(chunk):
@@ -751,7 +751,7 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         self._chunked = self._dynamic = True
 
         if chunk is not None:
-            self._body_buffer = (self._body_buffer or b'') + self._build_chunk(chunk)
+            self._body_buffer = _append(self._body_buffer, self._build_chunk(chunk))
         if cb is not None:
             self.once('drain', _bind_context(cb))
         if chunk is not None and not len(chunk):
