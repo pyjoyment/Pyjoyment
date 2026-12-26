@@ -62,4 +62,14 @@ with subtest('Application of Pyjoyment'):
     t.get_ok('/myapp/bar').status_is(404)
     t.get_ok('/myappx').status_is(404)
 
+# A mounted application that kept the default development mode would show its exception and configuration in production
+with subtest('Operating mode of the host'):
+    for mode in ('production', 'test'):
+        host = Pyjoyment.new()
+        host.log.level = 'fatal'
+        host.mode = mode
+        embedded = Pyjoyment.new()
+        host.plugin('Mount', {re.compile(r'/sub(?P<path>/.*)?'): embedded})
+        is_ok(embedded.mode, mode, f'the mounted application uses the mode of the host ({mode})')
+
 done_testing()
