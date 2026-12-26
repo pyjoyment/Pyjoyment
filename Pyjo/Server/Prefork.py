@@ -414,6 +414,9 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         self._running = False
         self._saved: float = 0
         self._signals: list[int] = []
+        # The workers that a signal has reaped, which are stopped in _manage, after their last heartbeats have been read,
+        # so that one that stops before its heartbeat has been read does not empty the pool and shut the manager down
+        self._reaped: list[int] = []
         self._wakee: socket.socket | None = None
         self._writer: int | None = None
 
@@ -740,6 +743,12 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         # Wait for heartbeats
         self._wait()
 
+        # Stopped workers, once their last heartbeats have been read, so that the pool is not emptied too early
+        if self._reaped:
+            reaped, self._reaped = self._reaped, []
+            for pid in reaped:
+                self._stopped(pid)
+
         interval = self.heartbeat_interval
         ht = self.heartbeat_timeout
         gt = self.graceful_timeout
@@ -800,7 +809,8 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
                         break
                     if pid <= 0:
                         break
-                    self.emit('reap', pid)._stopped(pid)
+                    self.emit('reap', pid)
+                    self._reaped.append(pid)
             # Unlike Mojolicious: INT and TERM shut the server down gracefully, as Docker and Kubernetes stop it with TERM,
             # and QUIT immediately, where Mojo does it the other way round, as nginx and unicorn do; a second INT, as of
             # Ctrl-C pressed twice, shuts it down immediately, also during the delay

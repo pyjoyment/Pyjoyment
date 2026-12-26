@@ -95,6 +95,20 @@ with subtest('PID file is not created through a symbolic link'):
     else:
         ok(True, 'symbolic links are not available')
 
+# Not in Mojolicious at this name: a worker reaped before its heartbeat is read is stopped only in the manager, after the
+# heartbeats, so that it does not empty the pool and shut the manager down too early
+with subtest('A reaped worker is stopped only after the heartbeats are read'):
+    prefork = Pyjo.Server.Prefork.new()
+    prefork.app.log.level = 'fatal'
+    prefork._pool[424242] = {'healthy': True, 'time': time.monotonic()}  # pyright: ignore[reportPrivateUsage]
+    # The signal handler collects the reaped worker; it stays in the pool until the manager processes it
+    prefork._reaped.append(424242)  # pyright: ignore[reportPrivateUsage]
+    ok(424242 in prefork._pool, 'the reaped worker stays in the pool until the manager processes it')  # pyright: ignore[reportPrivateUsage]
+    reaped, prefork._reaped = prefork._reaped, []  # pyright: ignore[reportPrivateUsage]
+    for pid in reaped:
+        prefork._stopped(pid)  # pyright: ignore[reportPrivateUsage]
+    ok(424242 not in prefork._pool, 'the worker is stopped once the manager processes it')  # pyright: ignore[reportPrivateUsage]
+
 with subtest('Multiple workers and graceful shutdown'):
     dir = tempdir()
     file = dir.child('prefork.pid')
