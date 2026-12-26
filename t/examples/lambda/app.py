@@ -37,8 +37,8 @@ def check(t: Pyjo.Test.Pyjo.object, url: str, payload: str) -> None:
 
     with subtest('Static file'):
         # A file of the resources of Pyjoyment, of the layer on AWS, in Base64 in the response of the function
-        png = ROOT.sibling('Pyjoyment', 'resources', 'public', 'pyjo', 'nounicat.png')
-        t.get_ok(f'{url}/pyjo/nounicat.png').status_is(200).content_type_is('image/png')
+        png = ROOT.sibling('Pyjoyment', 'resources', 'public', 'pyjo', 'nojoystick.png')
+        t.get_ok(f'{url}/pyjo/nojoystick.png').status_is(200).content_type_is('image/png')
         is_ok(t.tx.res.body, png.slurp(), 'same bytes')
 
 

@@ -660,8 +660,8 @@ with subtest('Text exceptions'):
     t.get_ok('/does_not_exist').status_is(404).content_type_is('text/plain;charset=UTF-8').content_is('Not Found')
 
 # Renamed from Mojolicious: the bundled files are in pyjo/, where Mojo has them in mojo/, with pyjo.js and pyjo.css for
-# mojo.js and mojo.css, and the images of the unicat are failunicat.png and nounicat.png, where Mojo has failraptor.png
-# and noraptor.png
+# mojo.js and mojo.css, and the images of the broken joystick are failjoystick.png and nojoystick.png, where Mojo
+# has failraptor.png and noraptor.png
 with subtest('Bundled static files'):
     t.get_ok('/pyjo/pyjo.js').status_is(200).content_type_is('application/javascript')
     t.get_ok('/pyjo/pyjo.css').status_is(200).content_type_is('text/css')
@@ -673,11 +673,11 @@ with subtest('Bundled static files'):
     t.get_ok('/pyjo/bootstrap/bootstrap.js').status_is(200).content_type_is('application/javascript')
     t.get_ok('/pyjo/bootstrap/bootstrap.css').status_is(200).content_type_is('text/css')
 
-    t.get_ok('/pyjo/failunicat.png').status_is(200).content_type_is('image/png')
+    t.get_ok('/pyjo/failjoystick.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo-white.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo-white-2x.png').status_is(200).content_type_is('image/png')
-    t.get_ok('/pyjo/nounicat.png').status_is(200).content_type_is('image/png')
+    t.get_ok('/pyjo/nojoystick.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/notfound.png').status_is(200).content_type_is('image/png')
 
 done_testing()

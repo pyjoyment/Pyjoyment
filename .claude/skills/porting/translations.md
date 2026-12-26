@@ -599,9 +599,10 @@ pattern.match_partial(path)`.
   `pyjo/logo-white.png` for `mojo/logo-white.png`. The artwork of Mojolicious,
   as its logo, the raptors and the favicon, is not copied: it is under
   CC-BY-SA, and the license of Mojolicious does not grant its logo. Its place
-  is taken by the artwork of Pyjoyment, in the same formats and sizes: a joystick for the logo, and a unicat, a cat with the horn of a
-  unicorn and a rainbow, for the raptor, whose images are named after it,
-  `failunicat.png` and `nounicat.png` for `failraptor.png` and `noraptor.png`.
+  is taken by the artwork of Pyjoyment, in the same formats and sizes: a
+  joystick for the logo, and a broken one, drawn of the parts of the logo, for
+  the raptor, whose images are named after it, `failjoystick.png` and
+  `nojoystick.png` for `failraptor.png` and `noraptor.png`.
   The code, templates and tests that use these paths have a
   `# Renamed from Mojolicious:` comment. Each image has its source next to it,
   an SVG of the same name, which is edited and rendered again with

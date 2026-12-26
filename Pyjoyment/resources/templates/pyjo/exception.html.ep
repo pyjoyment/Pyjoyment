@@ -1,5 +1,5 @@
-%# Renamed from Mojolicious: the image of the unicat is pyjo/failunicat.png, where Mojo has mojo/failraptor.png, and
-%# its element is #unicat, where Mojo has #raptor
+%# Renamed from Mojolicious: the image of the broken joystick is pyjo/failjoystick.png, where Mojo has
+%# mojo/failraptor.png, and its element is #joystick, where Mojo has #raptor
 %# Unlike Mojolicious: the inline styles and scripts are of the tag helpers, which give them the nonce of a
 %# Content-Security-Policy
 <!DOCTYPE html>
@@ -11,8 +11,8 @@
       body {
         background-color: #caecf6;
       }
-      #unicat {
-        background: url(<%= url_for_file('/pyjo/failunicat.png') %>);
+      #joystick {
+        background: url(<%= url_for_file('/pyjo/failjoystick.png') %>);
         height: 488px;
         left: 50%;
         margin-left: -371px;
@@ -24,7 +24,7 @@
     %= end)
     %= favicon()
   </head>
-  <body><div id="unicat"></div></body>
+  <body><div id="joystick"></div></body>
 </html>
 <!-- a padding to disable MSIE and Chrome friendly error page -->
 <!-- a padding to disable MSIE and Chrome friendly error page -->
