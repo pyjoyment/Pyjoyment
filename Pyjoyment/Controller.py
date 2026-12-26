@@ -70,13 +70,14 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Controller <https://github.com/mojolicious/mojo/blob/v9.53/lib/Mojolicious/Controller.pm>`_
-of Mojolicious 9.53.
+Ported from `Mojolicious::Controller <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Controller.pm>`_
+of Mojolicious 9.56.
 """
 
 # No imports, for security reasons!
 import Pyjo.Base
 import Pyjo.Exception
+import Pyjo.Path
 import Pyjo.String.Bytes
 import Pyjo.String.HTML
 import Pyjo.URL
@@ -297,7 +298,8 @@ class Pyjoyment_Controller(_Base):
 
         Access request cookie values and create new response cookies. If there
         are multiple values sharing the same name, and you want to access more
-        than just the last one, you can use :meth:`every_cookie`. ::
+        than just the last one, you can use :meth:`every_cookie`. Note that
+        values may not contain semicolons. ::
 
             # Create response cookie with domain and expiration date
             c.cookie('user', 'sri', {'domain': 'example.com', 'expires': time.time() + 60})
@@ -916,7 +918,8 @@ class Pyjoyment_Controller(_Base):
         want to access more than just the last one, you can use
         :meth:`every_signed_cookie`. Cookies are cryptographically signed with
         HMAC-SHA256, to prevent tampering, and the ones failing signature
-        verification will be automatically discarded.
+        verification will be automatically discarded. Note that values may not
+        contain semicolons.
         """
         # Request cookie
         if value is None:
@@ -1004,6 +1007,9 @@ class Pyjoyment_Controller(_Base):
             # "https://127.0.0.1:443/index.html" if application was started with Pyjo.Server.Reload
             c.url_for('/index.html').to_abs().set(scheme='https', port=443)
 
+            # Absolute URL with a fixed host, instead of the one from the request
+            c.url_for('/index.html').to_abs(Pyjo.URL.new('https://example.com'))
+
             # "/index.html?foo=bar" if application is deployed under "/"
             c.url_for('/index.html').set(query={'foo': 'bar'})
 
@@ -1036,12 +1042,10 @@ class Pyjoyment_Controller(_Base):
         # Relative URL
         path = url.path
         if isinstance(target, str) and target.startswith('/'):
-            if (prefix := self.stash().get('path')) is not None:
-                real = req.url.path.to_route()
-                if m := re.search(rf'/?{re.escape(prefix)}$', real):
-                    real = real[: m.start()] + target + real[m.end() :]
-                target = real
             url.parse(target)
+            if (prefix := self.stash().get('path')) is not None:
+                real = re.sub(rf'/?{re.escape(prefix)}$', '', req.url.path.to_route(), count=1)
+                path.parse(Pyjo.Path.new().set(parts=real.split('/')).to_str() + path.to_str())
 
         # Route
         else:

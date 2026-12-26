@@ -2,6 +2,7 @@ import Pyjo.IOLoop
 import Pyjo.String.HTML
 import Pyjo.Test.Pyjo
 import Pyjo.Transaction.HTTP
+import Pyjo.URL
 import Pyjo.UserAgent
 import Pyjoyment
 import Pyjoyment.Routes.Match
@@ -683,6 +684,10 @@ with subtest('url_for'):
 
     # "https://127.0.0.1:443/index.html" if application was started with Pyjo.Server.Reload
     c.url_for('/index.html').to_abs().set(scheme='https', port=443)
+
+    # Absolute URL with a fixed host, instead of the one from the request
+    url = c.url_for('/index.html').to_abs(Pyjo.URL.new('https://example.com'))
+    is_ok(url.to_str(), 'https://example.com/index.html', 'fixed host')
 
     # "/index.html?foo=bar" if application is deployed under "/"
     c.url_for('/index.html').set(query={'foo': 'bar'})
