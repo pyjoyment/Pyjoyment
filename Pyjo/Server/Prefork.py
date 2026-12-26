@@ -459,10 +459,9 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         if os.path.exists(file):
             return
 
-        # Create PID file, without following a symbolic link, so that it cannot be created through one that an attacker
-        # put in its place: O_EXCL fails when the path exists, a symbolic link included, as Mojolicious 9.56 does
-        # O_EXCL fails when the path exists, a symbolic link included; O_NOFOLLOW adds to it where it exists; O_BINARY, on
-        # Windows, keeps os.write from translating the line feed to a carriage return
+        # Create PID file (without following symbolic links): O_EXCL fails when the path exists, a symbolic link included,
+        # O_NOFOLLOW adds to it where the system has it, and O_BINARY, on Windows, keeps os.write from translating the line
+        # feed
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
         try:
             fd = os.open(os.fspath(file), flags, 0o644)
@@ -474,6 +473,10 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             finally:
                 os.close(fd)
         except Exception as e:
+            # Unlike Mojolicious: a file that another process has created since the check is there, as during a hot
+            # deployment, where the old manager creates it for the new one, which would die of the error in Mojo
+            if isinstance(e, FileExistsError) and not os.path.islink(file):
+                return
             err = f'Can\'t create process id file "{file}": {e}'
             self.app.log.error(err)
             raise Pyjo.Exception.new(err) from e
@@ -743,9 +746,11 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
         # Wait for heartbeats
         self._wait()
 
-        # Stopped workers, once their last heartbeats have been read, so that the pool is not emptied too early
+        # Stopped workers (after reading their last heartbeats), which can come after the select of _wait and before the
+        # signal that reaps the worker
         if self._reaped:
             reaped, self._reaped = self._reaped, []
+            self._heartbeats()
             for pid in reaped:
                 self._stopped(pid)
 
@@ -934,7 +939,12 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             except OSError:
                 pass
         self._signal()
-        if reader not in readable:
+        if reader in readable:
+            self._heartbeats()
+
+    # Not in Mojolicious: the heartbeats that the pipe has, without waiting for any, in a method of its own
+    def _heartbeats(self) -> None:
+        if (reader := self._reader) is None or not select.select([reader], [], [], 0)[0]:
             return
         try:
             chunk = self._read_pipe(reader)

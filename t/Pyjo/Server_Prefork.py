@@ -95,19 +95,57 @@ with subtest('PID file is not created through a symbolic link'):
     else:
         ok(True, 'symbolic links are not available')
 
-# Not in Mojolicious at this name: a worker reaped before its heartbeat is read is stopped only in the manager, after the
-# heartbeats, so that it does not empty the pool and shut the manager down too early
-with subtest('A reaped worker is stopped only after the heartbeats are read'):
-    prefork = Pyjo.Server.Prefork.new()
+# Not in Mojolicious: the old and the new manager of a hot deployment create the file at the same time
+with subtest('PID file created by another process at the same time'):
+    file = tempdir().child('prefork.pid')
+    prefork = Pyjo.Server.Prefork.new(pid_file=file)
     prefork.app.log.level = 'fatal'
-    prefork._pool[424242] = {'healthy': True, 'time': time.monotonic()}  # pyright: ignore[reportPrivateUsage]
-    # The signal handler collects the reaped worker; it stays in the pool until the manager processes it
-    prefork._reaped.append(424242)  # pyright: ignore[reportPrivateUsage]
-    ok(424242 in prefork._pool, 'the reaped worker stays in the pool until the manager processes it')  # pyright: ignore[reportPrivateUsage]
-    reaped, prefork._reaped = prefork._reaped, []  # pyright: ignore[reportPrivateUsage]
-    for pid in reaped:
-        prefork._stopped(pid)  # pyright: ignore[reportPrivateUsage]
-    ok(424242 not in prefork._pool, 'the worker is stopped once the manager processes it')  # pyright: ignore[reportPrivateUsage]
+    exists = os.path.exists
+
+    def created_after(path):
+        result = exists(path)
+        file.spew(b'4242\n')
+        return result
+
+    os.path.exists = created_after
+    try:
+        prefork.ensure_pid_file(os.getpid())
+        err = None
+    except Exception as e:
+        err = str(e)
+    finally:
+        os.path.exists = exists
+    is_ok(err, None, 'no error')
+    is_ok(file.slurp(), b'4242\n', 'file of the other process')
+
+# Not in Mojolicious: the last heartbeat of a worker comes after the manager has waited for heartbeats, and before it reaps
+# the worker
+with subtest('Worker that stops right after its first heartbeat'):
+
+    class Manager(Pyjo.Server.Prefork.object):
+        def _signal(self):
+            os.write(self._writer, b'4242:0\n')
+            self._reaped.append(4242)
+
+        def _spawn(self, management=False):
+            pass
+
+    prefork = Manager(pid_file=tempdir().child('prefork.pid'), workers=1)
+    prefork.app.log.level = 'fatal'
+    prefork._reader, prefork._writer = os.pipe()
+    prefork._wakee, waker = socket.socketpair()
+    waker.send(b'x')
+    prefork._pool[4242] = {'time': time.monotonic()}
+    events = []
+    prefork.on('heartbeat', lambda prefork, pid: events.append(('heartbeat', pid)))
+    prefork.on('finish', lambda prefork, graceful: events.append(('finish', graceful)))
+    prefork._manage()
+    is_deeply_ok(events, [('heartbeat', 4242)], 'heartbeat has been read, and the manager does not shut down')
+    is_deeply_ok(prefork._pool, {}, 'worker has stopped')
+    os.close(prefork._reader)
+    os.close(prefork._writer)
+    prefork._wakee.close()
+    waker.close()
 
 with subtest('Multiple workers and graceful shutdown'):
     dir = tempdir()
