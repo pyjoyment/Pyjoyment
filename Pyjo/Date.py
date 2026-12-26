@@ -204,7 +204,9 @@ class Pyjo_Date(Pyjo.Base.object, Pyjo.String.Mixin.object):
         # RFC 822/1123 (Sun, 06 Nov 1994 08:49:37 GMT)
         # RFC 850/1036 (Sunday, 06-Nov-94 08:49:37 GMT)
         offset = 0
-        if m := re.search(r'^\w+\W+(\d+)\W+(\w+)\W+(\d+)\W+(\d+):(\d+):(\d+)\W*\w+$', date):
+        # Unlike Mojolicious before 9.56: the seconds are possessive, so a date without a trailing time zone, as
+        # "Sun, 06 Nov 1994 08:49:37", does not match with the seconds cut short and a digit taken for the zone
+        if m := re.search(r'^\w+\W+(\d+)\W+(\w+)\W+(\d+)\W+(\d+):(\d+):(\d++)\W*\w+$', date):
             day, month, year, h, mi, s = m[1], MONTH_NUMBERS.get(m[2]), m[3], m[4], m[5], m[6]
 
         # RFC 3339 (1994-11-06T08:49:37Z)

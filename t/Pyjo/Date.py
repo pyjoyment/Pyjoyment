@@ -49,6 +49,8 @@ with subtest('Invalid string'):
     is_ok(Pyjo.Date.new('Sun Nov  6 08:49:37 1994 GARBAGE').epoch, None, 'no epoch value')
     is_ok(Pyjo.Date.new('Fri, 75 May 2011 99:99:99 GMT').epoch, None, 'no epoch value')
     is_ok(Pyjo.Date.new('0000-00-00T00:00:00+01:00').epoch, None, 'no epoch value')
+    # A date without a time zone is invalid, where it used to be parsed with its seconds cut short (Mojolicious 9.56)
+    is_ok(Pyjo.Date.new('Sun, 06 Nov 1994 08:49:37').epoch, None, 'no epoch value without a time zone')
     # Not in Mojolicious: a number with more digits than int of Python converts is not a date, not a ValueError
     is_ok(Pyjo.Date.new('9' * 5000).epoch, None, 'no epoch value for a huge epoch')
     is_ok(Pyjo.Date.new('Mon, ' + '9' * 5000 + ' Jan 2020 00:00:00 GMT').epoch, None, 'no epoch value for a huge day')
