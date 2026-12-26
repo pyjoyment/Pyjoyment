@@ -49,7 +49,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Routes::Match
-<https://github.com/mojolicious/mojo/blob/v9.55/lib/Mojolicious/Routes/Match.pm>`_ of Mojolicious 9.55.
+<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Routes/Match.pm>`_ of Mojolicious 9.56.
 """
 
 import Pyjo.Base
@@ -211,9 +211,11 @@ class Pyjoyment_Routes_Match(Pyjo.Base.object):
             if r.is_websocket and not websocket:
                 return False
 
-            # Partial
+            # Partial (has to end at a separator)
             empty = not path or path == '/'
             if partial:
+                if path and path[0] not in '/.':
+                    return False
                 captures['path'] = path
                 self.endpoint = r
                 empty = True

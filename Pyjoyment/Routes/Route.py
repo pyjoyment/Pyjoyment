@@ -104,7 +104,7 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
             boolean = r.partial
             r.partial = boolean
 
-        Route has no specific end, remaining characters will be captured in
+        Route has no specific end, the remaining path will be captured in
         ``path``.
         """
 

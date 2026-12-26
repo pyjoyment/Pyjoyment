@@ -1032,6 +1032,9 @@ with subtest('Partial route'):
     m = Pyjoyment.Routes.Match.new(root=r)
     m.find(c, method='GET', path='/partial.test')
     is_deeply_ok(m.stack, [{'controller': 'foo', 'action': 'bar', 'path': '.test'}], 'right structure')
+    m = Pyjoyment.Routes.Match.new(root=r)
+    m.find(c, method='GET', path='/partialtest')
+    is_deeply_ok(m.stack, [], 'empty stack')
 
 with subtest('Similar routes with placeholders'):
     c = Pyjoyment.Controller.new()
