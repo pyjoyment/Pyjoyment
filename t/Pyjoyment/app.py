@@ -971,6 +971,9 @@ throws_ok(
     'right error',
 )
 
+# The application of the tests above, as the subtests below have applications of their own
+t_app = t
+
 with subtest('Route shortcuts'):
     app_ = Pyjoyment.new()
     for method in ('delete', 'get', 'options', 'patch', 'post', 'put', 'query'):
@@ -999,6 +1002,31 @@ with subtest('Route shortcuts'):
     t.get_ok('/under/inner', {'X-Pass': 1}).status_is(200).content_is('inner')
     t.get_ok('/under/inner').status_is(403).content_is('denied')
     t.websocket_ok('/ws').send_ok('hi').message_ok().message_is('echo: hi').finish_ok()
+
+with subtest('Path traversal (path changed by hook)'):
+    for changed in ('/assets/..%2F..%2Fsecret.txt', '/../secret.txt'):
+        app_ = Pyjoyment.new()
+        app_.static.paths = [t_app.app.home.child('public').to_str()]
+        app_.hook('before_dispatch', lambda c, changed=changed: c.req.url.path.parse(changed))
+        Pyjo.Test.Pyjo.new(app_).get_ok('/').status_is(404)
+
+with subtest('Path traversal (paths that are not canonical)'):
+    t_app.get_ok('/%2Fhello.txt').status_is(404)
+    t_app.get_ok('/.../hello.txt').status_is(404)
+    t_app.get_ok('/hello.txt/').status_is(200)
+
+with subtest('Path traversal (embedded application)'):
+    app_ = Pyjoyment.new()
+    embedded = Pyjoyment.new()
+    for a in (app_, embedded):
+        a.log.level = 'fatal'
+    embedded.static.paths = [t_app.app.home.child('public').to_str()]
+    app_.routes.any('/embedded').set(partial=True).to(app=embedded)
+    t = Pyjo.Test.Pyjo.new(app_)
+    t.get_ok('/embedded/assets/foo.ab1234cd5678ef.css').status_is(200)
+    t.get_ok('/embedded/%61ssets/foo.ab1234cd5678ef.css').status_is(200)
+    t.get_ok('/embedded/%2561ssets/foo.ab1234cd5678ef.css').status_is(404)
+    t.get_ok('/embedded/assets/..%252F..%252Fsecret.txt').status_is(404)
 
 
 done_testing()
