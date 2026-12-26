@@ -46,8 +46,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Content::Single <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Content/Single.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Content::Single <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Content/Single.pm>`_
+of Mojolicious 9.56.
 """
 
 import Pyjo.Asset
@@ -87,6 +87,7 @@ class Pyjo_Content_Single(Pyjo.Content.object):
 
         self._asset = asset
         self._body_size: int | None = None
+        self._detected = False
         self._read = self.on('read', _read)
 
     @property
@@ -168,8 +169,11 @@ class Pyjo_Content_Single(Pyjo.Content.object):
         # Parse headers
         self._parse_until_body(chunk)
 
-        # Parse body
-        if not (self.auto_upgrade and self.boundary is not None):
+        # Parse body (multipart content only has to be detected once, when the headers are complete)
+        detect = self._state != 'headers' and not self._detected
+        if detect:
+            self._detected = True
+        if not (detect and self.auto_upgrade and self.boundary is not None):
             return super().parse()
 
         # Content needs to be upgraded to multipart, with the state and the subscribers of this content, as %$self

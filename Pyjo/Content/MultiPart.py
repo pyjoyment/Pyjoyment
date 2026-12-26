@@ -271,7 +271,9 @@ class Pyjo_Content_MultiPart(Pyjo.Content.object):
     @staticmethod
     def _read(multi: 'Pyjo_Content_MultiPart', chunk: bytes) -> None:
         multi._multipart += chunk
-        boundary = (multi.boundary or '').encode('latin-1')
+        if multi._boundary is None:
+            multi._boundary = multi.boundary
+        boundary = (multi._boundary or '').encode('latin-1')
         while (multi._multi_state or 'multipart_preamble') != 'finished':
             state = multi._multi_state = multi._multi_state or 'multipart_preamble'
 

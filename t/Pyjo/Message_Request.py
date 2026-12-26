@@ -1458,6 +1458,27 @@ with subtest('Parse HTTP 1.1 multipart request (without upgrade)'):
     ok(not req.content.is_multipart, 'no multipart content')
     like_ok(req.content.asset.slurp(), rb'------------0xKhTmLbOuNdArY--$', 'right content')
 
+with subtest('Parse HTTP 1.1 request with "Content-Type" changed between chunks'):
+    with subtest('Multipart'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Length: 109\x0d\x0a')
+        req.parse(b'Content-Type: multipart/form-data; boundary=a\x0d\x0a\x0d\x0a')
+        req.parse(b'--a\x0d\x0aContent-Disposition: form-data; name="x"\x0d\x0a\x0d\x0a1\x0d\x0a')
+        req.headers.content_type = 'multipart/form-data; boundary=b'
+        req.parse(b'--a\x0d\x0aContent-Disposition: form-data; name="y"\x0d\x0a\x0d\x0a2\x0d\x0a--a--')
+        ok(req.is_finished, 'request is finished')
+        is_ok(len(req.content.parts), 2, 'right number of parts')
+        is_ok(req.param('y'), '2', 'right value')
+
+    with subtest('Single'):
+        req = Pyjo.Message.Request.new()
+        req.parse(b'POST / HTTP/1.1\x0d\x0aContent-Length: 2\x0d\x0aContent-Type: text/plain\x0d\x0a\x0d\x0aa')
+        req.headers.content_type = 'multipart/form-data; boundary=b'
+        req.parse(b'b')
+        ok(req.is_finished, 'request is finished')
+        ok(not req.content.is_multipart, 'no multipart content')
+        is_ok(req.body, b'ab', 'right content')
+
 with subtest('Parse HTTP 1.1 multipart request with "0" filename'):
     req = Pyjo.Message.Request.new()
     req.parse(b'GET /foo/bar/baz.html?foo13 HTTP/1.1\x0d\x0a')
