@@ -5,6 +5,7 @@ import Pyjo.Prove
 from Pyjo.Test import *
 
 import contextlib
+import glob
 import io
 import os
 import re
@@ -397,8 +398,18 @@ with subtest('Find scripts'):
         is_ok(ignoring(os.path.join('sub', '')), ['a.py', 'b.py'], 'without a directory with a separator at its end')
         is_ok(ignoring('a.py', os.path.join('sub', 'c.py')), ['b.py'], 'without files')
         is_ok(ignoring('su', 'a'), ['a.py', 'b.py', 'sub/c.py'], 'not by the start of a name')
-        is_ok(ignoring('.'), [], 'without the directory itself')
+        is_ok(ignoring('.'), ['a.py', 'b.py', 'sub/c.py'], 'a directory that is named')
         is_ok(ignoring('sub', paths=[os.path.join(tmp, 'sub', 'c.py')]), ['sub/c.py'], 'a script that is named')
+
+        def ignoring_glob(*patterns):
+            patterns = [os.path.join(glob.escape(tmp), pattern) for pattern in patterns]
+            found = Pyjo.Prove.find_scripts([tmp], '.py', True, ignore_glob=patterns)
+            return [os.path.relpath(p, tmp).replace(os.sep, '/') for p in found]
+
+        is_ok(ignoring_glob('s*'), ['a.py', 'b.py'], 'without the directories of a pattern')
+        is_ok(ignoring_glob('*c.py'), ['a.py', 'b.py'], 'without the files of a pattern in any directory')
+        is_ok(ignoring_glob('[ab].py'), ['sub/c.py'], 'without the files of a pattern with a set')
+        is_ok(ignoring_glob('?', 'c.py'), ['a.py', 'b.py', 'sub/c.py'], 'the whole path matches')
 
 with subtest('Run passing and skipped scripts'):
     out, code = prove('pass.py', 'skip.py')
@@ -606,7 +617,13 @@ with subtest('Ignored files and directories'):
     like_ok(err, r'^pyjo-prove: --ignore t/gone: no such file or directory\n', 'warning of a path that does not exist')
     is_ok(code, 1, 'right exit status')
 
-    out, err, code = prove_stderr('-r', '--ignore', 't', 't', scripts=scripts)
+    # From the current directory, where * matches the separators too, as pytest does
+    out, err, code = prove_stderr('-r', '--ignore-glob', '*/lib', '--ignore-glob', 't/[b-z].py', 't', scripts=scripts)
+    like_ok(out, r'(?m)^Files=1, Tests=2, ', 'scripts of the patterns not in the results')
+    is_ok(err, '', 'no warning')
+    is_ok(code, 0, 'right exit status')
+
+    out, err, code = prove_stderr('-r', '--ignore-glob', 't/*', 't', scripts=scripts)
     is_ok(err, 'No tests found.\n', 'nothing left')
     is_ok(code, 1, 'right exit status')
 
