@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 
 # The application of plugins/pyjoyment/skills/deploy/SKILL.md in the file that its first line names, as a coding agent
-# writes it, with its probes, and the generators and the options of the servers that the skill names
+# writes it, with its probes, and the options of the servers that the skill names
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
 Skills = importlib.import_module('Skills')
 
@@ -104,31 +104,12 @@ with subtest('Metrics'):
     names = {m.name for m in reader.collect().resource_metrics[0].scope_metrics[0].metrics}
     is_deeply_ok(sorted(names), ['shop.orders', 'shop.payment.duration', 'shop.queue.size'], 'instruments')
 
-with subtest('Generators'):
-    for generator in (['pyproject'], ['dockerfile', '-p', '8080'], ['kubernetes', '-i', 'myapp']):
-        stdout, status = run('app.py', 'generate', *generator)
-        is_ok(status, 0, f'generate {generator[0]}')
-    ok(os.path.isfile(tmp.child('pyproject.toml').to_str()), 'pyproject.toml')
-    dockerfile = tmp.child('Dockerfile').slurp().decode()
-    like_ok(dockerfile, r'CMD \["python", "app.py", "prefork"\]', 'prefork')
-    like_ok(dockerfile, r'HEALTHCHECK .*/livez', 'HEALTHCHECK of /livez')
-    for name in ('base/kustomization.yaml', 'dev/kustomization.yaml', 'prod/kustomization.yaml'):
-        ok(os.path.isfile(tmp.child('kubernetes', *name.split('/')).to_str()), f'kubernetes/{name}')
-    like_ok(tmp.child('kubernetes', 'base', 'probes.yaml').slurp().decode(), r'/readyz', 'readiness probe')
-
 with subtest('Options of the servers'):
     stdout, status = run('app.py', 'prefork', '--help')
     for option in ('-w, --workers', '-l, --listen', '-p, --proxy', '-G, --graceful-timeout', '-S, --shutdown-delay'):
         like_ok(stdout, re.escape(option), option)
     stdout, status = run('app.py', 'generate', 'dockerfile', '--help')
-    for option in (
-        '-p, --port',
-        '-G, --graceful-timeout',
-        '-t, --target',
-        '-u, --user',
-        '-c, --compress',
-        '-a, --apt-package',
-    ):
+    for option in ('-c, --compress', '-a, --apt-package'):
         like_ok(stdout, re.escape(option), option)
     stdout, status = run('app.py', 'generate', 'lambda-zip', '--help')
     like_ok(stdout, re.escape('-c, --compress'), '-c, --compress of lambda-zip')
@@ -168,7 +149,8 @@ with subtest('Precompressed static files'):
         repr(t.app.static.encodings),
         'default encodings',
     )
-    tmp.child('Dockerfile').remove()
+    stdout, status = run('app.py', 'generate', 'pyproject')
+    is_ok(status, 0, 'generate pyproject')
     stdout, status = run('app.py', 'generate', 'dockerfile', '--compress', 'public')
     is_ok(status, 0, 'generate dockerfile --compress')
     dockerfile = tmp.child('Dockerfile').slurp().decode()

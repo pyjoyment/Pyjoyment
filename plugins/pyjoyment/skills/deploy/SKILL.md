@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: Run and deploy a Pyjoyment application. Use for its servers (daemon, prefork, prethread, the zero downtime of pyjo-hot, pyjo-reload in development), their options and PYJO_* variables, the options of gunicorn translated into prefork, reverse proxies and TLS, the security headers of HSTS, CSP with its reports and nonce, and Permissions-Policy, graceful stops, the Health plugin for probes, the AccessLog plugin for the access log of the requests, the metrics of app.metrics with the API of OpenTelemetry and the management port, the Cache-Control and the precompressed gzip, brotli and zstd variants of the static files, and the generators of a pyproject.toml, a Dockerfile, the manifests of Kubernetes and the ZIP files of AWS Lambda, and WSGI, ASGI and FastCGI servers in front of it.
+description: Run a Pyjoyment application in production, on any host. Use for its servers (daemon, prefork, prethread, the zero downtime of pyjo-hot, pyjo-reload in development), their options and PYJO_* variables, the options of gunicorn translated into prefork, reverse proxies and TLS, the security headers of HSTS, CSP with its reports and nonce, and Permissions-Policy, graceful stops, the Health plugin for probes, the AccessLog plugin for the access log of the requests, the metrics of app.metrics with the API of OpenTelemetry and the management port, the Cache-Control and the precompressed gzip, brotli and zstd variants of the static files, and WSGI, ASGI and FastCGI servers in front of it. Where the application runs, as a container, Kubernetes, Cloud Run or AWS Lambda, is the skill hosting.
 ---
 
 # Deployment
@@ -9,9 +9,10 @@ An application of Pyjoyment serves HTTP and WebSockets with its own servers,
 which its commands start, `python app.py daemon` or `python -m MyApp
 prefork`. An option of a server has a variable of its own, `PYJO_` and its
 name, as `PYJO_WORKERS` for `--workers`, so the environment of a container
-configures it without its command line. The generators write the files of a
-deployment for the application: `pyproject.toml`, a `Dockerfile`, the
-manifests of Kubernetes, and the ZIP files of AWS Lambda.
+configures it without its command line. Where the application runs, as a public
+image without a build, an image of its own, Kubernetes, Google Cloud Run, AWS
+Lambda or a machine with systemd, and what each of them needs, is the skill
+`hosting`.
 
 ## The application
 
@@ -71,15 +72,6 @@ python app.py prefork -l 'h2c://127.0.0.1:8080'             # HTTP/2 with prior 
 - `-m production` or `PYJO_MODE=production` hides the details of the
   exception pages, and a plugin of configuration reads `myapp.production.yml`; `PORT` of a platform, as
   Cloud Run or Knative, is the port when `-l` and `PYJO_LISTEN` are not given.
-- Cloud Run keeps some paths that end with `z` for itself, so give the plugin
-  others: `plugin('Health', livez='/health/live', readyz='/health/ready',
-  healthz=None)`. It gives 10 seconds to stop (`generate dockerfile
-  --graceful-timeout 8`), no CPU between the requests without
-  `--no-cpu-throttling`, and needs `PYJO_REVERSE_PROXY=1`. `generate
-  cloud-run-source` writes `dist/source.tar.gz`, which Cloud Run runs on its
-  base image of Python without a build, a preview. A function of Cloud Run
-  returns the WSGI application, `application = app.start()` with `PYJO_WSGI=1`,
-  from `def hello(request)` of `main.py`, without WebSockets.
 - INT and TERM stop gracefully, waiting for the requests in progress up to
   `--graceful-timeout` (25 seconds), and `--shutdown-delay` (`PYJO_SHUTDOWN_DELAY`)
   keeps serving with a failing `/readyz` before, so that a load balancer moves
@@ -254,52 +246,6 @@ its responses.
 - CORS, for the pages of other sites that read the application, is
   `plugin('CORS')`, of the skill `api`.
 
-## Containers, Kubernetes and AWS Lambda
-
-```sh
-python app.py generate pyproject                   # the project of uv, with the dependencies of the script
-python app.py generate dockerfile -p 8080          # Dockerfile and .dockerignore, prefork with a HEALTHCHECK of /livez
-python app.py generate kubernetes -i myapp         # kubernetes/base, dev and prod for Kustomize
-python app.py generate lambda-zip                  # the ZIP files of a function and of its layers
-python app.py generate lambda-zip --function-only  # the function alone, for the public layers
-docker build -t myapp . && docker run -p 8080:8080 myapp
-kubectl apply -k kubernetes/prod
-```
-
-- The `Dockerfile` runs `prefork` on `PORT` in the mode `production`, with a
-  `HEALTHCHECK` of `/livez`; `--graceful-timeout` and `--user` adjust it, and
-  `--target lambda` makes an image of AWS Lambda.
-- `kubernetes/dev` runs the files of the project from a ConfigMap on the image
-  of uv, `kubernetes/prod` the image of `-i`, with the probes of `/livez` and
-  `/readyz` and the graceful stop of the pods. `--grace-period 30` keeps the
-  `terminationGracePeriodSeconds` of Kubernetes, with the graceful timeout of
-  what the shutdown delay and 5 seconds leave, 20 seconds, and
-  `--liveness-probe 8080` puts the liveness probe on `tcpSocket` of the port,
-  for workers of `-c 1`.
-  `--management-port 9090` adds a port of management to the container and the
-  Service, with `PYJO_LISTEN`, and with `plugin('Health', management=True)`
-  the startup and readiness probes there, both on `/readyz`, and the liveness on `tcpSocket` of
-  the port of the application; an existing `base/deployment.yaml` and
-  `base/service.yaml` are written once, so remove them first.
-- On AWS Lambda the script ends with `handler = app.start()`: the runtime of
-  Python calls `app.handler`, and a custom runtime runs the script itself.
-- The public layers of
-  [Pyjoyment-Lambda-Layers](https://github.com/pyjoyment/Pyjoyment-Lambda-Layers),
-  as `python3_14-arm64` of Python for `provided.al2023` and
-  `pyjoyment-0_3_0-python3_14` of Pyjoyment 0.3.0, also for the runtime
-  `python3.14`, are taken by the ARN of a version, which the index of a
-  release gives, with the aliases of the latest Pyjoyment, as
-  `pyjoyment-python3_14`, in the index of the latest release:
-  `python -m Pyjo 'g("https://github.com/pyjoyment/Pyjoyment-Lambda-Layers/releases/latest/download/layers.json").json("/pyjoyment-python3_14/eu-central-1")'`.
-  `--function-only` tells the version of Pyjoyment of the dependencies, which
-  the layer of Pyjoyment is to have: the layers of an older version are in
-  the latest release whose tag has it, as `0.3.0+2026.11.05`, and those of a
-  version come after its release, so a function of an unreleased checkout
-  takes a layer of its own build. The public layer of Pyjoyment has
-  Pyjo-AWS too: `--layer-package Pyjo-AWS` leaves it out of the function, as
-  the layer of its own build does, while another distribution of the namespace
-  `Pyjo`, as Pyjo-MCP, stays in the function.
-
 ## Precompressed static files
 
 Static files are served as they are; `renderer.compress` gzips only the
@@ -401,7 +347,6 @@ PYJO_LISTEN='fcgi://127.0.0.1:9000' python app.py daemon    # FastCGI behind ngi
 - Pyjoyment.Plugin.Health: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Plugin_Health.html
 - Pyjo.Server.Prefork: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Server_Prefork.html
 - From gunicorn: https://pyjoyment.readthedocs.io/en/stable/guides/gunicorn.html
-- generate dockerfile: https://pyjoyment.readthedocs.io/en/stable/api/Pyjoyment_Command_Author_generate_dockerfile.html
 - Rendering, precompressed static files: https://pyjoyment.readthedocs.io/en/stable/guides/rendering.html#precompressed-static-files
 - Cookbook, metrics: https://pyjoyment.readthedocs.io/en/stable/guides/cookbook.html#metrics
 - Pyjo.Metrics: https://pyjoyment.readthedocs.io/en/stable/api/Pyjo_Metrics.html
