@@ -17,6 +17,7 @@ script, which shows the same thing in Perl.
 | `lambda_zip/`          | the same, on a custom runtime with the ZIP files of `generate lambda-zip`                              |
 | `cloud_run/`           | an application of `Pyjoyment.Lite` in a container of Google Cloud Run, deployed with OpenTofu          |
 | `cloud_run_source/`    | the same, from its source on the base image of Cloud Run, without an image of its own                  |
+| `cloud_run_image/`     | the same, on the public image of Pyjoyment, with the script in a secret or in a bucket                 |
 | `cloud_run_functions/` | the same, as a function of Cloud Run, on Functions Framework, which Cloud Build builds                 |
 | `ua/`                  | the user agent: requests, web scraping, and a server and a user agent in one event loop                |
 | `test_service/`        | a test of `Pyjo.Test` that runs again and again as a service, with its results in the log              |
@@ -89,6 +90,8 @@ image of `generate dockerfile`, which its OpenTofu builds and deploys, as
 `cloud_run_source/` from the archive of `generate cloud-run-source`, on the base
 image of Cloud Run, as
 [`cloud_run_source/README.md`](cloud_run_source/README.md) says. The one of
+`cloud_run_image/` runs on the public image of Pyjoyment, without a build, as
+[`cloud_run_image/README.md`](cloud_run_image/README.md) says. The one of
 `cloud_run_functions/` runs as a function of Cloud Run, which returns its WSGI
 application, as
 [`cloud_run_functions/README.md`](cloud_run_functions/README.md) says.

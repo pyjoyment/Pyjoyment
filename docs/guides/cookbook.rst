@@ -1843,6 +1843,10 @@ Storage instead, which the service mounts as ``/app``, with the role
         --add-volume-mount volume=app,mount-path=/app --no-invoker-iam-check \
         --set-env-vars PYJO_GRACEFUL_TIMEOUT=8,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
 
+The directory `examples/cloud_run_image
+<https://github.com/pyjoyment/Pyjoyment/tree/main/examples/cloud_run_image>`_
+of the repository deploys both with OpenTofu.
+
 Cloud Run also runs an application from its source, on its own base image of
 Python, without a ``Dockerfile`` and without a build, which is a preview.
 Nothing is installed there, so the archive brings the dependencies, which
