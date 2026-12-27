@@ -143,11 +143,14 @@ with subtest('Description'):
         re.compile(r'^Option --compress-encoding needs --compress'),
         'encoding alone',
     )
-    throws_ok(
-        lambda: generate(tmp, '--unknown'),
-        re.compile(r'Usage: APPLICATION generate cloud-run-source'),
-        'unknown option',
-    )
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        throws_ok(
+            lambda: generate(tmp, '--unknown'),
+            re.compile(r'Usage: APPLICATION generate cloud-run-source'),
+            'unknown option',
+        )
+    like_ok(stderr.getvalue(), r'^Unknown option: unknown', 'warning')
 
 with subtest('Attributes'):
     cloud_run_source = Pyjoyment.Command.Author.generate.cloud_run_source.new()
