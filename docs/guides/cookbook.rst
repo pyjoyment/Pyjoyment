@@ -1831,6 +1831,17 @@ service account of the service needs the role
 
 A new version of the script is a new version of the secret, which
 ``gcloud run services update --update-secrets /app/app.py=myapp:2`` deploys.
+A larger script, or an application of many files, is in a bucket of Cloud
+Storage instead, which the service mounts as ``/app``, with the role
+``roles/storage.objectViewer`` of its service account on the bucket.
+
+.. code-block:: console
+
+    $ gcloud storage cp --recursive app.py lib templates public gs://myapp-source
+    $ gcloud run deploy myapp --image docker.io/pyjoyment/pyjoyment:python3.15 \
+        --add-volume name=app,type=cloud-storage,bucket=myapp-source,readonly=true \
+        --add-volume-mount volume=app,mount-path=/app --no-invoker-iam-check \
+        --set-env-vars PYJO_GRACEFUL_TIMEOUT=8,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
 
 Cloud Run also runs an application from its source, on its own base image of
 Python, without a ``Dockerfile`` and without a build, which is a preview.
