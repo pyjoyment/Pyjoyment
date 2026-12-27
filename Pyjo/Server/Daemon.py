@@ -246,7 +246,8 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         self._managed: bool | None = None
 
         # Not in Mojolicious: the rest of a request that has its response already, as one over a limit, is read before the
-        # connection is closed, as a close with unread data resets it, which loses the response on Windows
+        # connection is closed, as a close with unread data resets it, which loses the response on Windows, and so are the
+        # frames of the client of a WebSocket that the server has closed
         self.lingering_timeout = lingering_timeout
         """::
 
@@ -257,7 +258,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         been read to its end, as one that exceeds a limit, is kept open after its
         response, to read and discard the rest of the request, so that the
         client receives the response before the connection is closed, defaults
-        to ``5``.
+        to ``5``. A WebSocket that the server closes is kept open as long for
+        the close frame of the client, so that the client receives the one of
+        the server with its code.
         """
 
         self.max_clients = max_clients
@@ -965,6 +968,9 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         if c is None or (tx := c.get('tx')) is None:
             return
         if tx.is_websocket:
+            # Not in Mojolicious: once the client has answered the close frame of the server
+            if not tx._discard():
+                return self._linger(id, tx)
             return self._remove(id)
 
         # Finish transaction
@@ -1012,8 +1018,10 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
 
     # Not in Mojolicious: the end of the response, with the rest of the request read and discarded until the client closes
     # the connection or the lingering timeout, as a close with unread data resets the connection, which loses the response
-    # on Windows, as it does on other systems where the reset comes before the client has read it
-    def _linger(self, id: str) -> None:
+    # on Windows, as it does on other systems where the reset comes before the client has read it. The same goes for a
+    # WebSocket that the server closes, whose client may still send messages, and would get 1006 for the code of the close
+    # frame, above all behind a proxy, which gives up at the first write that fails
+    def _linger(self, id: str, ws: Pyjo.Transaction.WebSocket.object | None = None) -> None:
         stream = self.ioloop.stream(id)
         stopped = self._connections.get(id, {}).get('stopped')
         self._close(id)
@@ -1022,12 +1030,25 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         stream.unsubscribe('read')
         if stopped:
             stream.start()
+        timer = self.ioloop.timer(self.lingering_timeout, lambda loop: loop.remove(id))
+
+        # The close frame of the client ends the connection (RFC 6455 7.1.1), which stays open in both directions until
+        # then, as a proxy may take the end of one for the end of both
+        if ws is not None:
+            loop = weakref.ref(self.ioloop)
+
+            def read(stream: Pyjo.IOLoop.Stream.object, chunk: bytes) -> None:
+                if ws._discard(chunk) and (ioloop := loop()) is not None:  # pyright: ignore[reportPrivateUsage]
+                    ioloop.remove(timer)
+                    ioloop.remove(id)
+
+            stream.on('read', read)
+            return
 
         # The end of the response, which a TLS connection cannot send without its own close
         if not isinstance(handle := stream.handle, ssl.SSLSocket):
             with contextlib.suppress(OSError):
                 handle.shutdown(socket.SHUT_WR)
-        self.ioloop.timer(self.lingering_timeout, lambda loop: loop.remove(id))
 
     # Not in Mojolicious: a connection through a listen socket of management, or None for a server without one, as the
     # condition management of Pyjoyment.Routes takes it; a worker of Pyjo.Server.Prefork that closed the listen sockets
