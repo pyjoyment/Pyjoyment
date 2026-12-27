@@ -102,6 +102,12 @@ gcloud run deploy myapp --source . \
   `gcloud run services update myapp --update-secrets /app/app.py=myapp:2`. The
   second one builds the `Dockerfile` of `generate dockerfile -p 8080
   --graceful-timeout 8` in the cloud.
+- An application of many files, or a larger script, runs without a build too,
+  from a bucket of Cloud Storage in the place of the secret:
+  `--add-volume name=app,type=cloud-storage,bucket=myapp-source,readonly=true
+  --add-volume-mount volume=app,mount-path=/app`, with the role
+  `roles/storage.objectViewer` on the bucket. Cloud Run mounts no parameter of
+  Parameter Manager.
 - Only the callers with `roles/run.invoker` reach the service, unless
   `--no-invoker-iam-check` opens it to anyone.
 - Cloud Run keeps some paths that end with `z` for itself, so give the plugin
