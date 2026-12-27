@@ -282,7 +282,7 @@ __DATA__
 <script>
   const ws = new WebSocket('<%= url.to_abs() %>');
   ws.onmessage = function (event) { document.body.append(event.data) };
-  ws.onopen    = function (event) { ws.send('https://mojolicious.org') };
+  ws.onopen    = function (event) { ws.send('https://pyjoyment.dev') };
 </script>
 """
 
