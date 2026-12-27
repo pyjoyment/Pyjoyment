@@ -291,12 +291,14 @@ with subtest('Description'):
     )
     unlike_ok(read(tmp, 'prod/deployment.yaml'), r'preStop', 'no preStop')
 
-    # dev, on the image of uv, with the group dev and the server daemon in the operating mode development
+    # dev, on the image of Pyjoyment, with the group dev and the server daemon in the operating mode development
     deployment = read(tmp, 'dev/deployment.yaml')
-    like_ok(deployment, rf'image: ghcr\.io/astral-sh/uv:python{python}-trixie-slim', 'image of uv')
+    like_ok(deployment, rf'(?m)image: ghcr\.io/pyjoyment/pyjoyment:python{python}$', 'image of Pyjoyment')
+    unlike_ok(deployment, r'UV_CACHE_DIR', 'cache of the image')
     like_ok(deployment, r'uv sync --no-install-project && exec /uv/venv/bin/python -m Pyjoyment daemon"', 'daemon')
     like_ok(deployment, r'- name: PYJO_MODE\n              value: development', 'development')
     like_ok(deployment, r'- name: UV_PROJECT_ENVIRONMENT\n              value: /uv/venv', 'environment')
+    like_ok(deployment, r'- name: VIRTUAL_ENV\n              value: /uv/venv', 'environment in the place of the image')
     like_ok(deployment, r'command: \["sh", "-c", "cp -RL /files/\* /app"\]', 'copy of the ConfigMap')
 
     # The ConfigMap of a copy of the application, without hidden files, __pycache__, dist and kubernetes
