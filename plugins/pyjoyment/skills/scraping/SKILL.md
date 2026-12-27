@@ -117,8 +117,11 @@ print(dom)
 ## One-liners
 
 A request whose answer is needed once, and not a script, is a one-liner of
-`python -m Pyjo`, as `python -m Pyjo 'g("https://example.com").dom().at("title").text'`,
-which the skill `oneliners` has.
+`python -m Pyjo`, which the skill `oneliners` has:
+
+```sh
+uvx -q --from Pyjoyment python -P -m Pyjo 'g("https://pyjoyment.dev").dom().at("title").text'
+```
 
 `from Pyjo import *` gives the same functions to a script: `g`, `p`, `w`
 and the other methods of HTTP, the `result` of `Pyjo.UserAgent.get` and the

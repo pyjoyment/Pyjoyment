@@ -33,6 +33,8 @@ def remote(c):
     host, path = c.req.headers.host, c.req.url.path.to_str()
     if host == 'example.com' and path == '/':
         return c.render(data=EXAMPLE.encode(), format='html')
+    if host == 'pyjoyment.dev' and path == '/':
+        return c.render(data=b'<html><head><title>Pyjoyment</title></head><body></body></html>', format='html')
     if host == 'mojolicious.org' and path == '/':
         return c.render(data=MOJOLICIOUS.encode(), format='html')
     if host == 'mojolicious.org' and path == '/mojo/logo-white.png':
