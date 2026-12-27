@@ -514,10 +514,39 @@ as Cloud Run and Kubernetes read with their levels and fields, see
     $ docker run -d -p 3000:3000 -e PYJO_LOG_FORMAT=json --name myapp_container myapp_image
     ...
 
+An application of one script needs no image of its own.
+`Pyjoyment-Docker-Images
+<https://github.com/pyjoyment/Pyjoyment-Docker-Images>`_ publishes images for
+x86-64 and ARM64 with Python, uv, Pyjoyment and its distributions, as
+`Pyjo-AWS <https://github.com/pyjoyment/Pyjo-AWS>`_ and `Pyjo-GCP
+<https://github.com/pyjoyment/Pyjo-GCP>`_, as ``ghcr.io/pyjoyment/pyjoyment``
+and ``docker.io/pyjoyment/pyjoyment``, which run ``app.py`` of the directory
+``/app`` with the pre-forking server in the operating mode ``production``.
+
+.. code-block:: console
+
+    $ docker run --rm -p 3000:3000 -v ./myapp.py:/app/app.py:ro ghcr.io/pyjoyment/pyjoyment
+    ...
+
+``uv run`` starts the script with the dependencies of its inline metadata
+instead, and downloads only the ones that the image does not have, so it is
+the way for development, and for a script that needs other packages.
+
+.. code-block:: console
+
+    $ docker run --rm -p 3000:3000 -v ./myapp.py:/app/app.py:ro ghcr.io/pyjoyment/pyjoyment \
+        uv run --script app.py daemon
+    ...
+
+The tag ``latest`` moves with each release, and a tag as ``python3.15`` keeps
+the version of Python. A deployment names the version of Pyjoyment too, as
+the tags of the repository do, and an application that is more than a script is
+an image of its own, which can start ``FROM`` this one.
+
 For Kubernetes, :mod:`Pyjoyment.Command.Author.generate.kubernetes` generates
 the manifests of Kustomize, with an overlay ``prod`` that runs the image of
 the ``Dockerfile``, and an overlay ``dev`` that runs the application without
-an image of its own, on the image of uv, from a ConfigMap with the server
+an image of its own, on the public image, from a ConfigMap with the server
 ``daemon``, or with ``--host-path`` from the directory of the project, which a
 local cluster, as the one of Docker Desktop or OrbStack, mounts, with
 ``pyjo-reload``. ``--server`` chooses another server, with its options after
@@ -1785,6 +1814,43 @@ service. The directory `examples/cloud_run
 <https://github.com/pyjoyment/Pyjoyment/tree/main/examples/cloud_run>`_ of the
 repository deploys the application above with OpenTofu, with its image, its
 registry, its service account and its probes.
+
+An application of one script runs on the public image of Pyjoyment, without a
+``Dockerfile``, a build and a registry: the script is a secret of Secret
+Manager, of 64 KiB at most, which Cloud Run mounts as ``/app/app.py``. Its
+packages are the ones of the image, whatever its inline metadata says, and the
+service account of the service needs the role
+``roles/secretmanager.secretAccessor`` on the secret.
+
+.. code-block:: console
+
+    $ gcloud secrets create myapp --data-file=myapp.py
+    $ gcloud run deploy myapp --image docker.io/pyjoyment/pyjoyment:python3.15 \
+        --command python --args=-m,app,prefork \
+        --set-secrets /app/app.py=myapp:1 --no-invoker-iam-check \
+        --set-env-vars PYJO_GRACEFUL_TIMEOUT=8,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
+
+The file of a secret passes for a terminal, so ``python app.py`` would run it
+line by line, as the interactive interpreter does, which ends a function at its
+first empty line; ``python -m app`` imports it.
+
+A new version of the script is a new version of the secret, which
+``gcloud run services update --update-secrets /app/app.py=myapp:2`` deploys.
+A larger script, or an application of many files, is in a bucket of Cloud
+Storage instead, which the service mounts as ``/app``, with the role
+``roles/storage.objectViewer`` of its service account on the bucket.
+
+.. code-block:: console
+
+    $ gcloud storage cp --recursive app.py lib templates public gs://myapp-source
+    $ gcloud run deploy myapp --image docker.io/pyjoyment/pyjoyment:python3.15 \
+        --add-volume name=app,type=cloud-storage,bucket=myapp-source,readonly=true \
+        --add-volume-mount volume=app,mount-path=/app --no-invoker-iam-check \
+        --set-env-vars PYJO_GRACEFUL_TIMEOUT=8,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
+
+The directory `examples/cloud_run_image
+<https://github.com/pyjoyment/Pyjoyment/tree/main/examples/cloud_run_image>`_
+of the repository deploys both with OpenTofu.
 
 Cloud Run also runs an application from its source, on its own base image of
 Python, without a ``Dockerfile`` and without a build, which is a preview.

@@ -121,9 +121,11 @@ is what the delay and the 5 seconds leave of it, 20 seconds with the delay of
 ``docker build -t myapp .`` tags it, which a cluster of Docker Desktop or
 OrbStack takes from Docker.
 
-The overlay ``dev`` runs the application in the image of uv with Python, of
-the version that runs the generator, which installs the dependencies of the
-application when the pod starts, as the image of
+The overlay ``dev`` runs the application in the public image of Pyjoyment,
+``ghcr.io/pyjoyment/pyjoyment``, with the Python of the version that runs the
+generator. Its uv installs the dependencies of the application when the pod
+starts, Pyjoyment and its distributions from the cache of the image and the
+others from PyPI, as the image of
 :mod:`Pyjoyment.Command.Author.generate.dockerfile` does when it is built, the
 ones of ``pyproject.toml`` or of the inline metadata of PEP 723 of a script,
 without which the generator fails with the commands that add them, in
@@ -356,7 +358,9 @@ class Pyjoyment_Command_Author_generate_kubernetes(Pyjoyment.Command.object):
             'command': json.dumps(['sh', '-c', command]),
             'files': files,
             'host_path': json.dumps(Pyjo.File.path().to_abs().to_str()) if opts.host_path else None,
-            'image': f'ghcr.io/astral-sh/uv:python{sys.version_info.major}.{sys.version_info.minor}-trixie-slim',
+            # The image of Pyjoyment-Docker-Images, whose cache of uv has Pyjoyment, of the latest version, as the one
+            # that runs the generator can have no image yet, and uv downloads what the cache has not
+            'image': f'ghcr.io/pyjoyment/pyjoyment:python{sys.version_info.major}.{sys.version_info.minor}',
             'name': name,
             'project': project,
         }
@@ -597,13 +601,11 @@ spec:
           env:
             - name: PYJO_MODE
               value: development
-            - name: UV_CACHE_DIR
-              value: /uv/cache
+            # In the place of the environment of the image
+            - name: VIRTUAL_ENV
+              value: /uv/venv
 % if project:
             - name: UV_PROJECT_ENVIRONMENT
-              value: /uv/venv
-% else:
-            - name: VIRTUAL_ENV
               value: /uv/venv
 % end
           startupProbe:

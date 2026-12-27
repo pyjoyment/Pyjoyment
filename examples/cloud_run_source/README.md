@@ -56,8 +56,8 @@ The name of the archive in the bucket has its hash, so a new build of the same
 files changes nothing, and a change of them, or of Pyjoyment, deploys a new
 revision. The bucket is in the region of the service.
 
-The other variables are those of `cloud_run/`: `public`, `workers` and
-`max_instances`.
+The other variables are those of `cloud_run/`: `enabled`, `public`, `workers`
+and `max_instances`.
 
 The output `url` is the URL of the service, which the test takes in
 `TEST_CLOUD_RUN_SOURCE_URL`:
@@ -65,6 +65,14 @@ The output `url` is the URL of the service, which the test takes in
 ```sh
 TEST_CLOUD_RUN_SOURCE_URL=$(tofu -chdir=examples/cloud_run_source output -raw url) \
   uv run python -m Pyjo.Prove -l t/examples/cloud_run_source/app.py
+```
+
+An instance stops when no request comes for a while, and the next request
+starts one. To keep the resources without any instance, scale the service to
+zero, where it answers 503 until an `apply` without the variable:
+
+```sh
+tofu -chdir=examples/cloud_run_source apply -var enabled=false
 ```
 
 The resources go away with the command below, which leaves the APIs of the

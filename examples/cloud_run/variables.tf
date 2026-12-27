@@ -15,6 +15,12 @@ variable "name" {
   default     = "pyjoyment"
 }
 
+variable "enabled" {
+  description = "Whether the service runs, or stays with all its resources, scaled to zero, and answers no requests"
+  type        = bool
+  default     = true
+}
+
 variable "public" {
   description = "Whether anyone calls the service, or only who has the role roles/run.invoker"
   type        = bool
