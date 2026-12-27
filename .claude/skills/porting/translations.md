@@ -607,7 +607,9 @@ pattern.match_partial(path)`.
   `# Renamed from Mojolicious:` comment. Each image has its source next to it,
   an SVG of the same name, which is edited and rendered again with
   `rsvg-convert logo.svg -o logo.png`; `favicon.ico` holds the renders of
-  `favicon.svg` at 48, 32 and 16 pixels. The text in them is set in Fredoka,
+  `favicon.svg` at 48, 32 and 16 pixels. `joystick.svg` is the joystick of the
+  logo alone, at its place there, without a PNG, as a page puts it into its HTML
+  to lean the groups `stick` with a style. The text in them is set in Fredoka,
   under the SIL Open Font License, and converted to paths, so that the SVG
   needs no font.
 - The JavaScript libraries that the bundled templates use, Bootstrap and
