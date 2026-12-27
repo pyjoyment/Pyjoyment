@@ -1,6 +1,6 @@
 ---
 name: scraping
-description: Request web pages and APIs and extract data from them with Pyjo.UserAgent and Pyjo.DOM, ported from Mojo::UserAgent and Mojo::DOM. Use for web scraping with CSS selectors, JSON APIs with JSON Pointers, blocking requests in scripts, concurrent requests with promises, redirects, timeouts, headers, forms, cookies and proxies, HTML that is parsed or changed, and the one-liners of python -m Pyjo.
+description: Request web pages and APIs and extract data from them with Pyjo.UserAgent and Pyjo.DOM, ported from Mojo::UserAgent and Mojo::DOM. Use for web scraping with CSS selectors, JSON APIs with JSON Pointers, blocking requests in scripts, concurrent requests with promises, redirects, timeouts, headers, forms, cookies and proxies, and HTML that is parsed or changed.
 ---
 
 # Web scraping
@@ -116,11 +116,11 @@ print(dom)
 
 ## One-liners
 
+A request whose answer is needed once, and not a script, is a one-liner of
+`python -m Pyjo`, which the skill `oneliners` has:
+
 ```sh
-python -m Pyjo 'g("https://pyjoyment.readthedocs.io").dom().at("title").text'
-python -m Pyjo 'g("https://api.github.com/repos/pyjoyment/Pyjoyment").json("/stargazers_count")'
-python -m Pyjo 'x("<p>Hello <b>World</b></p>").at("b").text'
-PYJO_MAX_REDIRECTS=0 python -m Pyjo 'g("http://github.com").code'
+uvx -q --from Pyjoyment python -P -m Pyjo 'g("https://pyjoyment.dev").dom().at("title").text'
 ```
 
 `from Pyjo import *` gives the same functions to a script: `g`, `p`, `w`
