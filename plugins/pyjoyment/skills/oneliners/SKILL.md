@@ -44,19 +44,19 @@ $ uvx -q --from Pyjoyment python -m Pyjo 'import datetime; print(datetime.date(2
 
 ## Functions
 
-| Function                           | What it gives                                                        |
-| ---------------------------------- | -------------------------------------------------------------------- |
-| `g` `p` `w` `t` `d` `h` `o`        | response of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS             |
-| `j(bytes)`, `j(data)`              | JSON decoded, or a dict or a list encoded                            |
-| `y(bytes)`, `y(data)`              | collection of the documents of YAML, or YAML of the data             |
-| `x(html)`                          | DOM of HTML or XML, with `at(css)` and `find(css)`                   |
-| `f(path)`                          | file, with `slurp()`, `spew(data)`, `list_tree()`                    |
-| `s()`, `s(data)`                   | standard input as bytes, or `data` written as it is                  |
-| `c(*items)`, `i(iterable)`         | collection, or lazy iterator, with `map`, `grep`, `first` and `join` |
-| `u(text)`, `b(bytes)`              | string or bytes with methods, as `trim()` and `b64_decode()`         |
-| `l(url)`, `q(regex)`, `r(data)`    | URL, compiled regular expression, dump of the data                   |
-| `z`                                | builder of schemas, as `z.object(port=z.int())`                      |
-| `a(route, action)`, `n(cb, count)` | application with a route, benchmark                                  |
+| Function                           | What it gives                                                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `g` `p` `w` `t` `d` `h` `o`        | response of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS                                                      |
+| `j(bytes)`, `j(data)`              | JSON decoded, or a dict or a list encoded                                                                     |
+| `y(bytes)`, `y(data)`              | collection of the documents of YAML, or YAML of the data                                                      |
+| `x(html)`                          | DOM of HTML or XML, with `at(css)` and `find(css)`, whose elements have `text`, `all_text` and `attr("href")` |
+| `f(path)`                          | file, with `slurp()`, `spew(data)`, `list_tree()`                                                             |
+| `s()`, `s(data)`                   | standard input as bytes, or `data` written as it is                                                           |
+| `c(*items)`, `i(iterable)`         | collection, or lazy iterator, with `map`, `grep`, `first` and `join`                                          |
+| `u(text)`, `b(bytes)`              | string or bytes with methods, as `trim()` and `b64_decode()`                                                  |
+| `l(url)`, `q(regex)`, `r(data)`    | URL, compiled regular expression, dump of the data                                                            |
+| `z`                                | builder of schemas, as `z.object(port=z.int())`                                                               |
+| `a(route, action)`, `n(cb, count)` | application with a route, benchmark                                                                           |
 
 ### Coming from Mojolicious
 
@@ -113,11 +113,40 @@ $ uvx -q --from Pyjoyment python -m Pyjo 'import Pyjo.TOML; s(j(Pyjo.TOML.load(s
 {"name":"myapp","dependencies":["Pyjoyment"]}
 ```
 
-Validated, with the JSON Pointer of each invalid value:
+Validated, with the JSON Pointer of each invalid value. The result is true for a
+document that is valid, which prints an empty line, and false for one that is
+not, so the exit status is `not` of it:
+
+```sh
+uvx -q --from Pyjoyment python -m Pyjo 'res = z.object(port=z.int()).validate(j(s())); print(res); sys.exit(not res)' < config.json
+```
 
 ```console
 $ uvx -q --from Pyjoyment python -m Pyjo 'z.object(port=z.int()).validate(y(f("config.yaml").slurp()).first())'
 /port: Expected integer - got string.
+```
+
+Written to a file, whose path `spew` returns and the one-liner prints, not its
+content:
+
+```console
+$ uvx -q --from Pyjoyment python -m Pyjo 'f("hosts.json").spew(j(j(f("config.json").slurp())["hosts"]))'
+hosts.json
+$ uvx -q --from Pyjoyment python -m Pyjo 'f("hosts.json").slurp()'
+["example.com","www.example.com"]
+```
+
+## HTML
+
+`text` is the text of the element itself, `all_text` with the one of its
+descendants, and both, as `attr`, are the same as in `Mojo::DOM`:
+
+```console
+$ uvx -q --from Pyjoyment python -m Pyjo 'x(s()).find("a[href]").map(lambda a: a.attr("href") + " " + a.all_text).join("\n")' < page.html
+/a First
+/b Second one
+$ uvx -q --from Pyjoyment python -m Pyjo 'x(s()).find("a[href]").map("attr", "href").to_list()' < page.html
+['/a', '/b']
 ```
 
 ## The output of commands
@@ -145,8 +174,11 @@ $ uvx -q --from Pyjoyment python -m Pyjo 'res = g(sys.argv[1]); print(res.code, 
 
 - `json("/a/0/b")` takes a JSON Pointer, and gives `None` for a value that is
   not there. A dict that `j` gives has no Pointers, only its keys.
-- Ten redirects are followed; `PYJO_MAX_REDIRECTS=0` shows the redirect
-  itself. `PYJO_INSECURE=1` accepts the certificate of a local server.
+- A response has `code`, `message`, `is_success`, `text`, `body`, `dom()`,
+  `json()` and `headers`, as `headers.location`, `headers.content_type` or
+  `headers.header("X-Name")`.
+- Ten redirects are followed; `PYJO_MAX_REDIRECTS=0` before the command shows the
+  redirect itself. `PYJO_INSECURE=1` accepts the certificate of a local server.
 - A token comes from the environment, not from the command line:
   `import os; print(g(url, {"Authorization": "Bearer " + os.environ["TOKEN"]}).code)`.
 - The command `pyjo get` does the same for one request and takes a selector or

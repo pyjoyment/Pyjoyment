@@ -37,6 +37,9 @@ STDIN = {
 dir = Pyjo.File.tempdir()
 dir.child('config.yaml').spew(CONFIG, 'UTF-8')
 dir.child('config.json').spew(Pyjo.JSON.encode_json(Pyjo.YAML.load(CONFIG)))
+dir.child('page.html').spew(
+    '<ul><li><a href="/a">First</a></li><li><a href="/b">Second <b>one</b></a></li></ul>', 'UTF-8'
+)
 dir.child('pyproject.toml').spew('[project]\nname = "myapp"\ndependencies = ["Pyjoyment"]\n', 'UTF-8')
 
 
@@ -69,6 +72,9 @@ with subtest('Mistakes'):
     is_deeply_ok(run("python -m Pyjo 'g(sys.argv[1]).json()' https://example.com/no"), (0, ''), 'no JSON of a 404')
     is_ok(run("python -m Pyjo 'sys.exit(not g(sys.argv[1]).is_success)' https://example.com/no")[0], 1, 'exit status')
     is_ok(run("python -m Pyjo 'sys.exit(not g(sys.argv[1]).is_success)' https://example.com/")[0], 0, 'success')
+    schema = next(command for command in Skills.blocks('oneliners', 'sh') if 'z.object' in command).strip()
+    is_deeply_ok(run(schema), (1, '/port: Expected integer - got string.'), 'exit status of an invalid document')
+    is_deeply_ok(run(schema.replace('int()', 'string()')), (0, ''), 'exit status of a valid document')
     is_ok(run("python -m Pyjo 'print(j(dict(a=1)))'")[1], """b'{"a":1}'""", 'bytes of print')
     is_ok(run("python -m Pyjo 'dict(a=1)'")[1], "{'a': 1}", 'dict of Python')
 
