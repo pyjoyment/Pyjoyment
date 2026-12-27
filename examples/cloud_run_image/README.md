@@ -52,8 +52,10 @@ The variable `mount` says where the application is:
 
 A change of the application deploys a new revision. The tag of the image does
 not: Cloud Run takes the image that it names when it deploys a revision, and
-keeps it. `-var image=docker.io/pyjoyment/pyjoyment:0.7.1-python3.15` names the
-version of Pyjoyment too.
+keeps it. The tag `<version>-python3.15` of the variable `image` names the
+version of Pyjoyment too, the one of the `pyproject.toml` of its release, and
+`<version>-python3.15-<YYYYMMDD>` the day of its publication, a tag that never
+moves.
 
 The file of a secret passes for a terminal on Cloud Run, so `python app.py`
 would run it line by line, as the interactive interpreter does, and end a

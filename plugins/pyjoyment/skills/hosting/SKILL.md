@@ -34,15 +34,17 @@ docker run --rm -p 3000:3000 -v ./app.py:/app/app.py:ro ghcr.io/pyjoyment/pyjoym
 - Do not write a `Dockerfile` for an application of one script. The images of
   [Pyjoyment-Docker-Images](https://github.com/pyjoyment/Pyjoyment-Docker-Images),
   `ghcr.io/pyjoyment/pyjoyment` and `docker.io/pyjoyment/pyjoyment`, for x86-64
-  and ARM64, run `python app.py prefork` in `/app`, in the mode `production`.
+  and ARM64, run `python -m app prefork` in `/app`, in the mode `production`.
 - They have Pyjoyment, Pyjo-AWS, Pyjo-GCP, Pyjo-MCP, Pyjo-OpenTelemetry and
   Pyjo-Prometheus. The default command has only these, whatever the inline
   metadata of the script says; `uv run --script app.py daemon` installs what the
   metadata adds, from PyPI, at each start.
 - The tags are `latest`, `python3.15` of a version of Python, and
-  `0.7.1-python3.15` of a version of Pyjoyment too, which a deployment names;
-  `python3.15t` is the free-threaded build, for `prethread`, and `pypy3.12`
-  PyPy. The labels `dev.pyjoyment.package.*` have the versions of the
+  `<version>-python3.15` of a version of Pyjoyment too, which a deployment
+  names: take the version that the `pyproject.toml` of the application has. All
+  of them move with a new build, but for `<version>-python3.15-<YYYYMMDD>`, of
+  the day of a publication. `python3.15t` is the free-threaded build, for
+  `prethread`, and `pypy3.12` PyPy. The labels `dev.pyjoyment.package.*` have the versions of the
   distributions.
 - An image `FROM` it, with `RUN uv pip install jinja2` and `COPY app.py ./`, adds
   the packages and the files for good.
