@@ -90,7 +90,8 @@ kubectl apply -k kubernetes/prod
 
 ```sh
 gcloud secrets create myapp --data-file=app.py
-gcloud run deploy myapp --image docker.io/pyjoyment/pyjoyment:python3.15 --set-secrets /app/app.py=myapp:1 \
+gcloud run deploy myapp --image docker.io/pyjoyment/pyjoyment:python3.15 --command python --args=-m,app,prefork \
+  --set-secrets /app/app.py=myapp:1 \
   --set-env-vars PYJO_GRACEFUL_TIMEOUT=8,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
 gcloud run deploy myapp --source . \
   --set-env-vars PYJO_MODE=production,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
@@ -102,6 +103,10 @@ gcloud run deploy myapp --source . \
   `gcloud run services update myapp --update-secrets /app/app.py=myapp:2`. The
   second one builds the `Dockerfile` of `generate dockerfile -p 8080
   --graceful-timeout 8` in the cloud.
+- The file of a secret passes for a terminal on Cloud Run, so `python app.py`
+  and `uv run --script app.py` run it line by line, as the interactive
+  interpreter does, and end a function at its first empty line: keep
+  `--command python --args=-m,app,prefork`, which imports the script.
 - An application of many files, or a larger script, runs without a build too,
   from a bucket of Cloud Storage in the place of the secret:
   `--add-volume name=app,type=cloud-storage,bucket=myapp-source,readonly=true
@@ -109,7 +114,9 @@ gcloud run deploy myapp --source . \
   `roles/storage.objectViewer` on the bucket. Cloud Run mounts no parameter of
   Parameter Manager.
 - Only the callers with `roles/run.invoker` reach the service, unless
-  `--no-invoker-iam-check` opens it to anyone.
+  `--no-invoker-iam-check` opens it to anyone. `gcloud run services update myapp
+  --scaling=0` keeps the service without any instance, where it answers 503, and
+  `--scaling=auto` starts it again.
 - Cloud Run keeps some paths that end with `z` for itself, so give the plugin
   others: `plugin('Health', livez='/health/live', readyz='/health/ready',
   healthz=None)`. It gives 10 seconds to stop (`generate dockerfile
