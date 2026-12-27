@@ -673,6 +673,9 @@ with subtest('Bundled static files'):
     t.get_ok('/pyjo/bootstrap/bootstrap.js').status_is(200).content_type_is('application/javascript')
     t.get_ok('/pyjo/bootstrap/bootstrap.css').status_is(200).content_type_is('text/css')
 
+    # Not in Mojolicious: the joystick of the logo alone, with its stick in groups that a style of a page leans
+    t.get_ok('/pyjo/joystick.svg').status_is(200).content_type_is('image/svg+xml').element_count_is('g.stick', 2)
+
     t.get_ok('/pyjo/failjoystick.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo.png').status_is(200).content_type_is('image/png')
     t.get_ok('/pyjo/logo-white.png').status_is(200).content_type_is('image/png')
