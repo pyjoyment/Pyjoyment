@@ -52,6 +52,9 @@ def shell(command, cwd, **env):
         PYTHONPATH=ROOT,
         **env,
     )
+    # cmd.exe passes the single quotes of the documentation on with the argument
+    if sys.platform == 'win32':
+        command = command.replace("'", '"')
     p = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, env=env)
     return p.stdout, p.returncode
 
