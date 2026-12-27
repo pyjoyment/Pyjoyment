@@ -89,6 +89,11 @@ TEST_CLOUD_RUN_FUNCTIONS_URL=$(tofu -chdir=examples/cloud_run_functions output -
   uv run python -m Pyjo.Prove -l t/examples/cloud_run_functions/main.py
 ```
 
+An instance stops when no request comes for a while, and the next request
+starts one. The API of Cloud Functions has no manual scaling, so the function
+has no variable `enabled`, as the services of the other examples have:
+`-var public=false` keeps the requests of anyone away from it.
+
 The resources go away with the command below, which leaves the APIs of the
 project enabled, and the bucket `gcf-v2-sources-<project number>-<region>`,
 which the API of Cloud Functions makes for the sources of all the functions of

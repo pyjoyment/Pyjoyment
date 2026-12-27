@@ -11,8 +11,11 @@ resource "google_cloud_run_v2_service" "this" {
   deletion_protection  = false
   invoker_iam_disabled = var.public
 
+  # Cloud Run keeps no maximum with the manual scaling, so a plan would set it again each time
   scaling {
-    max_instance_count = var.max_instances
+    scaling_mode          = var.enabled ? "AUTOMATIC" : "MANUAL"
+    manual_instance_count = var.enabled ? null : 0
+    max_instance_count    = var.enabled ? var.max_instances : null
   }
 
   template {
@@ -53,8 +56,13 @@ resource "google_cloud_run_v2_service" "this" {
     }
 
     containers {
-      # Its command is "python app.py prefork" in /app, in the operating mode "production"
+      # In /app, in the operating mode "production"
       image = var.image
+
+      # The file of a secret passes for a terminal, so "python app.py" would run it line by line, as the interactive
+      # interpreter does, which ends a function at its first empty line; "-m" imports it
+      command = ["python"]
+      args    = ["-m", "app", "prefork"]
 
       volume_mounts {
         name       = "app"

@@ -1826,8 +1826,13 @@ service account of the service needs the role
 
     $ gcloud secrets create myapp --data-file=myapp.py
     $ gcloud run deploy myapp --image docker.io/pyjoyment/pyjoyment:python3.15 \
+        --command python --args=-m,app,prefork \
         --set-secrets /app/app.py=myapp:1 --no-invoker-iam-check \
         --set-env-vars PYJO_GRACEFUL_TIMEOUT=8,PYJO_REVERSE_PROXY=1,PYJO_LOG_FORMAT=json,PYJO_WORKERS=2
+
+The file of a secret passes for a terminal, so ``python app.py`` would run it
+line by line, as the interactive interpreter does, which ends a function at its
+first empty line; ``python -m app`` imports it.
 
 A new version of the script is a new version of the secret, which
 ``gcloud run services update --update-secrets /app/app.py=myapp:2`` deploys.

@@ -20,9 +20,11 @@ def index(c):
 # The URL as the client requested it, behind the proxy of Cloud Run, and the revision that answers
 @get('/service')
 def service(c):
+    url = c.req.url.to_abs()
+
     c.render(
         json={
-            'url': c.req.url.to_abs().to_str(),
+            'url': url.to_str(),
             'version': platform.python_version(),
             'service': os.environ.get('K_SERVICE'),
             'revision': os.environ.get('K_REVISION'),

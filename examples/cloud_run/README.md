@@ -77,6 +77,14 @@ messages:
 gcloud run services logs read pyjoyment --project myproject --region europe-central2
 ```
 
+An instance stops when no request comes for a while, and the next request
+starts one. To keep the resources without any instance, scale the service to
+zero, where it answers 503 until an `apply` without the variable:
+
+```sh
+tofu -chdir=examples/cloud_run apply -var enabled=false
+```
+
 The service costs nothing while no request comes, but its image takes space in
 the registry. The resources go away with the command below, which leaves the
 APIs of the project enabled:

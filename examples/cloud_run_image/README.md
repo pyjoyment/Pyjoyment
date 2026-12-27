@@ -55,8 +55,13 @@ not: Cloud Run takes the image that it names when it deploys a revision, and
 keeps it. `-var image=docker.io/pyjoyment/pyjoyment:0.7.1-python3.15` names the
 version of Pyjoyment too.
 
-The other variables are those of `cloud_run/`: `public`, `workers` and
-`max_instances`.
+The file of a secret passes for a terminal on Cloud Run, so `python app.py`
+would run it line by line, as the interactive interpreter does, and end a
+function at its first empty line. The service runs `python -m app prefork`
+instead, which imports the script.
+
+The other variables are those of `cloud_run/`: `enabled`, `public`, `workers`
+and `max_instances`.
 
 The output `url` is the URL of the service, which the test takes in
 `TEST_CLOUD_RUN_IMAGE_URL`:
@@ -64,6 +69,14 @@ The output `url` is the URL of the service, which the test takes in
 ```sh
 TEST_CLOUD_RUN_IMAGE_URL=$(tofu -chdir=examples/cloud_run_image output -raw url) \
   uv run python -m Pyjo.Prove -l t/examples/cloud_run_image/app.py
+```
+
+An instance stops when no request comes for a while, and the next request
+starts one. To keep the resources without any instance, scale the service to
+zero, where it answers 503 until an `apply` without the variable:
+
+```sh
+tofu -chdir=examples/cloud_run_image apply -var enabled=false
 ```
 
 The resources go away with the command below, which leaves the APIs of the
