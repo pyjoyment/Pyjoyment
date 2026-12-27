@@ -11,7 +11,7 @@ import sys
 
 
 # The one-liners of plugins/pyjoyment/skills/oneliners/SKILL.md, each command of its console blocks with the output that
-# follows it, with the files of the guide of the one-liners and its mock of the remote services
+# follows it, which uvx runs with Pyjoyment of PyPI, and the test with the one of the checkout, with the files of the guide of the one-liners and its mock of the remote services
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
 OneLiner = importlib.import_module('OneLiner')
 Skills = importlib.import_module('Skills')
@@ -41,6 +41,7 @@ dir.child('pyproject.toml').spew('[project]\nname = "myapp"\ndependencies = ["Py
 
 
 def run(command):
+    command = command.replace('uvx -q --from Pyjoyment python', 'python')
     returncode, terminal, _ = OneLiner.run(command, dir.to_str(), STDIN)
     return returncode, terminal.rstrip('\n')
 
@@ -58,6 +59,9 @@ for command, output in commands:
 with subtest('Mistakes'):
     dir.child('bad.json').spew('{bad')
     is_deeply_ok(run("python -m Pyjo 'j(s())' < bad.json"), (0, ''), 'invalid JSON prints nothing')
+    status, terminal = run("""python -m Pyjo 'j(s())["items"]' < bad.json""")
+    is_ok(status, 1, 'index of invalid JSON fails')
+    like_ok(terminal, r"TypeError: 'NoneType' object is not subscriptable", 'right error')
     status, terminal = run("python -m Pyjo 'import Pyjo.JSON; print(Pyjo.JSON.decode_json(s()))' < bad.json")
     is_ok(status, 1, 'decode_json fails')
     like_ok(terminal, r'ValueError: Malformed JSON', 'right error')

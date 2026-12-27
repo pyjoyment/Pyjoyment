@@ -1,6 +1,6 @@
 ---
 name: oneliners
-description: Run one-liners of python -m Pyjo in the shell during a session of a coding agent. Use to query and convert JSON, YAML and TOML, to request a URL or an API and take one value of its response, to take elements of HTML with CSS selectors, to validate a file with a schema, to filter the output of commands as kubectl, and to try a route without a server, where python -c would need imports or curl a second program for the response, when Pyjoyment is installed or uv can run it. For a script that is kept, use the skill scraping or lite.
+description: Run one-liners of python -m Pyjo, the port of perl -Mojo -E of Mojolicious, in the shell during a session of a coding agent, with uvx and nothing to install. Use to query and convert JSON, YAML and TOML, to request a URL or an API and take one value of its response, to take elements of HTML with CSS selectors, to validate a file with a schema, to filter the output of commands as kubectl, and to try a route without a server, where python -c would need imports or curl a second program for the response. For a script that is kept, use the skill scraping or lite.
 ---
 
 # One-liners
@@ -8,18 +8,25 @@ description: Run one-liners of python -m Pyjo in the shell during a session of a
 `python -m Pyjo 'CODE' ARGS...` runs Python with the functions of `Pyjo`,
 each with a name of one letter, and prints the value of an expression. One
 command requests, parses, selects and prints, so only the answer goes into the
-context, not the whole document.
+context, not the whole document. It is the port of `ojo`, the one-liners of
+Mojolicious, `perl -Mojo -E 'say ...'`.
 
 ## Running it
 
-```sh
-# In a project that has Pyjoyment, with its environment
-uv run python -m Pyjo 'g("https://example.com").code'
+`uvx` runs it without an installation, neither in the project nor in the
+system, and from its cache after the first time:
 
-# Anywhere else, without installing it nor the project of the directory
-uvx --from Pyjoyment python -m Pyjo 'g("https://example.com").code'
+```sh
+uvx -q --from Pyjoyment python -m Pyjo 'g("https://example.com").code'
 ```
 
+- In a project whose `pyproject.toml` has Pyjoyment, `uv run python -m Pyjo`
+  runs its version, with its other dependencies.
+- The distribution is `Pyjoyment`, and `Pyjo` is its module: `pyjo` of PyPI is
+  another package, so neither `uvx pyjo` nor `--with pyjo`.
+- It needs Python 3.12 or newer: `uvx --python 3.14 -q --from Pyjoyment ...`
+  when uv takes an older one.
+- Another distribution goes with `--with`, as `--with Pyjo-AWS`.
 - The code is in single quotes of the shell, and its strings in double quotes.
 - A value of the shell is an argument in `sys.argv`, never text put into the
   code, where its quotes would break or run it. `sys` needs no import.
@@ -27,11 +34,11 @@ uvx --from Pyjoyment python -m Pyjo 'g("https://example.com").code'
   Statements, separated with `;`, print only what they `print`.
 
 ```console
-$ python -m Pyjo 'c(1, 2, 3).map(lambda n: n * 2).join(", ")'
+$ uvx -q --from Pyjoyment python -m Pyjo 'c(1, 2, 3).map(lambda n: n * 2).join(", ")'
 2, 4, 6
-$ python -m Pyjo 'l(sys.argv[1]).query.param("q")' 'https://example.com/?q=it%27s'
+$ uvx -q --from Pyjoyment python -m Pyjo 'l(sys.argv[1]).query.param("q")' 'https://example.com/?q=it%27s'
 it's
-$ python -m Pyjo 'import datetime; print(datetime.date(2026, 1, 31).isoformat())'
+$ uvx -q --from Pyjoyment python -m Pyjo 'import datetime; print(datetime.date(2026, 1, 31).isoformat())'
 2026-01-31
 ```
 
@@ -51,51 +58,74 @@ $ python -m Pyjo 'import datetime; print(datetime.date(2026, 1, 31).isoformat())
 | `z`                                | builder of schemas, as `z.object(port=z.int())`                      |
 | `a(route, action)`, `n(cb, count)` | application with a route, benchmark                                  |
 
+### Coming from Mojolicious
+
+What works with `perl -Mojo` works here with the syntax of Python: `->` is
+`.`, an option as `json => {...}` is `json={...}`, and a callback is a `lambda`
+with an argument in the place of `$_`:
+
+```perl
+perl -Mojo -E 'say x("<h2>One</h2><h2>Two</h2>")->find("h2")->map("text")->join("\n")'
+```
+
+```console
+$ uvx -q --from Pyjoyment python -m Pyjo 'x("<h2>One</h2><h2>Two</h2>").find("h2").map("text").join("\n")'
+One
+Two
+```
+
+- PUT is `w`, as `u` is a string of characters, and `b` is for bytes.
+- `i`, `q`, `s`, `y` and `z` are not in Mojolicious.
+- The value is printed without `say`, and `None`, the `undef` of Perl, prints
+  nothing, not even a warning.
+- `size` of a collection is an attribute, without parentheses.
+
 ## Files and the standard input
 
 ```console
-$ python -m Pyjo 'j(f("config.json").slurp())["hosts"][0]'
+$ uvx -q --from Pyjoyment python -m Pyjo 'j(f("config.json").slurp())["hosts"][0]'
 example.com
-$ python -m Pyjo 'y(f("config.yaml").slurp()).first()["name"]'
+$ uvx -q --from Pyjoyment python -m Pyjo 'y(f("config.yaml").slurp()).first()["name"]'
 myapp
-$ python -m Pyjo 'c(*j(s())["hosts"]).grep(lambda host: host.startswith("www.")).join("\n")' < config.json
+$ uvx -q --from Pyjoyment python -m Pyjo 'c(*j(s())["hosts"]).grep(lambda host: host.startswith("www.")).join("\n")' < config.json
 www.example.com
-$ python -m Pyjo 'list(j(s()))' < config.json
+$ uvx -q --from Pyjoyment python -m Pyjo 'list(j(s()))' < config.json
 ['name', 'port', 'hosts']
 ```
 
-The last one, the keys, is the way to see the structure of a big document
-before its values.
+The last one, the keys, also as `list(j(f("config.json").slurp()))`, is the way
+to see the structure of a document that is not known, before its values, instead
+of a guess at its keys.
 
 Converted, from YAML to JSON and back, and from TOML, whose module has no
 function of one letter:
 
 ```console
-$ python -m Pyjo 'j(y(s()).first())' < config.yaml
+$ uvx -q --from Pyjoyment python -m Pyjo 'j(y(s()).first())' < config.yaml
 {"name":"myapp","port":"3000","hosts":["example.com","www.example.com"]}
-$ python -m Pyjo 'y(j(s()))' < config.json
+$ uvx -q --from Pyjoyment python -m Pyjo 'y(j(s()))' < config.json
 name: myapp
 port: '3000'
 hosts:
   - example.com
   - www.example.com
-$ python -m Pyjo 'import Pyjo.TOML; s(j(Pyjo.TOML.load(s())["project"]))' < pyproject.toml
+$ uvx -q --from Pyjoyment python -m Pyjo 'import Pyjo.TOML; s(j(Pyjo.TOML.load(s())["project"]))' < pyproject.toml
 {"name":"myapp","dependencies":["Pyjoyment"]}
 ```
 
 Validated, with the JSON Pointer of each invalid value:
 
 ```console
-$ python -m Pyjo 'z.object(port=z.int()).validate(y(f("config.yaml").slurp()).first())'
+$ uvx -q --from Pyjoyment python -m Pyjo 'z.object(port=z.int()).validate(y(f("config.yaml").slurp()).first())'
 /port: Expected integer - got string.
 ```
 
 ## The output of commands
 
 ```console
-$ kubectl get pods -A -o json | python -m Pyjo 'c(*j(s())["items"]).grep(lambda p: p["status"]["phase"] != "Running").map(lambda p: p["metadata"]["name"]).join("\n")'
+$ kubectl get pods -A -o json | uvx -q --from Pyjoyment python -m Pyjo 'c(*j(s())["items"]).grep(lambda p: p["status"]["phase"] != "Running").map(lambda p: p["metadata"]["name"]).join("\n")'
 myapp-7d4b9c8f6d-x2k9p
-$ kustomize build . | python -m Pyjo 'y(s()).map(lambda d: d["kind"] + "/" + d["metadata"]["name"]).join("\n")'
+$ kustomize build . | uvx -q --from Pyjoyment python -m Pyjo 'y(s()).map(lambda d: d["kind"] + "/" + d["metadata"]["name"]).join("\n")'
 Service/myapp
 Deployment/myapp
 ```
@@ -103,13 +133,13 @@ Deployment/myapp
 ## Requests
 
 ```console
-$ python -m Pyjo 'g("https://example.com").dom().at("title").text'
+$ uvx -q --from Pyjoyment python -m Pyjo 'g("https://example.com").dom().at("title").text'
 Example Domain
-$ python -m Pyjo 'g("https://pypi.org/pypi/Pyjoyment/json").json("/info/name")'
+$ uvx -q --from Pyjoyment python -m Pyjo 'g("https://pypi.org/pypi/Pyjoyment/json").json("/info/name")'
 Pyjoyment
-$ python -m Pyjo 'p("https://httpbin.org/post", {"Accept": "application/json"}, json={"a": 1}).json("/json")'
+$ uvx -q --from Pyjoyment python -m Pyjo 'p("https://httpbin.org/post", {"Accept": "application/json"}, json={"a": 1}).json("/json")'
 {'a': 1}
-$ python -m Pyjo 'res = g(sys.argv[1]); print(res.code, res.message)' https://example.com/missing
+$ uvx -q --from Pyjoyment python -m Pyjo 'res = g(sys.argv[1]); print(res.code, res.message)' https://example.com/missing
 404 Not Found
 ```
 
@@ -123,14 +153,14 @@ $ python -m Pyjo 'res = g(sys.argv[1]); print(res.code, res.message)' https://ex
   a JSON Pointer:
 
 ```sh
-uvx --from Pyjoyment pyjo get https://example.com title text
-uvx --from Pyjoyment pyjo get https://pypi.org/pypi/Pyjoyment/json /info/version
+uvx -q --from Pyjoyment pyjo get https://example.com title text
+uvx -q --from Pyjoyment pyjo get https://pypi.org/pypi/Pyjoyment/json /info/version
 ```
 
 ## A route without a server
 
 ```console
-$ python -m Pyjo 'a("/", {"json": {"hello": "world"}}).start()' get /
+$ uvx -q --from Pyjoyment python -m Pyjo 'a("/", {"json": {"hello": "world"}}).start()' get /
 {"hello":"world"}
 ```
 
@@ -141,7 +171,9 @@ and `python app.py eval -v 'app.home'` for its objects.
 
 A one-liner can print nothing, or a false result, and still exit with `0`:
 
-- `j` gives `None` for JSON that is not valid, and `None` is not printed. When
+- `j` gives `None` for JSON that is not valid, and `None` is not printed, while
+  an index of it, as `j(s())["items"]`, fails with
+  `TypeError: 'NoneType' object is not subscriptable`. When
   the answer decides something, `import Pyjo.JSON` and
   `print(Pyjo.JSON.decode_json(s()))` raise an exception instead. `y` always
   raises one.
@@ -165,8 +197,9 @@ Others:
   file of a repository with an edit of its text.
 - Modules of `Pyjo` need an import, as `import Pyjo.TOML; ...`, which makes the
   code statements, so `print` the result.
-- A file of the current directory with the name of a module of the standard
-  library, as `json.py`, hides it: `python -P -m Pyjo`.
+- The modules of the current directory come first: a file as `json.py` hides the
+  one of the standard library, and a checkout of Pyjoyment the release that
+  `uvx` runs. `python -P -m Pyjo` after `uvx` leaves the directory out.
 - `uv run --with Pyjoyment` installs the project of the directory first, which
   `uvx --from Pyjoyment` does not.
 - `s()` waits for the end of the standard input, so without a pipe or `<` it
