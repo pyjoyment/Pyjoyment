@@ -12,6 +12,7 @@ import Pyjo.Server.Daemon
 import Pyjo.Transaction.HTTP
 import Pyjo.URL
 import Pyjo.UserAgent
+import Pyjo.WebSocket
 import Pyjoyment
 import Pyjoyment.HelloWorld
 
@@ -789,6 +790,110 @@ with subtest('Response before the end of the request'):
         is_ok(send(client, b'a' * 25), None, 'rest of the request has been read')
         run(0.5)
         isa_ok(send(client, b'a' * 25), OSError, 'connection closed after the lingering timeout')
+
+# Not in Mojolicious: the frames of the client after the close frame of the server, which the server reads until the close
+# frame of the client, so that the client gets the code
+with subtest('WebSocket closed by the server while the client sends'):
+    loop = Pyjo.IOLoop.new()
+    finish = []
+    app_ = Pyjoyment.new()
+    app_.log.level = 'fatal'
+
+    def closing(c):
+        c.tx.max_websocket_size = 1000
+        c.on('finish', lambda c, code, reason: finish.append(code))
+        c.on('message', lambda c, msg: c.finish(1013, 'Later'))
+
+    app_.routes.websocket('/').to(cb=closing)
+    daemon = Pyjo.Server.Daemon.new(
+        app=app_, ioloop=loop, listen=['http://127.0.0.1'], lingering_timeout=1, silent=True
+    ).start()
+    port = loop.acceptor(daemon.acceptors[0]).port
+
+    def tick(seconds):
+        loop.timer(seconds, lambda loop: loop.stop())
+        loop.start()
+
+    def is_open(client):
+        client.setblocking(False)
+        try:
+            return client.recv(4096) != b''
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
+        finally:
+            client.settimeout(5)
+
+    def connect():
+        client = socket.create_connection(('127.0.0.1', port))
+        client.settimeout(5)
+        client.sendall(
+            b'GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n'
+            b'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
+        )
+        tick(0.1)
+        like_ok(client.recv(4096), rb'^HTTP/1\.1 101', 'handshake')
+        return client
+
+    def frame(op, payload):
+        return Pyjo.WebSocket.build_frame(True, 1, 0, 0, 0, op, payload)
+
+    later = b'\x88\x07\x03\xf5Later'
+    text, close = frame(1, b'a' * 500), frame(8, b'\x03\xf5')
+
+    with connect() as client:
+        # The payload of the second frame has bytes of a close frame, and comes in parts, as its header and the close do
+        second = frame(2, b'\x88\x00' * 40000)
+        client.sendall(text + second[:1])
+        tick(0.1)
+        is_ok(client.recv(4096), later, 'close frame of the server')
+        is_deeply_ok(finish, [1013], 'finish event has been emitted')
+        for part in (second[1:5], second[5:30000], second[30000:] + text + close[:1]):
+            client.sendall(part)
+            tick(0.05)
+            ok(is_open(client), 'still open')
+        client.sendall(close[1:])
+        tick(0.1)
+        is_ok(client.recv(4096), b'', 'connection closed after the close frame of the client')
+
+    # All at once
+    with connect() as client:
+        client.sendall(text + text + close)
+        tick(0.1)
+        is_ok(client.recv(4096), later, 'close frame of the server')
+        is_ok(client.recv(4096), b'', 'connection closed')
+
+    # A frame that is too big
+    with connect() as client:
+        big = frame(1, b'a' * 70000)
+        client.sendall(big[:5000])
+        tick(0.1)
+        is_ok(client.recv(4096), b'\x88\x02\x03\xf1', 'close frame of the server')
+        client.sendall(big[5000:])
+        tick(0.05)
+        ok(is_open(client), 'still open')
+        client.sendall(close)
+        tick(0.1)
+        is_ok(client.recv(4096), b'', 'connection closed after the close frame of the client')
+
+    # A client that does not answer
+    with connect() as client:
+        client.sendall(text)
+        tick(0.1)
+        is_ok(client.recv(4096), later, 'close frame of the server')
+        ok(is_open(client), 'still open')
+        tick(1.2)
+        ok(not is_open(client), 'connection closed after the lingering timeout')
+
+    # A close that the client starts
+    with connect() as client:
+        client.sendall(close)
+        tick(0.1)
+        is_ok(client.recv(4096), b'\x88\x02\x03\xf5', 'close frame of the server')
+        is_ok(client.recv(4096), b'', 'connection closed')
+    is_deeply_ok(finish, [1013, 1013, 1009, 1013, 1013], 'right codes')
+    daemon.stop()
 
 with subtest('Request limit'):
     daemon = Pyjo.Server.Daemon.new(app=app, listen=['http://127.0.0.1'], silent=True).start()

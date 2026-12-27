@@ -221,6 +221,10 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         # The state of the transaction, as the keys of Mojo's hash
         self._close: list[Any] | None = None
         self._closing = False
+        # Not in Mojolicious: whether the other side has sent its close frame, and the bytes of a frame to discard, see
+        # _discard
+        self._close_received = False
+        self._discarding = 0
         self._heartbeat: _Heartbeat | None = None
         self._inflate: Any = None
         self._inflated = 0
@@ -468,6 +472,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
 
         # Close
         if op == WS_CLOSE:
+            self._close_received = True
             if not len(payload) >= 2:
                 return self.finish()
             return self.finish(struct.unpack('>H', payload[:2])[0], decode('UTF-8', payload[2:]))
@@ -649,8 +654,33 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
             self._pending = self._inflated > max
 
         # Ignore everything after we have sent a close frame
+        # Unlike Mojolicious: up to the close frame of the other side, where Mojo discards the bytes without their frames
         if self._closing:
-            self._message, self._read = None, bytearray()
+            self._message = None
+            self._discard()
+
+    # Not in Mojolicious: the frames after our close frame, discarded without their payload in memory, until the close frame
+    # of the other side, which ends the closing handshake, so that a server closes the connection only then
+    def _discard(self, chunk: bytes = b'') -> bool:
+        buffer = self._read
+        buffer += chunk
+        while not self._close_received:
+            size = min(self._discarding, len(buffer))
+            del buffer[:size]
+            self._discarding -= size
+            if self._discarding or len(buffer) < 2:
+                return False
+            length = buffer[1] & 0b01111111
+            extended = {126: 2, 127: 8}.get(length, 0)
+            if len(buffer) < 2 + extended:
+                return False
+            if buffer[0] & 0b00001111 == WS_CLOSE:
+                self._close_received = True
+            if extended:
+                length = int.from_bytes(buffer[2 : 2 + extended])
+            self._discarding = 2 + extended + (4 if buffer[1] & 0b10000000 else 0) + length
+        buffer.clear()
+        return True
 
     def server_write(self) -> bytes:
         """::
