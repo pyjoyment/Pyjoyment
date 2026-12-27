@@ -15,7 +15,7 @@ with subtest('Template'):
         t.get_ok('/')
         .status_is(200)
         .content_like(r"new WebSocket\('ws://127\.0\.0\.1:\d+/title'\)")
-        .content_like(r"ws\.send\('https://mojolicious\.org'\)")
+        .content_like(r"ws\.send\('https://pyjoyment\.dev'\)")
     )
 
 with subtest('Title of a website'):
