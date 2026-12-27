@@ -212,6 +212,7 @@ app.start()
 pyjo-prove -l -r t                   # the scripts of t, with the current directory in PYTHONPATH
 pyjo-prove -l -v t/basic.py          # one script, with its TAP
 pyjo-prove -l -j 4 -r t              # four scripts at a time
+pyjo-prove -l -r --ignore t/lib t    # without the modules of t/lib that the scripts share
 pyjo-prove -l -r --skip-pattern _online t  # skips the scripts the pattern matches, without removing them
 python t/basic.py                    # one script, without the harness
 pytest                               # the scripts of t and the tests of pytest

@@ -16,7 +16,7 @@ says how the tests are ported from Mojolicious and the rules they follow.
 | `stdlib/`    | the interaction with the Python standard library                                  |
 | `examples/`  | the code of the scripts in `examples/`, in the same groups                        |
 | `servers/`   | Pyjoyment on real ASGI, WSGI and CGI servers, with the dependency group `servers` |
-| `lib/`       | helpers shared by the tests, skipped when run on their own                        |
+| `lib/`       | helpers shared by the tests, left out with `--ignore t/lib`                       |
 | `certs/`     | the certificates and keys of the TLS tests                                        |
 | `cookies/`   | the cookie files of the tests                                                     |
 | `templates/` | the templates of the tests of `Pyjo.Template`                                     |
@@ -36,7 +36,7 @@ mise install
 All the tests, four scripts at a time:
 
 ```sh
-mise exec -- python -m Pyjo.Prove -l -j 4 -r t
+mise exec -- python -m Pyjo.Prove -l -j 4 -r t --ignore t/lib
 ```
 
 One directory, or some files, with the output of each test:
@@ -57,20 +57,20 @@ limit of time for each script, and its standard error after its result:
 
 ```sh
 PYTHONDEVMODE=1 PYTHONWARNINGS=error::SyntaxWarning,error::DeprecationWarning \
-  mise exec -- python -m Pyjo.Prove -l -j 4 --timeout 60 --capture-stderr -r t
+  mise exec -- python -m Pyjo.Prove -l -j 4 --timeout 60 --capture-stderr -r t --ignore t/lib
 ```
 
 With the tests that request remote hosts, which are those of GitHub, as CI
 runs them:
 
 ```sh
-TEST_ONLINE=1 mise exec -- python -m Pyjo.Prove -l -j 4 -r t
+TEST_ONLINE=1 mise exec -- python -m Pyjo.Prove -l -j 4 -r t --ignore t/lib
 ```
 
 On the reactor without asyncio:
 
 ```sh
-PYJO_REACTOR=Pyjo.Reactor.Poll mise exec -- python -m Pyjo.Prove -l -j 4 -r t
+PYJO_REACTOR=Pyjo.Reactor.Poll mise exec -- python -m Pyjo.Prove -l -j 4 -r t --ignore t/lib
 ```
 
 The tests of the servers, which install their dependency group:

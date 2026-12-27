@@ -98,6 +98,14 @@ with subtest('Options'):
         like_ok(out, r'(?m)^Files=5, Tests=5, ', 'python -m Pyjo.Prove -j 0 -r t')
         is_ok(code, 0, 'right exit status')
 
+        os.mkdir(os.path.join(tmp, 't', 'lib'))
+        with open(os.path.join(tmp, 't', 'lib', 'Helper.py'), 'w') as f:
+            f.write('raise SystemExit(1)')
+        out, code = shell('python -m Pyjo.Prove -r --ignore t/lib t', tmp)
+        like_ok(out, r'(?m)^Files=5, Tests=5, ', 'python -m Pyjo.Prove -r --ignore t/lib t')
+        is_ok(code, 0, 'right exit status')
+        os.remove(os.path.join(tmp, 't', 'lib', 'Helper.py'))
+
         out, code = shell("python -m Pyjo.Prove -r --skip-pattern '_online\\.py$' --skip-pattern '^t/servers/' t", tmp)
         like_ok(out, r'(?m)^Files=5, Tests=5, ', 'python -m Pyjo.Prove -r --skip-pattern ... t')
         is_ok(code, 0, 'right exit status')
@@ -361,6 +369,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 ['t/Pyjo/URL.py', 't/a.py', 't/b.py', 't/docs/URL.py', 't/test.py'],
                 'scripts',
             )
+            names, _ = run("""
+                scripts = find_scripts(['t'], '.py', recurse=True, ignore=['t/lib'])
+            """)
+            is_ok(len(names['scripts']), 5, 'scripts without the ones of a directory')
 
         with subtest('run'):
             names, out = run("""

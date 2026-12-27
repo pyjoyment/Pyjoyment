@@ -72,6 +72,18 @@ Options
     Command that runs a test script, the current Python interpreter by default.
     A script whose command cannot start fails with the reason.
 
+``--ignore PATH``
+    Leave the file or the directory of the path out of the test scripts found
+    in a directory, as ``--ignore`` of pytest does, as a directory of modules
+    that the test scripts share. Can be repeated. ::
+
+        $ python -m Pyjo.Prove -r --ignore t/lib t
+
+    It is not in the results at all, where a script that the options below
+    skip is reported as skipped. A script that the command line names runs
+    anyway, and a path that does not exist warns on the standard error.
+    ``prove`` has no such option.
+
 ``--skip-file FILE``
     Skip the test script of the path without running it, as a script whose
     plan skips it, with the option in the reason of its line, so that a script
@@ -758,15 +770,19 @@ def _kill(child: Pyjo.IOLoop.ChildProcess.object) -> None:
         child.kill(signal.SIGKILL)
 
 
-def find_scripts(paths: Sequence[str], ext: str, recurse: bool) -> list[str]:
+def find_scripts(paths: Sequence[str], ext: str, recurse: bool, ignore: Sequence[str] = ()) -> list[str]:
     """::
 
         scripts = find_scripts(['t'], '.py', recurse=True)
+        scripts = find_scripts(['t'], '.py', recurse=True, ignore=['t/lib'])
 
     Expand directories into the test scripts in them, sorted by name. The
     names of the scripts found in a directory have ``/`` between their
-    levels on every system, as ``prove`` gives them.
+    levels on every system, as ``prove`` gives them. The files and the
+    directories of ``ignore`` are left out of a directory, but a script of
+    ``paths`` is not.
     """
+    ignored = {os.path.abspath(path) for path in ignore}
     scripts: list[str] = []
     for path in paths:
         if not os.path.isdir(path):
@@ -774,6 +790,13 @@ def find_scripts(paths: Sequence[str], ext: str, recurse: bool) -> list[str]:
             continue
         found: list[str] = []
         for root, dirs, files in os.walk(path):
+            # Not in prove: what --ignore leaves out, with the directory itself, whose subdirectories are not read
+            if ignored:
+                here = os.path.abspath(root)
+                if here in ignored:
+                    dirs.clear()
+                    continue
+                files = [f for f in files if os.path.join(here, f) not in ignored]
             dirs.sort()
             # The names with /, as prove gives them on every system
             found.extend(os.path.join(root, f).replace(os.sep, '/') for f in files if f.endswith(ext))
@@ -1258,6 +1281,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument('--ext', default='.py', help='extension of the test scripts, .py by default')
     parser.add_argument('--exec', dest='command', metavar='CMD', help='command that runs a test script')
+    # Not in prove: what is no test script, as --ignore of pytest
+    parser.add_argument(
+        '--ignore',
+        action='append',
+        default=[],
+        metavar='PATH',
+        help='leave the file or the directory out of the test scripts found in a directory',
+    )
     # Not in prove: the test scripts that a run skips without running them
     parser.add_argument(
         '--skip-file', action='append', default=[], metavar='FILE', help='skip the test script without running it'
@@ -1333,7 +1364,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         formatters.insert(0, ('console', None))
 
     ext = args.ext if args.ext.startswith('.') else f'.{args.ext}'
-    scripts = find_scripts(args.paths, ext, args.recurse)
+    for path in args.ignore:
+        if not os.path.exists(path):
+            print(f'{parser.prog}: --ignore {path}: no such file or directory', file=sys.stderr)
+    scripts = find_scripts(args.paths, ext, args.recurse, args.ignore)
     if not scripts:
         print('No tests found.', file=sys.stderr)
         return 1

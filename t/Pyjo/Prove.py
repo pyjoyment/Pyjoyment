@@ -389,6 +389,17 @@ with subtest('Find scripts'):
         found = Pyjo.Prove.find_scripts([tmp], '.py', recurse=True)
         is_ok([os.path.relpath(p, tmp) for p in found], ['a.py', 'b.py', os.path.join('sub', 'c.py')], 'recursive')
 
+        def ignoring(*ignore, paths=(tmp,)):
+            found = Pyjo.Prove.find_scripts(paths, '.py', True, [os.path.join(tmp, name) for name in ignore])
+            return [os.path.relpath(p, tmp).replace(os.sep, '/') for p in found]
+
+        is_ok(ignoring('sub'), ['a.py', 'b.py'], 'without a directory')
+        is_ok(ignoring(os.path.join('sub', '')), ['a.py', 'b.py'], 'without a directory with a separator at its end')
+        is_ok(ignoring('a.py', os.path.join('sub', 'c.py')), ['b.py'], 'without files')
+        is_ok(ignoring('su', 'a'), ['a.py', 'b.py', 'sub/c.py'], 'not by the start of a name')
+        is_ok(ignoring('.'), [], 'without the directory itself')
+        is_ok(ignoring('sub', paths=[os.path.join(tmp, 'sub', 'c.py')]), ['sub/c.py'], 'a script that is named')
+
 with subtest('Run passing and skipped scripts'):
     out, code = prove('pass.py', 'skip.py')
     like_ok(out, r'(?m)^pass\.py \.+ ok$', 'passing script')
@@ -578,6 +589,26 @@ with subtest('Skip scripts'):
     is_ok(case.attr('message') if case else None, '--skip-file', 'skipped test case of the JUnit XML')
     like_ok(files['summary.md'], r'\| 2 \| 3 \| 2 \| 1 \| 0 \|', 'skipped in the summary in Markdown')
     is_ok(code, 0, 'right exit status')
+
+with subtest('Ignored files and directories'):
+    scripts = {'t/a.py': SCRIPTS['pass.py'], 't/b.py': SCRIPTS['fail.py'], 't/lib/deep/c.py': SCRIPTS['fail.py']}
+    out, err, code = prove_stderr('-r', '--ignore', 't/lib', '--ignore', './t/b.py', 't', scripts=scripts)
+    like_ok(out, r'(?m)^t/a\.py \.+ ok$', 'script not ignored')
+    unlike_ok(out, r't/b\.py|t/lib', 'ignored scripts not in the results')
+    like_ok(out, r'(?m)^Files=1, Tests=2, ', 'ignored scripts not counted')
+    is_ok(err, '', 'no warning')
+    is_ok(code, 0, 'right exit status')
+
+    out, err, code = prove_stderr(
+        '-r', '--ignore', 't/lib', '--ignore', 't/gone', 't', 't/lib/deep/c.py', scripts=scripts
+    )
+    like_ok(out, r'(?m)^t/lib/deep/c\.py \.+ Failed ', 'script that the command line names')
+    like_ok(err, r'^pyjo-prove: --ignore t/gone: no such file or directory\n', 'warning of a path that does not exist')
+    is_ok(code, 1, 'right exit status')
+
+    out, err, code = prove_stderr('-r', '--ignore', 't', 't', scripts=scripts)
+    is_ok(err, 'No tests found.\n', 'nothing left')
+    is_ok(code, 1, 'right exit status')
 
 with subtest('Timeout'):
     started = time.monotonic()

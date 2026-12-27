@@ -147,6 +147,8 @@ include = [
 # pytest runs the test scripts with the plugin Pyjo.Test.pytest_plugin
 [tool.pytest.ini_options]
 testpaths = ["t"]
+# The helpers that the test scripts share, as with --ignore of Pyjo.Prove
+addopts = "--ignore=t/lib"
 
 [tool.ruff]
 line-length = 120
