@@ -207,6 +207,7 @@ with subtest('j'):
     is_ok(data, b'{"foo":"bar"}', 'dict')
     value = j(data)
     is_deeply_ok(value, {'foo': 'bar'}, 'decoded')
+    throws_ok(lambda: j('{bad'), ValueError, 'decoding failed')
 
 with subtest('l'):
     url = l('https://mojolicious.org')

@@ -158,11 +158,11 @@ Deployment/myapp
 ```
 
 `compact()` leaves out the empty documents, `None`, that `helm` and `kustomize`
-can print. A log of JSON Lines is a document for each line, and `None` for a
-line that is not JSON:
+can print. A log of JSON Lines is a document for each line, and `grep` leaves
+out the lines that are not JSON, which `j` would fail on:
 
 ```console
-$ uvx -q --from Pyjoyment python -P -m Pyjo 'c(*s().splitlines()).map(j).compact().grep(lambda d: d["level"] == "error").map(lambda d: d["route"]).uniq().join("\n")' < app.jsonl
+$ uvx -q --from Pyjoyment python -P -m Pyjo 'c(*s().splitlines()).grep(q("^{")).map(j).grep(lambda d: d["level"] == "error").map(lambda d: d["route"]).uniq().join("\n")' < app.jsonl
 /orders
 /pay
 ```
@@ -209,12 +209,8 @@ and `python app.py eval -v 'app.home'` for its objects.
 
 A one-liner can print nothing, or a false result, and still exit with `0`:
 
-- `j` gives `None` for JSON that is not valid, and `None` is not printed, while
-  an index of it, as `j(s())["items"]`, fails with
-  `TypeError: 'NoneType' object is not subscriptable`, and a validation says
-  `/: Expected object - got null.`. When the answer decides something,
-  `import Pyjo.JSON; print(Pyjo.JSON.decode_json(s()))` raises an exception
-  instead. `y` always raises one.
+- `j` and `y` raise an exception for a document that is not valid, but `j` of
+  Pyjoyment 0.7.1 and older gives `None`, which is not printed.
 - An error of HTTP, as 404, is a response, not an exception, and its `json()`
   is the JSON of the error, or `None` for a page of HTML. A refused connection
   or a timeout raises one.

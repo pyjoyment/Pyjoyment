@@ -105,7 +105,9 @@ Files
 ``spew`` writes it. :func:`Pyjo.j` decodes JSON and encodes a data structure,
 and :func:`Pyjo.y` loads YAML into a :mod:`Pyjo.Collection` of its documents,
 whose ``first()`` is the only one of a configuration file, and dumps data
-structures, a document for each.
+structures, a document for each. Both raise an exception for a document that
+is not valid, so that a one-liner fails with its error, instead of printing
+nothing.
 
 .. literalinclude:: oneliners/config.yaml
     :language: yaml

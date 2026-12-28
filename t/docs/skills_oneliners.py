@@ -68,12 +68,8 @@ for command, output in commands:
 # What the section Mistakes says of a one-liner that goes wrong without an error, or with one
 with subtest('Mistakes'):
     dir.child('bad.json').spew('{bad')
-    is_deeply_ok(run("python -m Pyjo 'j(s())' < bad.json"), (0, ''), 'invalid JSON prints nothing')
-    status, terminal = run("""python -m Pyjo 'j(s())["items"]' < bad.json""")
-    is_ok(status, 1, 'index of invalid JSON fails')
-    like_ok(terminal, r"TypeError: 'NoneType' object is not subscriptable", 'right error')
-    status, terminal = run("python -m Pyjo 'import Pyjo.JSON; print(Pyjo.JSON.decode_json(s()))' < bad.json")
-    is_ok(status, 1, 'decode_json fails')
+    status, terminal = run("python -m Pyjo 'j(s())' < bad.json")
+    is_ok(status, 1, 'invalid JSON fails')
     like_ok(terminal, r'ValueError: Malformed JSON', 'right error')
     is_ok(run("python -m Pyjo 'y(s())' < bad.json")[0], 1, 'invalid YAML fails')
     is_deeply_ok(run("python -m Pyjo 'g(sys.argv[1]).json()' https://example.com/no"), (0, ''), 'no JSON of a 404')
