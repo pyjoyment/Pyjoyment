@@ -125,6 +125,7 @@ done_testing()
 | `$c->on(message => sub ($c, $msg) {...})`                    | `@c.on('message')` over `def message(c, msg): ...`                 |
 | `async sub ($c) { my $tx = await $c->ua->get_p($url) }`      | `async def action(c): tx = await c.ua().get_p(url)`                |
 | `$c->on(message => async sub ($c, $msg) {...})`              | `@c.on('message')` over `async def message(c, msg): ...`           |
+| `while (defined(my $msg = await $ws->receive_p)) {...}`      | `while (msg := await ws.receive_p()) is not None: ...`             |
 | `Mojo::IOLoop->timer(2 => sub ($loop) {...})`                | `Pyjo.IOLoop.timer(2, lambda loop: ...)`                           |
 | `$promise->then(sub ($v) {...})->catch(...)->finally(...)`   | `promise.then(lambda v: ...).catch(...).lastly(...)`               |
 | `$dom->find('a')->map(attr => 'href')->join("\n")`           | `dom.find('a').map('attr', 'href').join('\n')`                     |

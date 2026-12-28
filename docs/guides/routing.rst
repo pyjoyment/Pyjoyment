@@ -846,8 +846,10 @@ with some additional information.
 The connection gets established when you respond to the WebSocket handshake
 request with a ``101`` response status, which happens automatically if you
 subscribe to an event with
-:meth:`~Pyjoyment.Controller.Pyjoyment_Controller.on` or send a message with
-:meth:`~Pyjoyment.Controller.Pyjoyment_Controller.send` right away.
+:meth:`~Pyjoyment.Controller.Pyjoyment_Controller.on`, send a message with
+:meth:`~Pyjoyment.Controller.Pyjoyment_Controller.send` or accept the
+connection with :meth:`~Pyjoyment.Controller.Pyjoyment_Controller.accept` right
+away.
 
 .. code-block:: text
 
@@ -1212,5 +1214,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Routing
-<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Guides/Routing.pod>`_
+<https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Guides/Routing.pod>`_
 of Mojolicious 9.56.

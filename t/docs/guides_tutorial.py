@@ -284,6 +284,10 @@ with subtest('WebSockets'):
     t.websocket_ok('/echo').send_ok({'json': {'msg': 'I ♥ Pyjoyment!'}}).message_ok()
     t.json_message_is({'msg': 'echo: I ♥ Pyjoyment!'}).finish_ok()
 
+    t = tutorial('websockets_async')
+    t.websocket_ok('/echo').send_ok({'json': {'msg': 'I ♥ Pyjoyment!'}}).message_ok()
+    t.json_message_is({'msg': 'echo: I ♥ Pyjoyment!'}).finish_ok()
+
 with subtest('JSON-RPC'):
     t = tutorial('json_rpc')
 

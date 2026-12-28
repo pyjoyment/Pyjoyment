@@ -656,14 +656,27 @@ with subtest('Timers and subprocesses'):
         cookbook('counter') as counter,
         cookbook('blocking') as blocking,
         cookbook('sleepy') as sleepy,
+        cookbook('delayed_async') as delayed_async,
+        cookbook('blocking_async') as blocking_async,
     ):
-        txs = concurrently((delayed, '/'), (counter, '/'), (blocking, '/'), (sleepy, '/'))
+        txs = concurrently(
+            (delayed, '/'),
+            (counter, '/'),
+            (blocking, '/'),
+            (sleepy, '/'),
+            (delayed_async, '/'),
+            (delayed_async, '/count'),
+            (blocking_async, '/'),
+        )
         is_ok(txs[0].res.text, 'Delayed by 3 seconds!', 'timer')
         is_ok(txs[1].res.text, '12345', 'recurring timer')
         if not hasattr(os, 'fork'):
-            skip('Pyjo.IOLoop.Subprocess needs os.fork', 1)
+            skip('Pyjo.IOLoop.Subprocess needs os.fork', 2)
         else:
             is_ok(txs[2].res.text, 'I ♥ Pyjoyment!', 'subprocess')
+            is_ok(txs[6].res.text, 'I ♥ Pyjoyment!', 'subprocess with await')
+        is_ok(txs[4].res.text, 'Delayed by 3 seconds!', 'timer with await')
+        is_ok(txs[5].res.text, '12345', 'chunks with await')
         if isinstance(Pyjo.IOLoop.singleton.reactor, Pyjo.Reactor.Asyncio.object):
             is_ok(txs[3].res.text, 'Delayed by 3 seconds!', 'asyncio')
         else:
@@ -724,7 +737,21 @@ with subtest('WebSocket web service'):
         like_ok(str(logs), re.compile(r'WebSocket opened'), 'opened')
         like_ok(str(logs), re.compile(r'WebSocket closed with status 1005'), 'closed')
 
+    with cookbook('echo_async') as t:
+        t.websocket_ok('/echo').send_ok('one').message_ok().message_is('echo: one')
+        t.send_ok('two').message_ok().message_is('echo: two').finish_ok()
+
     app = Pyjoyment.new()
+
+    @app.routes.websocket('/iterator')
+    async def echo_iterator(c):
+        async for msg in c.accept():
+            await c.tx.send_p(f'echo: {msg}')
+
+    @app.routes.websocket('/options')
+    def options(c):
+        ws = c.accept(compression=True, protocols=['v2.proto', 'v1.proto'])
+        ws.send(f'{ws.compressed} {ws.protocol}')
 
     @app.routes.websocket('/')
     def compressed(c):
@@ -736,6 +763,9 @@ with subtest('WebSocket web service'):
         t.websocket_ok('/', {'Sec-WebSocket-Extensions': 'permessage-deflate', 'Sec-WebSocket-Protocol': 'v1.proto'})
         t.header_is('Sec-WebSocket-Extensions', 'permessage-deflate').header_is('Sec-WebSocket-Protocol', 'v1.proto')
         t.send_ok('Hi!').message_ok().message_is('v1.proto: Hi!').finish_ok()
+        t.websocket_ok('/iterator').send_ok('Hi!').message_ok().message_is('echo: Hi!').finish_ok()
+        headers = {'Sec-WebSocket-Extensions': 'permessage-deflate', 'Sec-WebSocket-Protocol': 'v1.proto'}
+        t.websocket_ok('/options', headers).message_ok().message_is('True v1.proto').finish_ok()
 
 with subtest('Server-Sent Events web service'):
     with cookbook('livelog') as t:
@@ -746,6 +776,10 @@ with subtest('Server-Sent Events web service'):
         with t.app.log.capture('info'):
             t.get_sse_ok('/events').status_is(200).sse_ok().sse_type_is('log').sse_text_is('[info] Hello SSE!')
             t.sse_finish_ok()
+
+    with cookbook('ticker') as t:
+        t.get_sse_ok('/time').status_is(200).sse_ok().sse_type_is('time').sse_text_like(r'^\d+$')
+        t.sse_ok().sse_type_is('time').sse_finish_ok()
 
 with subtest('Streaming multipart uploads'):
     with cookbook('upload') as t:
@@ -1119,6 +1153,19 @@ with subtest('WebSockets'):
         echo.catch(lambda err: warn(f'WebSocket error: {err}')).wait()
     is_ok(out.getvalue(), 'WebSocket message: Hi!\nWebSocket closed with status 1005.\n', 'echo')
 
+    # Send a message to echo service and wait for the response
+    with Pyjo.UserAgent.new() as ua, remote(ua), contextlib.redirect_stdout(io.StringIO()) as out:
+
+        @Pyjo.Promise.coroutine
+        async def echo_p(msg):
+            tx = await ua.websocket_p('wss://ws.postman-echo.com/raw')
+            await tx.send_p(msg)
+            print('WebSocket message:', await tx.receive_p())
+            tx.finish()
+
+        echo_p('Hi!').wait()
+    is_ok(out.getvalue(), 'WebSocket message: Hi!\n', 'echo with await')
+
 with subtest('UNIX domain sockets'):
     if sys.platform == 'win32':
         plan(skip_all='no UNIX domain sockets on Windows')
@@ -1154,17 +1201,12 @@ with subtest('UNIX domain sockets'):
 
                 @ua.websocket_p(f'ws+unix://{socks["baz"]}/echo').then
                 def echo(tx):
-                    promise = Pyjo.Promise.new()
-                    tx.on('finish', lambda tx, *args: promise.resolve())
-
-                    @tx.on('message')
-                    def message(tx, msg):
+                    def message(msg):
                         print(f'WebSocket message: {msg}')
                         tx.finish()
 
                     tx.send('Hi!')
-
-                    return promise
+                    return tx.receive_p().then(message)
 
                 echo.catch(lambda err: warn(f'WebSocket error: {err}')).wait()
             is_ok(out.getvalue(), 'WebSocket message: Hi!\n', 'WebSocket')

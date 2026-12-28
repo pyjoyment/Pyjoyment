@@ -554,6 +554,8 @@ with subtest('Post-processing dynamic content'):
 with subtest('Streaming'):
     with rendering('streaming') as t:
         t.get_ok('/').status_is(200).header_is('Content-Length', '12').content_is('Hello World!')
+    with rendering('streaming_async') as t:
+        t.get_ok('/').status_is(200).header_is('Content-Length', '12').content_is('Hello World!')
     with rendering('streaming_finish') as t:
         t.get_ok('/').status_is(200).header_is('Connection', 'close').content_is('Hello World!')
 

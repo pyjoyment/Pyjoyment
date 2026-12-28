@@ -540,6 +540,13 @@ messages by subscribing to events such as ``json`` of
 .. literalinclude:: tutorial/websockets.py
     :language: python
 
+With ``async`` and ``await`` you can also accept the connection with
+:meth:`~Pyjoyment.Controller.Pyjoyment_Controller.accept`, and then process one
+message at a time in a loop.
+
+.. literalinclude:: tutorial/websockets_async.py
+    :language: python
+
 For more information about real-time web features see also
 :ref:`the real-time web in the cookbook <cookbook-real-time-web>`.
 
@@ -630,5 +637,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Tutorial
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Guides/Tutorial.pod>`_
+<https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Guides/Tutorial.pod>`_
 of Mojolicious 9.49.
