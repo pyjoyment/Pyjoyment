@@ -182,6 +182,7 @@ with subtest('g'):
     res = g('http://example.com', {'Accept': '*/*'}, json={'a': 'b'})
     is_ok(res.code, 200, 'JSON')
     is_ok(g('mojolicious.org').dom('h1').map('text').join('\n'), 'One\nTwo & Three', 'dom')
+    is_ok(g('mojolicious.org').raise_for_status().dom().at('h1').text, 'One', 'raise_for_status')
 
 with subtest('h'):
     res = h('example.com')

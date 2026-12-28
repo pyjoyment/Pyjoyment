@@ -95,6 +95,38 @@ from typing import TYPE_CHECKING, Any, Self
 type Anything = builtins.object
 
 
+# Not in Mojolicious: the exception of raise_for_status, with the transaction for its response
+class Error(Pyjo.Message.Response.Error):
+    """
+    The exception of :meth:`~Pyjo_Transaction.raise_for_status` for a
+    transaction without a response of a success, a
+    :class:`Pyjo.Message.Response.Error` with the transaction next to the
+    response in ``res``. ::
+
+        try:
+            ua.get('https://example.com/api').raise_for_status()
+        except Pyjo.Transaction.Error as e:
+            print(e.message, e.res.text)
+    """
+
+    def __init__(self, message: Anything = None, tx: 'Pyjo_Transaction | None' = None) -> None:
+        """::
+
+            e = Pyjo.Transaction.Error.new('GET http://example.com: 404 Not Found', tx)
+
+        Construct a new :class:`Error` object.
+        """
+        super().__init__(message, tx.res if tx is not None else None)
+
+        self.tx = tx
+        """::
+
+            tx = e.tx
+
+        The transaction, with its request and its response.
+        """
+
+
 class Pyjo_Transaction(Pyjo.EventEmitter.object):
     """
     :mod:`Pyjo.Transaction` inherits all methods from :mod:`Pyjo.EventEmitter`
@@ -490,6 +522,36 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         False, this is not a :mod:`Pyjo.Transaction.WebSocket` object.
         """
         return False
+
+    # Not in Mojolicious: the raise_for_status of the response, with the request in the message, and a connection error of
+    # the request
+    def raise_for_status(self) -> Pyjo.Message.Response.object:
+        """::
+
+            res = tx.raise_for_status()
+
+        Returns the :mod:`Pyjo.Message.Response` object from :attr:`res` like
+        :attr:`result`, or raises an :class:`Error` if a connection error has
+        occurred, and also if the status of the response is not ``2xx``, as of
+        a ``4xx`` and ``5xx`` response, or of a redirect that has not been
+        followed. The message names the request, with its URL without
+        :attr:`~Pyjo.URL.Pyjo_URL.userinfo`. An established WebSocket is a
+        success. Note that this method is **EXPERIMENTAL** and may change
+        without warning! ::
+
+            # One value of a response, or an exception
+            token = ua.post('https://example.com/token', json=login).raise_for_status().json('/token')
+
+            # "GET https://example.com/missing: 404 Not Found"
+            ua.get('https://example.com/missing').raise_for_status()
+        """
+        res = self.res
+        err = self.error
+        if err and not err.get('code'):
+            reason = err['message']
+        elif self.is_websocket or (reason := res._failure()) is None:  # pyright: ignore[reportPrivateUsage]
+            return res
+        raise Error.new(f'{self.req.method} {self.req.url}: {reason}', self)
 
     @property
     def remote_address(self) -> str | None:

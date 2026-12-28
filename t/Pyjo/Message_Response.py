@@ -1485,4 +1485,38 @@ with subtest('Build DOM from response with the encoding of the page'):
     res.parse(b'Content-Length: %d\x0d\x0a\x0d\x0a' % len(body) + body)
     is_ok(res.dom().at('p').text, 'Zażółć', 'default charset')
 
+# Not in Mojolicious: the response of a success, or an exception
+with subtest('raise_for_status'):
+
+    def error(res):
+        try:
+            res.raise_for_status()
+        except Pyjo.Message.Response.Error as e:
+            return e
+        return None
+
+    for code in 200, 204, 299:
+        res = Pyjo.Message.Response.new(code=code)
+        ok(res.raise_for_status() is res, f'{code} is a success')
+
+    res = Pyjo.Message.Response.new()
+    res.parse(b'HTTP/1.1 404 Nothing Here\x0d\x0aContent-Length: 4\x0d\x0a\x0d\x0aOops')
+    e = error(res)
+    is_ok(e.message, '404 Nothing Here', 'status without the body')
+    ok(e.res is res, 'response')
+    is_ok(e.res.text, 'Oops', 'body of the response')
+
+    is_ok(error(Pyjo.Message.Response.new(code=503)).message, '503 Service Unavailable', 'default message')
+    is_ok(error(Pyjo.Message.Response.new(code=599)).message, '599', 'status without a message')
+    is_ok(error(Pyjo.Message.Response.new(code=302)).message, '302 Found', 'redirect')
+    is_ok(error(Pyjo.Message.Response.new(code=101)).message, '101 Switching Protocols', 'information')
+    is_ok(error(Pyjo.Message.Response.new()).message, 'No response', 'no status')
+
+    res = Pyjo.Message.Response.new(code=200)
+    res.error = {'message': 'Premature connection close'}
+    is_ok(error(res).message, 'Premature connection close', 'error of the connection')
+    res = Pyjo.Message.Response.new(code=500)
+    res.error = {'message': 'Internal Server Error', 'code': 500}
+    is_ok(error(res).message, '500 Internal Server Error', 'error of the status')
+
 done_testing()

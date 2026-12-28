@@ -227,6 +227,13 @@ def g(*args: Any, **kwargs: Any) -> 'Pyjo.Message.Response.object':
     return resulting :mod:`Pyjo.Message.Response` object. ::
 
         $ python -m Pyjo 'g("mojolicious.org").dom("h1").map("text").join("\\n")'
+
+    A connection error raises an exception, and
+    :meth:`Pyjo.Message.Response.Pyjo_Message_Response.raise_for_status` of the
+    response raises one for a response of an error, instead of printing
+    nothing. ::
+
+        $ python -m Pyjo 'g("mojolicious.org").raise_for_status().dom().at("h1").text'
     """
     import Pyjo.UserAgent
 
