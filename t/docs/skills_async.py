@@ -6,7 +6,9 @@ from Pyjo.Test import *
 import hashlib
 import importlib
 import os
+import re
 import sys
+import textwrap
 
 
 # The code of plugins/pyjoyment/skills/async/SKILL.md, each application in a file of its own, as a coding agent writes
@@ -65,5 +67,46 @@ with subtest('Callbacks and timers'):
     ok(t.tx.res.json('/ticks') >= 1, 'background work')
     t.get_ok('/callback').status_is(200)
     ok(t.tx.res.json('/ticks') >= 1, 'response of the callback')
+
+# The code of the mistakes is indented, as it is in a list, and is a part of an application
+with subtest('Template rendered at the first await'):
+    code = re.findall(r'^  ```python\n(.*?)^  ```$', Skills.read('async'), re.M | re.S)
+    is_ok(len(code), 1, 'one action')
+    action = textwrap.dedent(code[0])
+    like_ok(action, r'\n    c\.render_later\(\)\n', 'with render_later')
+    script = """\
+\"\"\"
+__DATA__
+
+@@ news.html.ep
+News: <%= stash('items') %>
+\"\"\"
+
+import Pyjo.Promise
+
+from Pyjoyment.Lite import *
+
+
+@get('/api/news')
+async def api(c):
+    await Pyjo.Promise.timer(0.1)
+    c.render(json='fresh')
+
+
+{action}
+
+app.start()
+"""
+
+    def load_news(name, action):
+        t = Pyjo.Test.Pyjo.new(tmp.child(name).spew(script.replace('{action}', action)))
+        t.app.log.level = 'fatal'
+        t.app.ua.server.app = t.app
+        return t
+
+    t = load_news('later.py', action)
+    t.get_ok('/news').status_is(200).content_is('News: fresh\n')
+    t = load_news('trap.py', action.replace('    c.render_later()\n', ''))
+    t.get_ok('/news').status_is(200).content_is('News: \n')
 
 done_testing()
