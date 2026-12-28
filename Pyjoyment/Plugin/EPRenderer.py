@@ -63,7 +63,6 @@ Ported from `Mojolicious::Plugin::EPRenderer
 <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Plugin/EPRenderer.pm>`_ of Mojolicious 9.49.
 """
 
-import Pyjo.Base
 import Pyjo.Exception
 import Pyjo.Template
 import Pyjoyment.Plugin.EPLRenderer
@@ -73,6 +72,7 @@ from Pyjo.Util import encode, md5_sum
 import io
 import re
 import sys
+import threading
 import types
 import weakref
 
@@ -121,6 +121,11 @@ class Pyjoyment_Plugin_EPRenderer(Pyjoyment.Plugin.EPLRenderer.object):
         names: list[str] = []
         weakref.finalize(self, _teardown, module, names, ns)
 
+        # Unlike Mojolicious: "_C" of the namespace has a controller for each thread, where Mojo replaces it for a
+        # render, as the threads of Pyjo.Server.Prethread render the templates of one application at the same time
+        if not isinstance(current := module.__dict__.get('_C'), _Current):
+            current = module.__dict__['_C'] = _Current()
+
         # Make "self" and "c" available in templates
         ep['prepend'] = 'self = c = _C()' + (f'\n{ep["prepend"]}' if ep.get('prepend') else '')
 
@@ -148,8 +153,7 @@ class Pyjoyment_Plugin_EPRenderer(Pyjoyment.Plugin.EPLRenderer.object):
                 _helpers(module, renderer.helpers, names)
 
             # Make current controller available and render with "epl" handler
-            saved = module.__dict__.get('_C', _MISSING)
-            module.__dict__['_C'] = lambda: c
+            saved, current.c = current.c, c
             try:
                 Pyjoyment.Plugin.EPLRenderer._render(  # pyright: ignore[reportPrivateUsage]
                     renderer, c, output, options, cast(Pyjo.Template.object, mt), c.stash()
@@ -164,16 +168,18 @@ class Pyjoyment_Plugin_EPRenderer(Pyjoyment.Plugin.EPLRenderer.object):
                     )
                 raise
             finally:
-                if saved is _MISSING:
-                    module.__dict__.pop('_C', None)
-                else:
-                    module.__dict__['_C'] = saved
+                current.c = saved
 
         app.renderer.default_handler = 'ep'
         app.renderer.add_handler(conf.get('name') or 'ep', handler)
 
 
-_MISSING: Any = Pyjo.Base.object()
+# The current controller of the templates of a namespace in each thread, None outside of a render
+class _Current(threading.local):
+    c: 'Pyjoyment.Controller.object | None' = None
+
+    def __call__(self) -> 'Pyjoyment.Controller.object | None':
+        return self.c
 
 
 # A helper of the templates, which the controller of the template calls, and whose missing attribute names the call of
@@ -201,7 +207,8 @@ def _helpers(module: types.ModuleType, helpers: dict[str, Callable[..., Any]], n
 
 
 def _teardown(module: types.ModuleType, names: list[str], ns: str | None) -> None:
-    for name in [*names, '_C']:
+    # "_C" stays, as another application may render with the namespace
+    for name in names:
         module.__dict__.pop(name, None)
     if ns is not None and sys.modules.get(ns) is module:
         del sys.modules[ns]
