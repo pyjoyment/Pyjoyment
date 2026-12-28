@@ -81,6 +81,12 @@ with subtest('Command'):
 
     is_ok(Steps(commands('aud')).run(ua), ('myhost', 'aud'), 'program and its environment')
 
+    async def checked():
+        code, out, err = await Command.new(HOSTNAME, check=True)
+        return code
+
+    is_ok(Steps(checked()).run(ua), 0, 'program that does not fail')
+
     async def awaited(command):
         code, out, err = await command
         return code, out.strip(), err

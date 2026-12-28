@@ -119,11 +119,13 @@ Classes
 """
 
 import Pyjo.EventEmitter
+import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.IOLoop.Stream
 import Pyjo.Reactor
 
 import atexit
+import builtins
 import os
 import signal as signals
 import socket
@@ -135,6 +137,8 @@ import weakref
 from collections.abc import Mapping, Sequence
 from typing import IO, Any, Literal, Self
 
+
+type Anything = builtins.object
 
 # The child processes that have not closed yet, with the process that started them, which the end of the interpreter
 # kills and reaps, with their pipes, as Python warns of a process that still runs when it frees its object. A process
@@ -259,6 +263,85 @@ def _resume(pid: int) -> bool:
     resumed = _ntdll.NtResumeProcess(process) >= 0
     _kernel32.CloseHandle(process)
     return resumed
+
+
+class Error(Pyjo.Exception.object):
+    """
+    The exception of ``check`` of :meth:`~Pyjo_IOLoop_ChildProcess.run_p` and
+    of :class:`Pyjo.Steps.Command` for a program that has not exited with
+    ``0``, as :exc:`subprocess.CalledProcessError` of :mod:`subprocess`. ::
+
+        try:
+            await Pyjo.IOLoop.ChildProcess.new().run_p(['git', 'fetch'], check=True)
+        except Pyjo.IOLoop.ChildProcess.Error as e:
+            print(e.message, e.err.decode())
+
+    The message has the name of the program with its exit code or its signal,
+    as ``git: exit code 128`` or ``git: signal SIGTERM``, and neither its
+    arguments nor its output, which can be long or confidential.
+    """
+
+    def __init__(
+        self,
+        message: Anything = None,
+        *,
+        code: int | None = None,
+        signal: int | None = None,
+        out: bytes = b'',
+        err: bytes = b'',
+    ) -> None:
+        """::
+
+            e = Pyjo.IOLoop.ChildProcess.Error.new('git: exit code 128', code=128, err=b'fatal: not a git repository')
+
+        Construct a new :class:`Error` object.
+        """
+        super().__init__(message)
+
+        self.code = code
+        """::
+
+            code = e.code
+
+        Exit code of the process, or ``None`` if a signal terminated it.
+        """
+
+        self.signal = signal
+        """::
+
+            signal = e.signal
+
+        Signal that terminated the process, or ``None``.
+        """
+
+        self.out = out
+        """::
+
+            out = e.out
+
+        The whole output of the process.
+        """
+
+        self.err = err
+        """::
+
+            err = e.err
+
+        The whole error of the process.
+        """
+
+
+# The exception of a program that has not exited with 0, of run_p and of Pyjo.Steps
+def _failure(
+    program: str | bytes | os.PathLike[str], code: int | None, signal: int | None, out: bytes, err: bytes
+) -> Error:
+    if signal is None:
+        reason = f'exit code {code}'
+    else:
+        # A real-time signal has no name
+        name = signals.Signals(signal).name if signal in signals.valid_signals() else ''
+        reason = f'signal {name or signal}'
+    return Error.new(f'{os.fsdecode(program)}: {reason}', code=code, signal=signal, out=out, err=err)
 
 
 class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
@@ -443,11 +526,19 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         process.send_signal(signal)
         return True
 
-    def run_p(self, args: Sequence[str | bytes | os.PathLike[str]], *, input: bytes = b'', **options: Any) -> Any:
+    def run_p(
+        self,
+        args: Sequence[str | bytes | os.PathLike[str]],
+        *,
+        input: bytes = b'',
+        check: bool = False,
+        **options: Any,
+    ) -> Any:
         """::
 
             promise = child.run_p(['ls', '-l'])
             promise = child.run_p(['sort'], input=b'b\\na\\n', cwd='/tmp')
+            promise = child.run_p(['git', 'fetch'], check=True)
 
         Same as :meth:`spawn`, with the options of :meth:`spawn`, but writes
         ``input`` to the standard input of the process and ends it, and
@@ -459,6 +550,14 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
 
             # The output of a program in a coroutine
             code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['git', 'log', '-1'])
+
+        With ``check``, as the one of :func:`subprocess.run`, the promise is
+        rejected with an :class:`Error` if a signal terminated the process or
+        its exit code is not ``0``, so that a failure is not taken for an
+        output. ::
+
+            # "git: exit code 128"
+            code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['git', 'log', '-1'], check=True)
         """
         # Imported here, as Pyjo.Promise uses Pyjo.IOLoop
         import Pyjo.Promise
@@ -471,7 +570,11 @@ class Pyjo_IOLoop_ChildProcess(Pyjo.EventEmitter.object):
         err: list[bytes] = []
 
         def close(child: Pyjo_IOLoop_ChildProcess, code: int | None, signal: int | None) -> None:
-            p.resolve(code, Pyjo.String.Bytes.new(b''.join(out)), Pyjo.String.Bytes.new(b''.join(err)))
+            result = Pyjo.String.Bytes.new(b''.join(out)), Pyjo.String.Bytes.new(b''.join(err))
+            if check and code != 0:
+                p.reject(_failure(args[0], code, signal, *result))
+            else:
+                p.resolve(code, *result)
 
         def error(child: Pyjo_IOLoop_ChildProcess, e: BaseException) -> None:
             p.reject(e)

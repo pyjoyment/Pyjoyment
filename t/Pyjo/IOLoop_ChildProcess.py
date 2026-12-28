@@ -346,6 +346,43 @@ with subtest('Promise'):
     loop.remove(timer)
     is_ok(results[1].strip() if results else None, b'loop', 'settled in the loop')
 
+with subtest('Promise with check'):
+
+    def check(program, **options):
+        child = Pyjo.IOLoop.ChildProcess.new()
+        settled = []
+        p = child.run_p([PYTHON, '-c', program], check=True, **options)
+        p.then(lambda *values: settled.append(values), lambda e: settled.append(e)).wait()
+        return settled[0]
+
+    is_deeply_ok(check('import sys; sys.stdout.write("fine")'), (0, b'fine', b''), 'success')
+
+    e = check('import sys; sys.stdout.write("half"); sys.stderr.write("s3cret"); sys.exit(3)')
+    isa_ok(e, Pyjo.IOLoop.ChildProcess.Error, 'exception')
+    is_ok(e.message, f'{PYTHON}: exit code 3', 'program and exit code, without the arguments and the output')
+    is_deeply_ok((e.code, e.signal, e.out, e.err), (3, None, b'half', b's3cret'), 'attributes')
+    ok(isinstance(e.err, Pyjo.String.Bytes.object), 'bytes of Pyjo')
+
+    if WINDOWS:
+        skip('Windows has no signals of POSIX', 2)
+    else:
+        e = check('import os, signal; os.kill(os.getpid(), signal.SIGTERM)')
+        is_ok(e.message, f'{PYTHON}: signal SIGTERM', 'signal')
+        is_deeply_ok((e.code, e.signal), (None, signal.SIGTERM), 'no exit code')
+
+    errors = []
+    p = Pyjo.IOLoop.ChildProcess.new().run_p(['/nonexistent/program'], check=True)
+    p.catch(lambda err: errors.append(err)).wait()
+    ok(isinstance(errors[0], FileNotFoundError), 'not found')
+
+    # The cancellation kills the process, whose end settles the promise
+    errors = []
+    child = Pyjo.IOLoop.ChildProcess.new()
+    p = child.run_p([PYTHON, '-c', 'import time; time.sleep(10)'], check=True)
+    child.on('spawn', lambda child: p.cancel())
+    p.catch(lambda err: errors.append(err)).wait()
+    is_ok((errors[0].code, errors[0].signal), TERMINATED, 'cancelled')
+
 with subtest('The child of a fork leaves the processes of its parent'):
     if not hasattr(os, 'fork'):
         skip('no fork', 3)

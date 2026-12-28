@@ -176,6 +176,53 @@ with subtest('Commands'):
         result = wait(Steps(Command.new(['/nonexistent/program']).__await__()).run_p(ua))
         like_ok(str(result['error']), re.compile(r'^Cannot run /nonexistent/program: '), 'cannot run, non-blocking')
 
+with subtest('Command that a signal terminates'):
+    if sys.platform == 'win32':
+        skip('Windows has no signals of POSIX', 2)
+    else:
+        killed = [sys.executable, '-c', 'import os, signal; os.kill(os.getpid(), signal.SIGTERM)']
+        is_deeply_ok(Steps(Command.new(killed).__await__()).run(ua), (None, b'', b''), 'no exit code, blocking')
+        result = wait(Steps(Command.new(killed).__await__()).run_p(ua))
+        is_deeply_ok(result['value'], (None, b'', b''), 'no exit code, non-blocking')
+
+with subtest('Commands with check'):
+
+    def check(program, **options):
+        return Steps(Command.new([sys.executable, '-c', program], check=True, **options).__await__())
+
+    def blocking(program, **options):
+        try:
+            return {'value': check(program, **options).run(ua)}
+        except Exception as e:
+            return {'error': e}
+
+    # Caught where the command is awaited
+    async def caught():
+        try:
+            await Command([sys.executable, '-c', 'raise SystemExit(4)'], check=True)
+        except Pyjo.IOLoop.ChildProcess.Error as e:
+            return e.code
+
+    exits = 'import sys; sys.stdout.write("half"); sys.stderr.write("s3cret"); sys.exit(3)'
+    is_ok(Steps(caught()).run(ua), 4, 'caught, blocking')
+    is_ok(wait(Steps(caught()).run_p(ua))['value'], 4, 'caught, non-blocking')
+
+    drivers = {'blocking': blocking}
+    drivers['non-blocking'] = lambda program, **options: wait(check(program, **options).run_p(ua))
+
+    for name, run in drivers.items():
+        is_deeply_ok(run('import sys; sys.stdout.write("fine")')['value'], (0, b'fine', b''), f'success, {name}')
+        e = run(exits)['error']
+        isa_ok(e, Pyjo.IOLoop.ChildProcess.Error, f'exception, {name}')
+        is_ok(e.message, f'{sys.executable}: exit code 3', f'message, {name}')
+        is_deeply_ok((e.code, e.signal, e.out, e.err), (3, None, b'half', b's3cret'), f'attributes, {name}')
+        e = run('import time; time.sleep(10)', timeout=0.5)['error']
+        like_ok(e.message, re.compile(r'^Cannot run \S+: no exit in 0\.5 seconds'), f'timeout, {name}')
+        if sys.platform != 'win32':
+            e = run('import os, signal; os.kill(os.getpid(), signal.SIGTERM)')['error']
+            is_ok(e.message, f'{sys.executable}: signal SIGTERM', f'signal, {name}')
+            is_deeply_ok((e.code, e.signal), (None, 15), f'no exit code, {name}')
+
 with subtest('Environment and timeout of commands'):
     env = {**os.environ, 'PYJO_STEPS_TEST': 'environment'}
     printenv = Command.new([sys.executable, '-c', 'import os; print(os.environ["PYJO_STEPS_TEST"])'], env=env)

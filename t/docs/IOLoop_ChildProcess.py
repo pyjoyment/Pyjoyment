@@ -19,6 +19,7 @@ SYSTEM = {'SYSTEMROOT': os.environ['SYSTEMROOT']} if os.name == 'nt' else {}
 # print writes the end of the line apart when the output is not buffered, of bytes, as the text mode of Windows writes
 # CRLF
 LS = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b"total 0\\n")']
+GIT = [sys.executable, '-c', 'import sys; sys.stderr.write("fatal: not a git repository"); sys.exit(128)']
 SORT = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b"".join(sorted(sys.stdin.buffer)))']
 
 
@@ -208,6 +209,34 @@ with subtest('run_p'):
     results = []
     coroutine().then(lambda out: results.append(out)).wait()
     is_deeply_ok(results, [b'total 0\n'], 'awaited')
+
+    # "git: exit code 128"
+    results = []
+    promise = Pyjo.IOLoop.ChildProcess.new().run_p(GIT, check=True)
+    promise.catch(lambda e: results.append(e.message)).wait()
+    is_deeply_ok(results, [f'{sys.executable}: exit code 128'], 'exception')
+
+with subtest('Error'):
+    results = []
+
+    @Pyjo.Promise.coroutine
+    async def fetch():
+        try:
+            await Pyjo.IOLoop.ChildProcess.new().run_p(GIT, check=True)
+        except Pyjo.IOLoop.ChildProcess.Error as e:
+            results.extend([e.message, e.err.decode()])
+
+    fetch().wait()
+    is_deeply_ok(results, [f'{sys.executable}: exit code 128', 'fatal: not a git repository'], 'message and error')
+
+    e = Pyjo.IOLoop.ChildProcess.Error.new('git: exit code 128', code=128, err=b'fatal: not a git repository')
+    code = e.code
+    is_ok(code, 128, 'code')
+    is_ok(e.signal, None, 'signal')
+    out = e.out
+    is_ok(out, b'', 'out')
+    err = e.err
+    is_ok(err, b'fatal: not a git repository', 'err')
 
 with subtest('spawn'):
     child = Pyjo.IOLoop.ChildProcess.new()
