@@ -18,6 +18,7 @@ import Pyjoyment.HelloWorld
 
 from Pyjo.File import tempdir
 from Pyjo.Test import *
+from Pyjo.WebSocket import WS_TEXT, build_frame
 
 import contextlib
 import gc
@@ -382,7 +383,7 @@ with subtest('Pipelined'):
     # Unlike Mojolicious: Pyjo.HelloWorld answers "Your Pyjo is working!"
     like_ok(buffer, rb'Pyjo$', 'transactions were pipelined')
 
-# Not in Mojolicious: a connection does not go on after leftovers with a gap, where a body would become a request
+# Not in Mojolicious: the end of the connection in the response, and a body that would become a request
 with subtest('Pipelined with more than the leftover limit'):
     evil = b'\x0d\x0a' * 4500 + b'GET /evil HTTP/1.1\x0d\x0a\x0d\x0a'
     one = b'POST /one HTTP/1.1\x0d\x0aContent-Length: %d\x0d\x0a\x0d\x0a' % len(evil) + evil
@@ -458,6 +459,82 @@ with subtest('Pipelined with chunked HTTP/1.0 request'):
     Pyjo.IOLoop.remove(timer)
     is_deeply_ok(requests, [['/pipeline1/', b'abc']], 'one request')
     ok(closed, 'connection has been closed')
+
+with subtest('Too much pipelined data'):
+    os.environ['PYJO_MAX_LEFTOVER_SIZE'] = '1024'
+    daemon = Pyjo.Server.Daemon.new(listen=['http://127.0.0.1'], silent=True).unsubscribe('request')
+    port = daemon.start().ports()[0]
+
+    def write(data):
+        got = {'buffer': b'', 'closed': 0}
+
+        @Pyjo.IOLoop.client(port=port)
+        def client(loop, err, stream):
+            @stream.on('read')
+            def read(stream, chunk):
+                got['buffer'] += chunk
+
+            @stream.on('close')
+            def close(stream):
+                got['closed'] += 1
+                Pyjo.IOLoop.stop()
+
+            stream.write(data)
+
+        timer = Pyjo.IOLoop.timer(3, lambda loop: Pyjo.IOLoop.stop())
+        Pyjo.IOLoop.start()
+        Pyjo.IOLoop.remove(timer)
+        return got['buffer'], got['closed']
+
+    with subtest('HTTP'):
+        data = b'GET /pipeline1/ HTTP/1.1\x0d\x0a\x0d\x0a' + b'GET /pipeline2/ HTTP/1.1\x0d\x0a\x0d\x0a' * 7000
+        requests = []
+
+        @daemon.on('request')
+        def pipelined_http(daemon, tx):
+            requests.append(tx.req.url.path.to_str())
+            tx.res.code = 200
+            tx.res.body = b'Works!'
+            if len(requests) > 1:
+                return tx.resume()
+
+            # Everything has to arrive before the response is sent
+            stream = Pyjo.IOLoop.stream(tx.connection)
+            stream.on('read', lambda stream, chunk: tx.resume() if stream.bytes_read == len(data) else None)
+
+        buffer, closed = write(data)
+        daemon.unsubscribe('request')
+        is_deeply_ok(requests, ['/pipeline1/'], 'one request')
+        like_ok(buffer, rb'(?s)^HTTP/1\.1 200 OK.*Works!$', 'right response')
+        ok(closed, 'connection has been closed')
+
+    with subtest('WebSocket'):
+        data = (
+            b'GET / HTTP/1.1\x0d\x0a'
+            b'Connection: Upgrade\x0d\x0a'
+            b'Upgrade: websocket\x0d\x0a'
+            b'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\x0d\x0a'
+            b'Sec-WebSocket-Version: 13\x0d\x0a\x0d\x0a' + build_frame(1, 1, 0, 0, 0, WS_TEXT, b'test') * 20000
+        )
+        messages, finish = [], []
+
+        @daemon.on('request')
+        def pipelined_websocket(daemon, ws):
+            ws.on('message', lambda ws, msg: messages.append(msg))
+            ws.on('finish', lambda ws, code, reason: finish.append(code))
+            ws.handshake.res.code = 101
+
+            # Everything has to arrive before the response is sent
+            stream = Pyjo.IOLoop.stream(ws.connection)
+            stream.on('read', lambda stream, chunk: ws.handshake.resume() if stream.bytes_read == len(data) else None)
+
+        buffer, closed = write(data)
+        like_ok(buffer, rb'^HTTP/1\.1 101 Switching Protocols', 'right response')
+        is_ok(len(messages), 0, 'no messages')
+        is_deeply_ok(finish, [1006], 'WebSocket has been closed')
+        ok(closed, 'connection has been closed')
+
+    del os.environ['PYJO_MAX_LEFTOVER_SIZE']
 
 with subtest('Chunked HTTP/1.0 response'):
     tx = Pyjo.Transaction.HTTP.new()

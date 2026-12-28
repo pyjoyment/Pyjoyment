@@ -1,4 +1,5 @@
 import Pyjo.IOLoop
+import Pyjo.Promise
 import Pyjo.Test.Pyjo
 
 from Pyjo.JSON import encode_json
@@ -97,6 +98,26 @@ def once(c):
 websocket('/close', lambda c: c.finish(1001))
 
 websocket('/one_sided', lambda c: c.send('I ♥ Mojolicious!', lambda c: c.finish()))
+
+
+@websocket('/exception/early')
+def exception_early(c):
+    c.send('hello')
+    return Pyjo.Promise.reject('Early exception')
+
+
+@websocket('/exception/late')
+def exception_late(c):
+    promise = Pyjo.Promise.new()
+    c.on('message', lambda c, msg: promise.reject('Late exception'))
+    return promise
+
+
+@websocket('/exception/sync')
+def exception_sync(c):
+    c.send('hello')
+    raise Exception('Sync exception')
+
 
 under('/nested')
 
@@ -490,6 +511,26 @@ with subtest('WebSocket connection gets closed right away'):
 
 with subtest('WebSocket connection gets closed after one message'):
     t.websocket_ok('/one_sided').message_ok().message_is('I ♥ Mojolicious!').finished_ok(1005)
+
+with subtest('Exceptions'), t.app.log.capture('error') as logs:
+    with subtest('Right after the connection has been established'):
+        t.websocket_ok('/exception/early').message_ok().message_is('hello').finished_ok(1011)
+        like_ok(str(logs), r'Early exception', 'right message')
+
+    with subtest('Established connection'):
+        t.websocket_ok('/exception/late').send_ok('hello').finished_ok(1011)
+        like_ok(str(logs), r'Late exception', 'right message')
+
+    with subtest('Connection not yet established'):
+        # Not in Mojolicious: a server of HTTP/2 sends the response of the handshake at once, so the WebSocket is established
+        if HTTP2:
+            t.websocket_ok('/exception/sync').message_ok().message_is('hello').finished_ok(1011)
+        else:
+            tx = t.ua.build_websocket_tx('/exception/sync')
+            t.ua.start_p(tx).catch(lambda err: None).wait()
+            ok(not tx.is_websocket, 'no WebSocket')
+            is_ok(tx.res.code, 500, 'right status')
+        like_ok(str(logs), r'Sync exception', 'right message')
 
 with subtest('Nested WebSocket'):
     t.websocket_ok('/nested').send_ok('hello').message_ok().message_is('nested echo: hello').finished_ok(1000)

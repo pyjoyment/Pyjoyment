@@ -62,8 +62,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::IOLoop::Server <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/IOLoop/Server.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::IOLoop::Server <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojo/IOLoop/Server.pm>`_
+of Mojolicious 9.57.
 """
 
 import Pyjo.EventEmitter

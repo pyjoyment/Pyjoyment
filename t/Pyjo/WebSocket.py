@@ -4,7 +4,7 @@ import Pyjo.Transaction.WebSocket
 
 from Pyjo.String.Unicode import u
 from Pyjo.Test import *
-from Pyjo.WebSocket import build_frame, challenge
+from Pyjo.WebSocket import build_frame, challenge, server_handshake
 from Pyjoyment.Lite import app, get, websocket
 
 import contextlib
@@ -98,6 +98,12 @@ def denied(c):
         c.stash()['finished'] = c.stash().get('finished', 0) + 1
 
     c.render(text='denied', status=403)
+
+
+@websocket('/greetings')
+def greetings(c):
+    for i in range(1, 3):
+        c.send(str(i))
 
 
 @websocket('/subreq')
@@ -615,6 +621,68 @@ with subtest('Frame sent together with handshake'):
         Pyjo.IOLoop.one_tick()
     like_ok(got['buffer'], rb'(?s)101 Switching Protocols.*test1test2ws:', 'right response')
     is_ok(got['stash']['finished'], 1, 'finish event has been emitted once')
+
+with subtest('Promises'):
+    with subtest('Messages sent together with handshake'):
+
+        @Pyjo.IOLoop.server(address='127.0.0.1')
+        def id(loop, stream, id):
+            buffer = bytearray()
+
+            @stream.on('read')
+            def read(stream, chunk):
+                buffer.extend(chunk)
+                if not buffer.endswith(b'\x0d\x0a\x0d\x0a'):
+                    return
+                ws = Pyjo.Transaction.WebSocket.new()
+                ws.handshake.req.parse(bytes(buffer))
+                server_handshake(ws)
+                stream.write(
+                    b'HTTP/1.1 101 Switching Protocols\x0d\x0a'
+                    b'Connection: Upgrade\x0d\x0a'
+                    b'Upgrade: websocket\x0d\x0a'
+                    b'Sec-WebSocket-Accept: %s\x0d\x0a\x0d\x0a'
+                    % ws.res.headers.sec_websocket_accept.encode()
+                    + build_frame(0, 1, 0, 0, 0, 1, b'one')
+                    + build_frame(0, 1, 0, 0, 0, 1, b'two')
+                )
+
+        url = f'ws://127.0.0.1:{Pyjo.IOLoop.acceptor(id).port}'
+
+        messages = []
+
+        def handshake_events(tx):
+            promise = Pyjo.Promise.new()
+
+            @tx.on('message')
+            def message(tx, msg):
+                messages.append(msg)
+                if len(messages) == 2:
+                    promise.resolve()
+
+            return Pyjo.Promise.race(promise, Pyjo.Promise.timer(5)).then(lambda *args: tx.finish())
+
+        ua.websocket_p(url).then(handshake_events).wait()
+        is_deeply_ok(messages, ['one', 'two'], 'right messages with events')
+
+        # Not in Mojolicious: a coroutine, which asyncio goes on with later than the callback of a promise
+        messages = []
+
+        async def handshake_await():
+            await handshake_events(await ua.websocket_p(url))
+
+        Pyjo.Promise.new(handshake_await()).wait()
+        is_deeply_ok(messages, ['one', 'two'], 'right messages with events after await')
+        Pyjo.IOLoop.remove(id)
+
+    # Not in Mojolicious: the first messages of a WebSocket of HTTP/2, which arrive with the response of its handshake too
+    with subtest('Messages sent together with handshake over HTTP/2'):
+        daemon = Pyjo.Server.Daemon.new(app=app, listen=['h2c://127.0.0.1'], silent=True).start()
+        url = f'h2c://127.0.0.1:{daemon.ports()[0]}/greetings'
+        messages = []
+        Pyjo.Promise.new(handshake_await()).wait()
+        is_deeply_ok(messages, ['1', '2'], 'right messages with events after await')
+        daemon.stop()
 
 with subtest('Many large compressed messages at once'):
     extensions = {'Sec-WebSocket-Extensions': 'permessage-deflate'}

@@ -96,8 +96,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::IOLoop::Stream <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/IOLoop/Stream.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::IOLoop::Stream <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojo/IOLoop/Stream.pm>`_
+of Mojolicious 9.57.
 """
 
 import Pyjo.EventEmitter
@@ -614,9 +614,8 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
                 return
 
             # Closed (maybe real error)
-            # Unlike Mojolicious: EPIPE is a close too, as ECONNRESET is, as a read of TLS writes the session tickets
-            # of TLS 1.3 with OpenSSL 3.5, which fails when the peer is gone, and ECONNABORTED, which a read of Windows
-            # fails with after a write to a peer that has closed the socket
+            # Unlike Mojolicious: EPIPE is a close too, as a read of TLS writes the session tickets of TLS 1.3 with
+            # OpenSSL 3.5, which fails when the peer is gone
             if isinstance(e, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
                 return self.close()
             return self.emit('error', e).close()

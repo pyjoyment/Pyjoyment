@@ -5,6 +5,7 @@ __DATA__
 """
 
 import Pyjo.IOLoop
+import Pyjo.Promise
 import Pyjo.Test.Pyjo
 import Pyjoyment.Controller
 
@@ -154,6 +155,20 @@ def stream(c):
         )
 
     drain(c)
+
+
+@get('/promises/exception')
+def promises_exception(c):
+    promise = Pyjo.Promise.new()
+    c.on('finish', lambda c: Pyjo.IOLoop.timer(0, lambda loop: promise.reject('Too late')))
+    c.write_chunk(b'hello')
+    return promise
+
+
+@get('/interrupted')
+def interrupted(c):
+    c.write_chunk(b'Hello')
+    raise Exception('Interrupted right away')
 
 
 @get('/render')
@@ -371,6 +386,37 @@ with subtest('Chunked response streaming with drain event'):
     is_ok(stash['subscribers'], 0, 'no leaking subscribers')
     collect()
     ok(stash.get('destroyed'), 'controller has been destroyed')
+
+with subtest('Promises'):
+
+    def disconnect(path):
+        got = {}
+        t.app.plugins.once('before_dispatch', lambda c: got.update(stash=c.stash()))
+        tx = t.ua.build_tx('GET', path)
+        tx.res.content.once('read', lambda content, chunk: Pyjo.IOLoop.remove(tx.connection))
+        t.ua.start_p(tx).catch(lambda err: None).wait()
+        while not got['stash'].get('destroyed'):
+            Pyjo.IOLoop.one_tick()
+            collect()
+        return got['stash']
+
+    with subtest('Exception before content has been written'):
+        size, t.app.renderer.min_compress_size = t.app.renderer.min_compress_size, 1
+        with t.app.log.capture('error') as logs:
+            tx = t.ua.get('/interrupted')
+        t.app.renderer.min_compress_size = size
+        is_ok(tx.res.code, 500, 'right status')
+        # Unlike Mojolicious: the page of the exception, where Mojo sends the content with the status of the page, and
+        # closes the connection
+        is_ok(tx.error, {'message': 'Internal Server Error', 'code': 500}, 'whole response')
+        like_ok(tx.res.text, r'Interrupted right away', 'right content')
+        like_ok(str(logs), r'Interrupted right away', 'exception has been logged')
+
+    with subtest('Exception after connection has been closed'):
+        with t.app.log.capture('trace') as logs:
+            disconnect('/promises/exception')
+        like_ok(str(logs), r'\[error\].*Too late', 'exception has been logged')
+        unlike_ok(str(logs), r'Rendering template', 'nothing has been rendered')
 
 with subtest('Rendering of template'):
     stash = None

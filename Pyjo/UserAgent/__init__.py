@@ -178,8 +178,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::UserAgent <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/UserAgent.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::UserAgent <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojo/UserAgent.pm>`_
+of Mojolicious 9.57.
 
 Classes and functions
 ---------------------
@@ -1348,7 +1348,24 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
             c['cb'](self, new)
             if not c.get('draining'):
                 self._write(id)
-            return self._read(id, old.res.content.leftovers())
+
+            # Promises have to be settled before messages sent together with the handshake can be processed
+            loop = c['ioloop']
+            if self._connections.get(id) is not c or (stream := loop.stream(id)) is None:
+                return
+            c['stopped'] = not stream._paused
+            stream.stop()
+            leftovers = old.res.content.leftovers()
+
+            def resume_reading(loop: Any) -> None:
+                _call(ref, '_resume', id, leftovers)
+
+            # Unlike Mojolicious: with a timer after the next tick, as asyncio goes on with a coroutine that awaits the
+            # promise in the next iteration of its loop, where the one of Perl goes on in the tick itself
+            def settled(loop: Any) -> None:
+                loop.timer(0, resume_reading)
+
+            return loop.next_tick(settled)
 
         # CONNECT requests always have a follow-up request
         if old.req.method.upper() != 'CONNECT':
@@ -1494,13 +1511,13 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
 
         c['timeout'] = c['ioloop'].timer(timeout, expired)
 
-    def _resume(self, id: str) -> None:
+    def _resume(self, id: str, chunk: bytes | None = None) -> None:
         if (c := self._connections.get(id)) is None:
             return
         if c.pop('stopped', False) and (stream := c['ioloop'].stream(id)) is not None:
             stream.start()
-        if (tx := c.get('tx')) is not None and tx._pending:
-            self._read(id, b'')
+        if (tx := c.get('tx')) is not None and (chunk is not None or tx._pending):
+            self._read(id, chunk or b'')
 
     def _reuse(self, id: str, close: bool) -> None:
         # Connection close (or request has not been sent completely)
