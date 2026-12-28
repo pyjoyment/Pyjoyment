@@ -207,6 +207,7 @@ import Pyjo.String.Template
 
 from Pyjo.String.Unicode import split
 
+import ast
 import builtins
 import inspect
 import keyword
@@ -218,7 +219,7 @@ import types
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any, Self, cast
+from typing import Any, Self, TypeGuard, cast
 
 
 type Anything = builtins.object
@@ -246,6 +247,12 @@ CONTINUE_KEYWORDS = {'case', 'elif', 'else', 'except', 'finally'}
 
 RE_KEYWORD = re.compile(r'\s*(?:\}\s*)?([A-Za-z_]\w*)')
 RE_STRING_PREFIX = re.compile(r'(?<![\w])([rRbBfFtTuU]{1,2})\Z')
+
+# The functions of a template with variables that are kept, one for each set of its variables
+MAX_FUNCTIONS = 100
+
+# The functions of Python that find a variable by a name that the code does not have
+DYNAMIC_NAMES = {'dir', 'eval', 'exec', 'locals', 'vars'}
 
 _SANDBOXES: dict[str, types.ModuleType] = {}
 
@@ -525,13 +532,15 @@ class Pyjo_Template(Pyjo.Base.object):
 
             # "works!"
             Pyjo.Template.new(vars=True).render('<%= test %>!', {'test': 'works'})
+
+        A name that the dict does not have is not defined in the template, also
+        when the template was processed with it before.
         """
 
-        # Not in Mojolicious: the template lines of the lines of the compiled code, and its code objects, which find
-        # the frames of the template in a traceback
+        # Not in Mojolicious: the template lines of the lines of the compiled code, which find the lines of the
+        # template in a traceback
         self._body: list[int] = []
         self._lines: list[int] = []
-        self._codes: set[types.CodeType] = set()
         self._projection: list[str] = []
 
     @property
@@ -712,18 +721,19 @@ class Pyjo_Template(Pyjo.Base.object):
 
         # Use a local stack trace for compile exceptions
         compiled = self.compiled
-        if compiled is None:
-            try:
-                compiled = self._compile()._eval(args)
-            except _CompileError as e:
-                exception = Pyjo.Exception.new(e.message).inspect(self.unparsed, '\n'.join(self._projection))
-                exception.trace().verbose = True
-                return exception
-            self.compiled = compiled
+        try:
+            if compiled is None:
+                compiled = self._compile()._eval()
+            function = compiled.function(args) if isinstance(compiled, _Functions) else compiled
+        except _CompileError as e:
+            exception = Pyjo.Exception.new(e.message).inspect(self.unparsed, '\n'.join(self._projection))
+            exception.trace().verbose = True
+            return exception
+        self.compiled = compiled
 
         # Unlike Mojolicious: the result is markup, as a template renders its own markup
         try:
-            return Pyjo.String.HTML.new(compiled(*args))
+            return Pyjo.String.HTML.new(function(*args))
 
         # An exception of Pyjoyment passes through, as Mojo passes on an object
         except Pyjo.Exception.object as e:
@@ -733,7 +743,7 @@ class Pyjo_Template(Pyjo.Base.object):
         except Exception as e:
             exception = Pyjo.Exception.new(e)
             caller = inspect.currentframe()
-            exception.frames = self._frames(e) + traceback.extract_stack(caller and caller.f_back)[::-1]
+            exception.frames = self._frames(e, function) + traceback.extract_stack(caller and caller.f_back)[::-1]
             del caller
             exception.inspect(self.unparsed, '\n'.join(self._projection)).verbose = True
             return exception
@@ -791,24 +801,14 @@ class Pyjo_Template(Pyjo.Base.object):
         self.tree = []
         return self
 
-    def _eval(self, args: tuple[Anything, ...]) -> Callable[..., Any]:
-        name = self._filename()
-
-        # Variables
-        variables: list[str] = []
-        if self.vars and len(args) and isinstance(args[0], dict):
-            keys = cast(dict[Anything, Anything], args[0]).keys()
-            names = [k for k in keys if isinstance(k, str) and k.isidentifier() and not keyword.iskeyword(k)]
-            if len(names):
-                variables = [f'{k} = args[0].get({k!r})' for k in names] + ['args = args[1:]']
-
+    def _eval(self) -> Callable[..., Any]:
         # Wrap lines, the code of prepend and append as lines of their own, and the output as a list, which the markup
         # of Pyjo.String.HTML does not turn into markup as a string would
         head = [
             'def _wrap(_escape, _str, _html):',
             '    def _template(*args):',
             '        _O = []',
-            *(f'        {line}' for line in [*self.prepend.split('\n'), *variables] if line.strip()),
+            *(f'        {line}' for line in self.prepend.split('\n') if line.strip()),
         ]
         tail = [
             *(f'        {line}' for line in self.append.split('\n') if line.strip()),
@@ -817,40 +817,33 @@ class Pyjo_Template(Pyjo.Base.object):
         ]
         body = self.code.split('\n') if len(self._body) else []
         self._lines = [1] * len(head) + self._body + [max(self._body, default=1) + 1] * len(tail)
-        code = '\n'.join([*head, *body, *tail])
-
-        if DEBUG:
-            sys.stderr.write(f'-- Code for {name}\n{code}\n\n')
-
-        try:
-            compiled = compile(code, name, 'exec')
-        except SyntaxError as e:
-            raise _CompileError(f'{e.msg} at {name} line {self._line(e.lineno)}.\n') from None
-        namespace: dict[str, Any] = {}
-        exec(compiled, _sandbox(self.namespace), namespace)
-        self._codes = set(_code_objects(compiled))
-        return namespace['_wrap'](self.escape, Pyjo.String.Template.raw, Pyjo.String.HTML.new)
+        functions = _Functions(
+            name=self._filename(),
+            code='\n'.join([*head, *body, *tail]),
+            head=len(head),
+            lines=self._lines,
+            sandbox=_sandbox(self.namespace),
+            escape=self.escape,
+        )
+        return functions if self.vars else functions.compile(())
 
     def _filename(self) -> str:
         return self.name.replace('"', '')
 
-    def _frames(self, e: BaseException) -> list[traceback.FrameSummary]:
+    def _frames(self, e: BaseException, function: Callable[..., Any]) -> list[traceback.FrameSummary]:
         frames: list[traceback.FrameSummary] = []
         lines = _split(self.unparsed)
+        code = getattr(function, '__code__', None)
+        codes: set[types.CodeType] = set(_code_objects(code)) if code is not None and len(self._lines) else set()
         for frame, lineno in traceback.walk_tb(e.__traceback__):
             code = frame.f_code
-            if code in self._codes:
-                num = self._line(lineno)
+            if code in codes:
+                num = _line(self._lines, lineno)
                 line = lines[num - 1] if 0 < num <= len(lines) else ''
                 frames.append(traceback.FrameSummary(self._filename(), num, code.co_name, lookup_line=False, line=line))
             else:
                 frames.append(traceback.FrameSummary(code.co_filename, lineno, code.co_name))
         return frames[::-1]
-
-    def _line(self, lineno: int | None) -> int:
-        if lineno is None or not len(self._lines):
-            return 1
-        return self._lines[min(max(lineno, 1), len(self._lines)) - 1]
 
 
 # A block of the compiled code: a capture of begin and end, or a block of Python
@@ -866,6 +859,88 @@ class _CompileError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+# Unlike Mojolicious: a template with variables is a function for each set of the variables that it reads and gets, where
+# Mojo compiles it once, with the variables of the first call. In Perl one that is not there does not compile, so Mojo
+# compiles the template again at the next call, but Python finds a missing name only when it runs the line, if it runs it,
+# and the variables of the first call would be those of all the later ones
+class _Functions:
+    def __init__(
+        self,
+        *,
+        name: str,
+        code: str,
+        head: int,
+        lines: list[int],
+        sandbox: dict[str, Any],
+        escape: Callable[[Any], str],
+    ) -> None:
+        self.name, self.code, self.head, self.lines = name, code, head, lines
+        self.sandbox, self.escape = sandbox, escape
+        self.functions: dict[tuple[str, ...], Callable[..., Any]] = {}
+
+        # The names that the code has, of which a dict has the variables, or None for all the names of the dict
+        self.names: list[str] | None = None
+        self.tree: ast.Module | None = self.parse()
+        names = dict.fromkeys(node.id for node in ast.walk(self.tree) if isinstance(node, ast.Name))
+        if DYNAMIC_NAMES.isdisjoint(names):
+            self.names = list(names)
+
+    def __call__(self, *args: Anything) -> Any:
+        return self.function(args)(*args)
+
+    def function(self, args: tuple[Anything, ...]) -> Callable[..., Any]:
+        key: tuple[str, ...] = ()
+        if len(args) and isinstance(args[0], dict):
+            values = cast(dict[Anything, Anything], args[0])
+            if self.names is None:
+                key = tuple([k for k in values if _is_variable(k)])
+
+            # The dict is not one of args when it has a variable, also when the template does not read it
+            elif not len(key := tuple([name for name in self.names if name in values])):
+                key = ('',) if any(_is_variable(k) for k in values) else ()
+        if (function := self.functions.get(key)) is None:
+            function = self.compile(key)
+
+            # A new dict, as another thread may read this one
+            if len(self.functions) >= MAX_FUNCTIONS:
+                self.functions = {}
+            self.functions[key] = function
+        return function
+
+    def compile(self, key: tuple[str, ...]) -> Callable[..., Any]:
+        tree, self.tree = self.tree or self.parse(), None
+
+        # The variables, after the code of prepend
+        variables = ''
+        if len(key):
+            variables = '; '.join(['_V, args = args[0], args[1:]', *(f'{k} = _V[{k!r}]' for k in key if k)])
+            body = cast(ast.FunctionDef, cast(ast.FunctionDef, tree.body[0]).body[0]).body
+            index = sum(node.lineno <= self.head for node in body)
+            body[index:index] = ast.parse(variables).body
+
+        if DEBUG:
+            lines = self.code.split('\n')
+            lines[self.head : self.head] = [f'        {variables}'] if variables else []
+            sys.stderr.write(f'-- Code for {self.name}\n{"\n".join(lines)}\n\n')
+
+        try:
+            compiled = compile(tree, self.name, 'exec')
+        except SyntaxError as e:
+            raise self.error(e) from None
+        namespace: dict[str, Any] = {}
+        exec(compiled, self.sandbox, namespace)
+        return namespace['_wrap'](self.escape, Pyjo.String.Template.raw, Pyjo.String.HTML.new)
+
+    def error(self, e: SyntaxError) -> _CompileError:
+        return _CompileError(f'{e.msg} at {self.name} line {_line(self.lines, e.lineno)}.\n')
+
+    def parse(self) -> ast.Module:
+        try:
+            return ast.parse(self.code, self.name)
+        except SyntaxError as e:
+            raise self.error(e) from None
 
 
 # A logical line of Python code, as the template has it
@@ -1133,6 +1208,18 @@ def _code_objects(code: types.CodeType) -> Iterator[types.CodeType]:
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
             yield from _code_objects(const)
+
+
+# A key of a dict that Python can have as the name of a variable
+def _is_variable(key: Anything) -> TypeGuard[str]:
+    return isinstance(key, str) and key.isidentifier() and not keyword.iskeyword(key)
+
+
+# The line of the template of a line of the compiled code
+def _line(lines: list[int], lineno: int | None) -> int:
+    if lineno is None or not len(lines):
+        return 1
+    return lines[min(max(lineno, 1), len(lines)) - 1]
 
 
 def _sandbox(name: str) -> dict[str, Any]:

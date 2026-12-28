@@ -181,6 +181,16 @@ object as both ``self`` and ``c``.
 
     Hello <%= name %> from <%= c.tx.remote_address %>.
 
+A name that is neither a stash value of the request nor a helper is an error
+of the template, once its line runs. The helper ``stash`` gives ``None`` for a
+value that may be missing.
+
+.. code-block:: text
+
+    % if stash('name'):
+      Hello <%= name %>.
+    % end
+
 A prefix like ``myapp.*`` is commonly used for stash values that you don't
 want to expose in templates.
 

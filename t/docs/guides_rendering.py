@@ -116,6 +116,14 @@ with subtest('Embedded Python'):
     with Pyjo.Test.Pyjo.new(app) as t:
         t.get_ok('/').status_is(200).content_is('Hello tester from 127.0.0.1.\n')
 
+    app = Pyjoyment.new()
+    template = "% if stash('name'):\n  Hello <%= name %>.\n% end"
+    app.routes.get('/').to(cb=lambda c: c.render(inline=template, **c.req.params.to_dict()))
+
+    with Pyjo.Test.Pyjo.new(app) as t:
+        t.get_ok('/').status_is(200).content_is('')
+        t.get_ok('/?name=tester').status_is(200).content_is('  Hello tester.\n')
+
     like_ok(html_.unescape(inline("<%= dumper({'foo': 'bar'}) %>")), re.compile(r"\{'foo': 'bar'\}"), 'dumper')
 
 with subtest('Automatic rendering'):
