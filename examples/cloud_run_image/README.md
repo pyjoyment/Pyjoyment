@@ -57,6 +57,18 @@ version of Pyjoyment too, the one of the `pyproject.toml` of its release, and
 `<version>-python3.15-<YYYYMMDD>` the day of its publication, a tag that never
 moves.
 
+A deployment of a tag that has just been published can fail with `not found`, as
+Cloud Run takes the image through a cache of Docker Hub, and works a few minutes
+later. The same `apply` does not try it again: the service has the new tag
+already, although its revision has failed, so OpenTofu finds no changes, and the
+requests still go to the revision before. Deploy another tag first, and then the
+new one:
+
+```sh
+tofu -chdir=examples/cloud_run_image apply -var image=docker.io/pyjoyment/pyjoyment:python3.15
+tofu -chdir=examples/cloud_run_image apply -var image=docker.io/pyjoyment/pyjoyment:<version>-python3.15-<YYYYMMDD>
+```
+
 The file of a secret passes for a terminal on Cloud Run, so `python app.py`
 would run it line by line, as the interactive interpreter does, and end a
 function at its first empty line. The service runs `python -m app prefork`
