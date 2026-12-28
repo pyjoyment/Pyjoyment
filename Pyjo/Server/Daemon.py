@@ -113,8 +113,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server::Daemon <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/Daemon.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::Server::Daemon <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojo/Server/Daemon.pm>`_
+of Mojolicious 9.57.
 
 Classes
 -------
@@ -982,8 +982,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # Upgrade connection to WebSocket
         if (ws := c.pop('next', None)) is not None:
             # Successful upgrade
-            # Not in Mojolicious: not with leftovers that have a gap between the frames
-            if ws.handshake.res.code == 101 and not tx.req.content._dropped:  # pyright: ignore[reportPrivateUsage]
+            if ws.handshake.res.code == 101 and not tx.error:
                 ws.established = True
                 c['tx'] = ws
                 ref = weakref.ref(self)
@@ -1003,7 +1002,7 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         # Not in Mojolicious: also after a response that ends before its request, whose body streams into its action
         if tx.error or not tx.keep_alive or not tx.req.is_finished:
             req = tx.req
-            if req.error or not req.is_finished or req.content._dropped:  # pyright: ignore[reportPrivateUsage]
+            if req.error or not req.is_finished:
                 return self._linger(id)
             return self._remove(id)
 

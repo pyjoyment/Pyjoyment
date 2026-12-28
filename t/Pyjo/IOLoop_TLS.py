@@ -4,9 +4,12 @@ import Pyjo.Promise
 
 from Pyjo.Test import *
 
+import gc
 import os
 import socket
 import ssl
+import warnings
+import weakref
 
 
 # Left out from Mojolicious: plan skip_all unless TEST_TLS, as the ssl module comes with Python, and unless can_tls
@@ -548,12 +551,17 @@ with subtest('valid certificates with custom verifycn_name'):
     ok(not server_err, 'no server error')
     ok(not client_err, 'no client error')
 
-with subtest('TLS handshake timeout'):
+with subtest('TLS handshake timeout'), warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter('always')
     accepted = []
     id = Pyjo.IOLoop.server(
         lambda loop, stream, id: accepted.append(True), address='127.0.0.1', tls=True, tls_timeout=0.5
     )
     port = Pyjo.IOLoop.acceptor(id).port
+
+    # Unlike Mojolicious: the connection itself, where Mojo finds out with a callback of the options of IO::Socket::SSL
+    handles = []
+    Pyjo.IOLoop.acceptor(id).on('handshake', lambda server, handle: handles.append(weakref.ref(handle)))
     idle = socket.create_connection(('127.0.0.1', port))
     closed = []
 
@@ -570,6 +578,9 @@ with subtest('TLS handshake timeout'):
     idle.close()
     is_deeply_ok(closed, [True], 'connection has been closed')
     ok(not accepted, 'connection has not been accepted')
+    gc.collect()
+    is_deeply_ok([ref() for ref in handles], [None], 'connection has been destroyed')
+    is_deeply_ok([str(w.message) for w in caught], [], 'no warnings')
 
 with subtest('Connection limit'):
     loop = Pyjo.IOLoop.new(max_connections=2)

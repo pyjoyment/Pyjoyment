@@ -151,8 +151,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Promise <https://github.com/mojolicious/mojo/blob/v9.52/lib/Mojo/Promise.pm>`_
-of Mojolicious 9.52.
+Ported from `Mojo::Promise <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojo/Promise.pm>`_
+of Mojolicious 9.57.
 
 Functions
 ---------
@@ -789,6 +789,8 @@ class Pyjo_Promise(Pyjo.Base.object):
             return
         cbs = self._resolve if self._status == 'resolve' else self._reject
         self._resolve, self._reject = [], []
+        if not cbs:
+            return
 
         def run(loop: Any) -> None:
             for cb in cbs:

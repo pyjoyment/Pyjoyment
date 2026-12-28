@@ -369,7 +369,9 @@ reply.exception ::
     c = c.reply.exception(Pyjo.Exception.new())
 
 Render an exception response in the appropriate format by delegating to more
-specific exception helpers.
+specific exception helpers. Established WebSocket connections are closed with a
+``1011`` status instead, and connections with a partially written response are
+closed as well.
 
 reply.file ::
 
@@ -681,7 +683,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Plugin::DefaultHelpers
-<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.56.
+<https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.57.
 """
 
 import Pyjo.Asset
@@ -713,6 +715,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 
 if TYPE_CHECKING:
+    import Pyjo.Transaction.WebSocket
     import Pyjoyment
     import Pyjoyment.Controller
     import Pyjoyment.Validator.Validation
@@ -908,6 +911,25 @@ def _dumper(c: 'Controller', *values: Any) -> str:
 
 
 def _exception(c: 'Controller', e: Any = None) -> Any:
+    # Connection has already been closed (which is not an error by itself)
+    tx = c.tx
+    if tx is None or tx.is_finished:
+        log = c.helpers.log()
+        (log.debug if str(e).startswith('Connection closed') else log.error)(_convert_to_exception(e).inspect())
+        return c
+
+    # Connection has already been upgraded to a WebSocket
+    # Unlike Mojolicious: also while the response of the handshake is being written, which an event loop can finish after
+    # the promise of the action
+    if tx.is_websocket:
+        ws = cast('Pyjo.Transaction.WebSocket.object', tx)
+        if ws.handshake.is_finished or (ws.res.code == 101 and ws.res.is_fixed):
+            c.helpers.log().error(_convert_to_exception(e).inspect())
+            ws.finish(1011)
+            return c
+
+    # Left out from Mojolicious: the end of a connection with a partially written response, which respond of
+    # Pyjoyment.Renderer aborts, or replaces while nothing has been sent
     return c.helpers.reply.http_exception(e)
 
 

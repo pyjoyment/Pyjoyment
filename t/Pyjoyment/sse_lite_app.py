@@ -56,6 +56,11 @@ def silent(c):
     c.write_sse({'text': 'One'})
 
 
+@get('/drain')
+def drain(c):
+    c.write_sse(None, lambda c: c.write_sse({'text': 'One'}, lambda c: c.finish()))
+
+
 t = Pyjo.Test.Pyjo.new()
 t.ua.max_redirects = 10
 
@@ -131,6 +136,10 @@ with subtest('Early finish without more events'):
     # Renamed from Mojolicious: Test::Mojo is Pyjo.Test.Pyjo
     is_ok(t.tx.error['message'], 'Interrupted by Pyjo.Test.Pyjo', 'right error')
     t.ua.inactivity_timeout = timeout
+
+# Not in Mojolicious: Mojolicious tests it with write_sse_p
+with subtest('Drain callback without an event'):
+    t.get_sse_ok('/drain').status_is(200).sse_ok().sse_text_is('One').sse_finished_ok()
 
 with subtest('Follow redirect'):
     (

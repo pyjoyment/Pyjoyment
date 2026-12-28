@@ -812,7 +812,10 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
         stream['resume'] = resume
         ws.on('resume', resume)
         ws.on('abort', abort)
+        read = self._continue(stream)
         ws._in_context(stream['cb'], ua, ws)  # pyright: ignore[reportPrivateUsage]
+        # The promise of the WebSocket has to be settled before its first messages, as in Pyjo.UserAgent
+        loop.next_tick(lambda loop: loop.timer(0, read))
         self._write(stream)
 
     # The messages of a WebSocket, whose rest waits for other events, as in Pyjo.UserAgent, and with it the window of the
@@ -834,8 +837,11 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
                 stream['recv_window'] += withheld
                 self._send(Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=withheld).to_bytes())
             return
-        if (loop := self._loop()) is None:
-            return
+        if (loop := self._loop()) is not None:
+            loop.timer(0, self._continue(stream))
+
+    # A callback that goes on with the messages of a WebSocket, whose frames wait for it
+    def _continue(self, stream: dict[str, Any]) -> Any:
         stream['reading'] = True
         ref = weakref.ref(self)
 
@@ -845,7 +851,7 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
                 this._inflated = {}
                 this._read_websocket(stream, b'')
 
-        loop.timer(0, read)
+        return read
 
     # The frames of a WebSocket, as much as the windows let through, and the end of its side once it has finished
     def _write_websocket(self, stream: dict[str, Any]) -> None:

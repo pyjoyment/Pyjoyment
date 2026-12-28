@@ -24,8 +24,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Renderer <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Renderer.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojolicious::Renderer <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Renderer.pm>`_
+of Mojolicious 9.57.
 """
 
 import Pyjo.Base

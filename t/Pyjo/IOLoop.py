@@ -9,6 +9,7 @@ import Pyjo.String.Bytes
 from Pyjo.Test import *
 
 import contextlib
+import errno
 import io
 import os
 import re
@@ -367,6 +368,33 @@ with subtest('Stream throttling'):
     is_ok(client, client_after, 'stream was writable while paused')
     is_ok(client, b'works!', 'full message has been written')
     is_deeply_ok(waiting, [6, 0], 'right buffer sizes')
+
+with subtest('Connection aborted'):
+
+    class AbortedHandle:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __getattr__(self, name):
+            return getattr(self._handle, name)
+
+        def recv(self, size):
+            raise ConnectionAbortedError(errno.ECONNABORTED, 'Connection aborted')
+
+    aborted, peer = socket.socketpair()
+    aborted.setblocking(False)
+    stream = Pyjo.IOLoop.Stream.new(AbortedHandle(aborted))
+    stream.timeout = 0.5
+    errors, timeouts = [], []
+    stream.on('error', lambda stream, err: errors.append(err))
+    stream.on('timeout', lambda stream: timeouts.append(True))
+    stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+    stream.start()
+    peer.send(b'x')
+    Pyjo.IOLoop.start()
+    peer.close()
+    ok(not errors, 'no error')
+    ok(not timeouts, 'no timeout')
 
 with subtest('Connection reset while the stream is paused'):
     if os.name == 'nt':
