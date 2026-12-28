@@ -2264,7 +2264,10 @@ one, which ``except Exception`` does not catch, so that its ``finally``
 blocks run, and the request of :mod:`Pyjo.UserAgent` that it waits for closes
 its connection, so that a request to a slow service, as a model of language,
 whose answer nobody reads anymore, stops too. An action that has rendered its
-response goes on to its end.
+response goes on to its end, and so does one of a WebSocket that uses its
+promises, as :meth:`~Pyjo.Transaction.WebSocket.Pyjo_Transaction_WebSocket.receive_p`,
+which gives ``None`` once the connection has been closed, so that the code
+after its loop runs.
 
 A coroutine function is any other callback too, as an ``async sub`` is in
 Mojolicious: of a timer, of an event, as the messages of a WebSocket, of a

@@ -100,12 +100,6 @@ def denied(c):
     c.render(text='denied', status=403)
 
 
-@websocket('/greetings')
-def greetings(c):
-    for i in range(1, 3):
-        c.send(str(i))
-
-
 @websocket('/subreq')
 def subreq(c):
     @c.ua().websocket('/echo')
@@ -164,6 +158,36 @@ def large_send(c):
         for i in range(100, 300):
             c.send(str(i) + 'a' * 200000)
         c.finish()
+
+
+large_promises = {'finished': 0, 'messages': []}
+
+
+@websocket('/large_promises')
+def large_promises_(c):
+    ws = c.accept(compression=True)
+
+    def next(*args):
+        def received(msg):
+            if msg is None:
+                large_promises['finished'] += 1
+                return None
+            large_promises['messages'].append(msg[:3])
+            return next()
+
+        return ws.receive_p().then(received)
+
+    next()
+
+
+get('/large_promises_progress', lambda c: c.render(text=str(len(large_promises['messages']))))
+
+
+@websocket('/greetings')
+def greetings(c):
+    ws = c.accept()
+    for i in range(1, 4):
+        ws.send(str(i))
 
 
 successive = {}
@@ -623,6 +647,99 @@ with subtest('Frame sent together with handshake'):
     is_ok(got['stash']['finished'], 1, 'finish event has been emitted once')
 
 with subtest('Promises'):
+
+    def test_promises(base):
+        with subtest('Receive messages'):
+            got = {'messages': []}
+
+            def receive_messages(tx):
+                tx.on('finish', lambda tx, code, reason: got.update(code=code))
+
+                def next(*args):
+                    def received(msg):
+                        if msg is None:
+                            return None
+                        got['messages'].append(msg[:3])
+                        return next()
+
+                    return tx.receive_p().then(received)
+
+                return tx.send_p('start').then(next)
+
+            ua.websocket_p(f'{base}/large_send', {'Sec-WebSocket-Extensions': 'permessage-deflate'}).then(
+                receive_messages
+            ).wait()
+            is_deeply_ok(got['messages'], [str(i) for i in range(100, 300)], 'all messages in the right order')
+            is_ok(got['code'], 1005, 'right status')
+
+        with subtest('Finish with messages that have not been received'):
+            got = {}
+            timeout, ua.inactivity_timeout = ua.inactivity_timeout, 5
+
+            def finish_early(tx):
+                promise = Pyjo.Promise.new()
+
+                @tx.on('finish')
+                def finish(tx, code, reason):
+                    got.update(code=code, error=tx.error)
+                    promise.resolve()
+
+                def received(msg):
+                    got['msg'] = msg
+                    return Pyjo.Promise.timer(0.1)
+
+                tx.receive_p().then(received).then(lambda *args: got.update(finish=tx.finish(1000)))
+                return promise
+
+            ua.websocket_p(f'{base}/greetings').then(finish_early).wait()
+            ua.inactivity_timeout = timeout
+            is_ok(got['msg'], '1', 'right message')
+            is_ok(got['code'], 1000, 'right status')
+            is_ok(got['error'], None, 'no error')
+
+        with subtest('Subscriber added after messages have arrived'):
+            msgs = []
+            timeout, ua.inactivity_timeout = ua.inactivity_timeout, 5
+
+            def subscribe_later(tx):
+                promise = Pyjo.Promise.new()
+                tx.on('finish', lambda *args: promise.resolve())
+
+                def received(msg):
+                    msgs.append(msg)
+
+                    @tx.on('message')
+                    def message(tx, msg):
+                        msgs.append(msg)
+                        if len(msgs) == 3:
+                            tx.finish()
+
+                tx.receive_p().then(received)
+                return promise
+
+            ua.websocket_p(f'{base}/greetings').then(subscribe_later).wait()
+            ua.inactivity_timeout = timeout
+            is_deeply_ok(msgs, ['1', '2', '3'], 'right messages')
+
+    test_promises('')
+
+    # Not in Mojolicious: HTTP/2
+    with subtest('HTTP/2'):
+        daemon = Pyjo.Server.Daemon.new(app=app, ioloop=Pyjo.IOLoop.singleton, listen=['h2c://127.0.0.1'], silent=True)
+        daemon.start()
+        test_promises(f'h2c://127.0.0.1:{daemon.ports()[0]}')
+        daemon.stop()
+
+    with subtest('Messages waiting to be received'):
+        ws = Pyjo.Transaction.WebSocket.new().accept()
+        ok(not ws.has_message, 'no message')
+        ws.server_read(build_frame(0, 1, 0, 0, 0, 1, b'one') + build_frame(0, 1, 0, 0, 0, 1, b'two'))
+        ok(ws.has_message, 'first message')
+        ws.receive_p()
+        ok(ws.has_message, 'second message')
+        ws.receive_p()
+        ok(not ws.has_message, 'no more messages')
+
     with subtest('Messages sent together with handshake'):
 
         @Pyjo.IOLoop.server(address='127.0.0.1')
@@ -665,6 +782,22 @@ with subtest('Promises'):
         ua.websocket_p(url).then(handshake_events).wait()
         is_deeply_ok(messages, ['one', 'two'], 'right messages with events')
 
+        messages = []
+
+        def handshake_promises(tx):
+            def second(msg):
+                messages.append(msg)
+                return tx.receive_p()
+
+            def last(msg):
+                messages.append(msg)
+                tx.finish()
+
+            return tx.receive_p().then(second).then(last)
+
+        ua.websocket_p(url).then(handshake_promises).wait()
+        is_deeply_ok(messages, ['one', 'two'], 'right messages with promises')
+
         # Not in Mojolicious: a coroutine, which asyncio goes on with later than the callback of a promise
         messages = []
 
@@ -681,7 +814,7 @@ with subtest('Promises'):
         url = f'h2c://127.0.0.1:{daemon.ports()[0]}/greetings'
         messages = []
         Pyjo.Promise.new(handshake_await()).wait()
-        is_deeply_ok(messages, ['1', '2'], 'right messages with events after await')
+        is_deeply_ok(messages[:2], ['1', '2'], 'right messages with events after await')
         daemon.stop()
 
 with subtest('Many large compressed messages at once'):
@@ -715,6 +848,35 @@ with subtest('Many large compressed messages at once'):
         is_deeply_ok(large['messages'], [str(i) for i in range(100, 500)], 'all messages in the right order')
         ok(got['progress'] < 400, 'other requests are handled between messages')
         is_ok(large['finished'], 1, 'finish event has been emitted once')
+
+    with subtest('Server with promises'):
+        ws = Pyjo.Transaction.WebSocket.new(compressed=True)
+        frames = b''.join(
+            build_frame(1, *ws.build_message({'text': str(i).encode() + b'a' * 200000})) for i in range(100, 500)
+        )
+        got = {}
+
+        @Pyjo.IOLoop.client(address='127.0.0.1', port=ua.server.nb_url().port)
+        def large_promises_client(loop, err, stream):
+            @stream.on('read')
+            def read(stream, chunk):
+                stream.write(frames, lambda stream: stream.close())
+                ua.get('/large_promises_progress', lambda ua, tx: got.update(progress=int(tx.res.body)))
+
+            stream.write(
+                b'GET /large_promises HTTP/1.1\x0d\x0a'
+                b'Connection: Upgrade\x0d\x0a'
+                b'Upgrade: websocket\x0d\x0a'
+                b'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\x0d\x0a'
+                b'Sec-WebSocket-Extensions: permessage-deflate\x0d\x0a'
+                b'Sec-WebSocket-Version: 13\x0d\x0a\x0d\x0a'
+            )
+
+        while not (large_promises['finished'] and 'progress' in got):
+            Pyjo.IOLoop.one_tick()
+        is_deeply_ok(large_promises['messages'], [str(i) for i in range(100, 500)], 'all messages in the right order')
+        ok(got['progress'] < 400, 'other requests are handled between messages')
+        is_ok(large_promises['finished'], 1, 'loop has ended once')
 
     with subtest('User agent'):
         got = {'messages': []}

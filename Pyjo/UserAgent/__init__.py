@@ -193,6 +193,7 @@ import Pyjo.Promise
 import Pyjo.Reactor
 import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
+import Pyjo.Transaction.WebSocket
 import Pyjo.UserAgent.CookieJar
 import Pyjo.UserAgent.HTTP2
 import Pyjo.UserAgent.Proxy
@@ -214,7 +215,7 @@ import weakref
 
 from collections.abc import Callable
 from types import TracebackType
-from typing import Any, Self, overload
+from typing import Any, Self, cast, overload
 
 
 type Anything = builtins.object
@@ -1479,7 +1480,8 @@ class Pyjo_UserAgent(Pyjo.EventEmitter.object):
         def resume(loop: Any) -> None:
             _call(ref, '_resume', id)
 
-        loop.timer(0, resume)
+        ws = cast(Pyjo.Transaction.WebSocket.object, tx)
+        ws._when_received(lambda: loop.timer(0, resume))  # pyright: ignore[reportPrivateUsage]
 
     def _redirect(self, c: dict[str, Any], old: Pyjo.Transaction.HTTP.object) -> bool:
         if (new := self.transactor.redirect(old)) is None:

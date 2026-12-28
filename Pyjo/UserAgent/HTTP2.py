@@ -838,7 +838,8 @@ class Pyjo_UserAgent_HTTP2(Pyjo.Base.object):
                 self._send(Pyjo.HTTP2.Frame.new(type=WINDOW_UPDATE, stream=stream['id'], increment=withheld).to_bytes())
             return
         if (loop := self._loop()) is not None:
-            loop.timer(0, self._continue(stream))
+            read = self._continue(stream)
+            ws._when_received(lambda: loop.timer(0, read))  # pyright: ignore[reportPrivateUsage]
 
     # A callback that goes on with the messages of a WebSocket, whose frames wait for it
     def _continue(self, stream: dict[str, Any]) -> Any:

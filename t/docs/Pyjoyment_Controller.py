@@ -157,6 +157,24 @@ with subtest('tx'):
     Pyjo.IOLoop.one_tick()
     is_ok(address, None, 'no peer')
 
+with subtest('accept'):
+    app = Pyjoyment.new()
+    app.log.level = 'fatal'
+
+    async def accept(c):
+        # Echo messages until the connection is closed
+        ws = c.accept()
+        while (msg := await ws.receive_p()) is not None:
+            await ws.send_p(f'echo: {msg}')
+
+    app.routes.websocket('/', accept)
+    app.routes.websocket('/json', lambda c: c.accept(compression=True, json=True, protocols=['v2.proto']).send([1]))
+    t = Pyjo.Test.Pyjo.new(app)
+    t.websocket_ok('/').send_ok('Hi').message_ok().message_is('echo: Hi').finish_ok()
+    t.websocket_ok('/json', ['v1.proto', 'v2.proto']).message_ok().json_message_is([1])
+    is_ok(t.tx.protocol, 'v2.proto', 'subprotocol')
+    t.finish_ok()
+
 with subtest('proceed'):
     app, c = controller()
     c.req.method = 'GET'
@@ -750,6 +768,21 @@ with subtest('write_chunk'):
     app.routes.get('/', action)
 
     is_ok(request(app, '/').res.body, b'Hello!', 'chunked')
+
+with subtest('write_p, write_chunk_p and write_sse_p'):
+    app = Pyjoyment.new()
+    app.log.level = 'fatal'
+
+    @app.routes.get('/write_p')
+    def write_p(c):
+        c.res.headers.content_length = 6
+        c.write_p(b'Hel').then(lambda *args: c.write_p(b'lo!'))
+
+    app.routes.get('/chunk', lambda c: c.write_chunk_p(b'Hello ').then(lambda *args: c.finish(b'World!')) and None)
+    app.routes.get('/sse', lambda c: c.write_sse_p({'text': 'Hello World!'}).then(lambda *args: c.finish()) and None)
+    is_ok(request(app, '/write_p').res.body, b'Hello!', 'written')
+    is_ok(request(app, '/chunk').res.body, b'Hello World!', 'chunked')
+    Pyjo.Test.Pyjo.new(app).get_sse_ok('/sse').sse_ok().sse_text_is('Hello World!').sse_finished_ok()
 
 with subtest('write_sse'):
     app = Pyjoyment.new()

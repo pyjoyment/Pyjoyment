@@ -101,6 +101,48 @@ def six(c):
         c.send(f'{first} {second}').finish()
 
 
+finished = []
+
+
+@websocket('/seven')
+async def seven(c):
+    ws = c.accept()
+    while (msg := await ws.receive_p()) is not None:
+        await ws.send_p(f'echo: {msg}')
+    finished.append('seven')
+
+
+# Not in Mojolicious: the messages as an asynchronous iterator, where the null of JSON is not the end
+@websocket('/seven/iterator')
+async def seven_iterator(c):
+    ws = c.accept(json=True)
+    async for msg in ws:
+        await ws.send_p([msg])
+    finished.append('seven iterator')
+
+
+# Not in Mojolicious: an action that waits for something else when the connection is closed
+@websocket('/seven/busy')
+async def seven_busy(c):
+    ws = c.accept()
+    while await ws.receive_p() is not None:
+        await Pyjo.Promise.timer(0.1)
+    finished.append('seven busy')
+
+
+# Unlike Mojolicious: the action is cancelled once the connection has been closed, where write_sse_p of Mojo dies with
+# "Connection closed"
+@get('/eight')
+async def eight(c):
+    i = 1
+    try:
+        while True:
+            await c.write_sse_p({'text': str(i)})
+            i += 1
+    finally:
+        finished.append('eight')
+
+
 ua = Pyjo.UserAgent.new(ioloop=Pyjo.IOLoop.singleton)
 
 
@@ -240,6 +282,48 @@ with subtest('Async nested function returning a promise'):
 
 with subtest('Async WebSocket'):
     t.websocket_ok('/six').send_ok('test').message_ok().message_is('One: test Two: test').finish_ok()
+
+with subtest('Async WebSocket receiving messages in a loop'):
+    finished.clear()
+    (
+        t.websocket_ok('/seven')
+        .send_ok('one')
+        .message_ok()
+        .message_is('echo: one')
+        .send_ok('two')
+        .message_ok()
+        .message_is('echo: two')
+        .finish_ok()
+    )
+    wait_until(lambda: finished)
+    is_deeply_ok(finished, ['seven'], 'loop has ended')
+
+    # Not in Mojolicious: Perl has no asynchronous iterators
+    finished.clear()
+    (
+        t.websocket_ok('/seven/iterator')
+        .send_ok({'json': None})
+        .message_ok()
+        .json_message_is([None])
+        .send_ok({'json': {'a': 1}})
+        .message_ok()
+        .json_message_is([{'a': 1}])
+        .finish_ok()
+    )
+    wait_until(lambda: finished)
+    is_deeply_ok(finished, ['seven iterator'], 'iterator has ended')
+
+    # Not in Mojolicious: the action is not cancelled, so that the code after its loop always runs
+    finished.clear()
+    t.websocket_ok('/seven/busy').send_ok('one').finish_ok()
+    wait_until(lambda: finished)
+    is_deeply_ok(finished, ['seven busy'], 'loop has ended after the timer')
+
+with subtest('Async Server-Sent Events in a loop'):
+    finished.clear()
+    t.get_sse_ok('/eight').sse_ok().sse_text_is('1').sse_ok().sse_text_is('2').sse_finish_ok()
+    wait_until(lambda: finished)
+    is_deeply_ok(finished, ['eight'], 'loop has ended')
 
 
 # Not in Mojolicious: a coroutine function as any callback, which runs as a promise, as an async sub of Mojo, which is a

@@ -415,6 +415,57 @@ with subtest('WebSocket closed by the application'):
     ASGIClient.run(server(twice), *ASGIClient.websocket('/ws', [*messages, {'type': 'websocket.disconnect'}]))
     is_deeply_ok(received, ['one'], 'no message after the close frame')
 
+with subtest('WebSocket messages received with promises'):
+    received, waiting = [], []
+
+    def promises(tx):
+        tx.accept()
+
+        async def receive():
+            while (msg := await tx.receive_p()) is not None:
+                received.append(msg)
+                # The next message is not taken from the server while one waits
+                await Pyjo.Promise.timer(0.05)
+                waiting.append(tx.has_message)
+                await tx.send_p(f'echo: {msg}')
+
+        Pyjo.Promise.new(receive())
+        tx.res.code = 101
+        tx.resume()
+
+    messages = [{'type': 'websocket.receive', 'text': text} for text in ('one', 'two', 'three')]
+    sent = ASGIClient.run(server(promises), *ASGIClient.websocket('/ws', [*messages, {'type': 'websocket.disconnect'}]))
+    is_deeply_ok(received, ['one', 'two', 'three'], 'all messages')
+    # The event loop of the client ends with the application, before the action has answered the last message
+    is_deeply_ok(waiting[:2], [True, True], 'one message waits at a time')
+    is_deeply_ok([message.get('text') for message in sent[1:3]], ['echo: one', 'echo: two'], 'right answers')
+
+    # A subscriber that is added while a message waits gets it, and the ones after it
+    received = []
+
+    def later(tx):
+        tx.accept()
+        Pyjo.IOLoop.timer(0.05, lambda loop: tx.on('message', lambda ws, msg: received.append(msg)))
+        tx.res.code = 101
+        tx.resume()
+
+    ASGIClient.run(server(later), *ASGIClient.websocket('/ws', [*messages, {'type': 'websocket.disconnect'}]))
+    is_deeply_ok(received, ['one', 'two', 'three'], 'all messages for the subscriber')
+
+    # The application closes the WebSocket while a message waits
+    codes = []
+
+    def early(tx):
+        tx.accept()
+        tx.on('finish', lambda ws, code, reason: codes.append(code))
+        Pyjo.IOLoop.timer(0.05, lambda loop: tx.finish(4000))
+        tx.res.code = 101
+        tx.resume()
+
+    sent = ASGIClient.run(server(early), *ASGIClient.websocket('/ws', messages))
+    is_deeply_ok(sent[-1], {'type': 'websocket.close', 'code': 4000, 'reason': ''}, 'closed')
+    is_deeply_ok(codes, [4000], 'finished once')
+
 with subtest('WebSocket drain callbacks'):
 
     def drain(tx):

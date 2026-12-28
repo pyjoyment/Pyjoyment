@@ -81,7 +81,9 @@ app.start()
   not catch the cancellation, and the request of `get_p` that it waits for
   closes its connection. `promise.cancel()` does it for a promise of a
   request, of a coroutine, of `Steps(...).run_p` and of `then` of one of
-  them.
+  them. An action of a WebSocket with `ws = c.accept()` is not cancelled:
+  `await ws.receive_p()` gives `None` at the end, and `async for msg in ws`
+  ends.
 
 ## Code that blocks
 

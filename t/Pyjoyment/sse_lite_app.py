@@ -5,6 +5,7 @@ from Pyjo.Test import *
 from Pyjoyment.Lite import get, post
 
 import time
+import warnings
 
 
 # Left out from Mojolicious: MOJO_REACTOR, as the tests run on the reactor of Pyjo.Reactor.detect()
@@ -56,9 +57,24 @@ def silent(c):
     c.write_sse({'text': 'One'})
 
 
-@get('/drain')
-def drain(c):
-    c.write_sse(None, lambda c: c.write_sse({'text': 'One'}, lambda c: c.finish()))
+@get('/promises/invalid')
+def promises_invalid(c):
+    try:
+        c.write_sse_p({'type': 'in\nvalid', 'text': 'One'})
+        text = 'No exception'
+    except Exception:
+        text = 'Exception'
+    c.render(text=text)
+
+
+@get('/promises')
+def promises(c):
+    (
+        c.write_sse_p()
+        .then(lambda *args: c.write_sse_p({'text': 'One'}))
+        .then(lambda *args: c.write_sse_p({'text': 'Two'}))
+        .then(lambda *args: c.finish() and None)
+    )
 
 
 t = Pyjo.Test.Pyjo.new()
@@ -137,10 +153,6 @@ with subtest('Early finish without more events'):
     is_ok(t.tx.error['message'], 'Interrupted by Pyjo.Test.Pyjo', 'right error')
     t.ua.inactivity_timeout = timeout
 
-# Not in Mojolicious: Mojolicious tests it with write_sse_p
-with subtest('Drain callback without an event'):
-    t.get_sse_ok('/drain').status_is(200).sse_ok().sse_text_is('One').sse_finished_ok()
-
 with subtest('Follow redirect'):
     (
         t.get_sse_ok('/redirect')
@@ -156,6 +168,23 @@ with subtest('Follow redirect'):
 
 with subtest('Chunked stream of events'):
     t.get_sse_ok('/chunked').status_is(200).sse_ok().sse_text_is('One').sse_ok().sse_text_is('Two').sse_finished_ok()
+
+with subtest('Promises'):
+    (
+        t.get_sse_ok('/promises')
+        .status_is(200)
+        .content_type_is('text/event-stream')
+        .sse_ok()
+        .sse_text_is('One')
+        .sse_ok()
+        .sse_text_is('Two')
+        .sse_finished_ok()
+    )
+
+    with subtest('Invalid event'), warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        t.get_ok('/promises/invalid').status_is(200).content_is('Exception')
+        is_deeply_ok(caught, [], 'no warnings')
 
 with subtest('Compressed stream of events'):
     size = t.app.renderer.min_compress_size

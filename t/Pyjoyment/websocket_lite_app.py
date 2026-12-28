@@ -2,11 +2,12 @@ import Pyjo.IOLoop
 import Pyjo.Promise
 import Pyjo.Test.Pyjo
 
-from Pyjo.JSON import encode_json
+from Pyjo.JSON import encode_json, from_json
 from Pyjo.Test import *
 from Pyjoyment.Lite import any, get, post, under, websocket
 
 import random
+import re
 
 
 # Left out from Mojolicious: MOJO_REACTOR, as the tests run on the reactor of Pyjo.Reactor.detect()
@@ -100,6 +101,90 @@ websocket('/close', lambda c: c.finish(1001))
 websocket('/one_sided', lambda c: c.send('I ♥ Mojolicious!', lambda c: c.finish()))
 
 
+received = []
+
+
+@websocket('/promises/echo')
+def promises_echo(c):
+    ws = c.accept()
+
+    def next(*args):
+        def cb(msg):
+            received.append(msg)
+            return (
+                ws.send_p(f'echo: {msg}' if isinstance(msg, str) else {'binary': b'echo: ' + msg}).then(next)
+                if (msg is not None)
+                else None
+            )
+
+        return ws.receive_p().then(cb)
+
+    ws.send('welcome')
+    Pyjo.Promise.timer(0.1).then(next)
+
+
+@websocket('/promises/slow')
+def promises_slow(c):
+    ws = c.accept()
+
+    def next(*args):
+        def cb(msg):
+            received.append(msg)
+            return Pyjo.Promise.timer(0.01).then(next) if msg is not None else None
+
+        return ws.receive_p().then(cb)
+
+    next()
+
+
+@websocket('/promises/events')
+def promises_events(c):
+    ws = c.accept()
+    ws.on('message', lambda ws, msg: ws.send_p(msg))
+
+
+@websocket('/promises/json')
+def promises_json(c):
+    ws = c.accept(json=True)
+
+    def next(*args):
+        return ws.receive_p().then(lambda data: ws.send_p([data]).then(next) if data is not None else None)
+
+    next()
+
+
+@websocket('/promises/compression')
+def promises_compression(c):
+    ws = c.accept(compression=True)
+    ws.receive_p().then(lambda msg: ws.send_p(msg) and None)
+
+
+@websocket('/promises/compression/json')
+def promises_compression_json(c):
+    ws = c.accept(compression=True, json=True)
+
+    def next(*args):
+        return ws.receive_p().then(lambda data: ws.send_p([data]).then(next) if data is not None else None)
+
+    next()
+
+
+@websocket('/promises/protocols')
+def promises_protocols(c):
+    ws = c.accept(protocols=['foo', 'bar'])
+    ws.send(ws.protocol or 'none')
+
+
+send_error = []
+
+
+@websocket('/promises/closed')
+def promises_closed(c):
+    ws = c.accept()
+    ws.on('finish', lambda ws, *args: ws.send_p('too late').catch(send_error.append))
+    ws.finish()
+
+
 @websocket('/exception/early')
 def exception_early(c):
     c.send('hello')
@@ -108,9 +193,12 @@ def exception_early(c):
 
 @websocket('/exception/late')
 def exception_late(c):
-    promise = Pyjo.Promise.new()
-    c.on('message', lambda c, msg: promise.reject('Late exception'))
-    return promise
+    ws = c.accept()
+
+    def late(msg):
+        raise Exception('Late exception')
+
+    return ws.receive_p().then(late)
 
 
 @websocket('/exception/sync')
@@ -511,6 +599,146 @@ with subtest('WebSocket connection gets closed right away'):
 
 with subtest('WebSocket connection gets closed after one message'):
     t.websocket_ok('/one_sided').message_ok().message_is('I ♥ Mojolicious!').finished_ok(1005)
+
+with subtest('Promises'):
+
+    def wait_until(cb):
+        while not cb():
+            Pyjo.IOLoop.one_tick()
+
+    with subtest('Send and receive'):
+        received.clear()
+        (
+            t.websocket_ok('/promises/echo')
+            .send_ok('one')
+            .message_ok()
+            .message_is('welcome')
+            .message_ok()
+            .message_is('echo: one')
+            .send_ok('I ♥ Mojolicious')
+            .message_ok()
+            .message_is('echo: I ♥ Mojolicious')
+            .send_ok({'binary': b'\xff\x00'})
+            .message_ok()
+            .message_is(b'echo: \xff\x00')
+            .finish_ok()
+        )
+        wait_until(lambda: len(received) == 4)
+        is_deeply_ok(received, ['one', 'I ♥ Mojolicious', b'\xff\x00', None], 'right messages')
+
+    with subtest('Connection closed before all messages have been received'):
+        received.clear()
+        t.websocket_ok('/promises/slow')
+        for i in range(1, 6):
+            t.tx.send(str(i))
+        t.finish_ok()
+        wait_until(lambda: len(received) == 6)
+        is_deeply_ok(received, ['1', '2', '3', '4', '5', None], 'right messages')
+
+    with subtest('Invalid UTF-8'):
+        received.clear()
+        t.websocket_ok('/promises/slow').send_ok({'text': b'\xff'}).finished_ok(1007)
+        wait_until(lambda: received)
+        is_deeply_ok(received, [None], 'no messages')
+
+    with subtest('Mixed with events'):
+        (
+            t.websocket_ok('/promises/events')
+            .send_ok('one')
+            .message_ok()
+            .message_is('one')
+            .send_ok('two')
+            .message_ok()
+            .message_is('two')
+            .send_ok('three')
+            .message_ok()
+            .message_is('three')
+            .finish_ok()
+        )
+
+    with subtest('JSON mode'):
+        (
+            t.websocket_ok('/promises/json')
+            .send_ok({'json': {'test': '♥'}})
+            .message_ok()
+            .json_message_is([{'test': '♥'}])
+            .send_ok({'json': [1, 0, 0, 0, 1, 'test']})
+            .message_ok()
+            .json_message_is([[1, 0, 0, 0, 1, 'test']])
+            .send_ok({'binary': encode_json([23])})
+            .message_ok()
+            .json_message_is([[23]])
+            .send_ok('0')
+            .message_ok()
+            .json_message_is([0])
+            .send_ok([1, 0, 0, 0, 9, b'ping'])
+            .send_ok('"pong"')
+            .message_ok()
+            .json_message_is(['pong'])
+            .finish_ok()
+        )
+
+        t.websocket_ok('/promises/json').send_ok('{invalid').finished_ok(1007)
+
+    with subtest('Compression'):
+        msg = 'a' * 50000
+        t.websocket_ok('/promises/compression', {'Sec-WebSocket-Extensions': 'permessage-deflate'})
+        ok(t.tx.compressed, 'WebSocket has compression')
+        payloads = []
+        t.tx.on('frame', lambda ws, frame: payloads.append(frame[5]))
+        t.send_ok(msg).message_ok().message_is(msg).finish_ok()
+        ok(len(payloads[0]) < 1000, 'message has been compressed')
+
+        t.websocket_ok('/promises/compression')
+        ok(not t.tx.compressed, 'WebSocket has no compression')
+        t.send_ok(msg).message_ok().message_is(msg).finish_ok()
+
+    with subtest('Compression and JSON mode'):
+        data = {'test': '♥' * 50000}
+        got = {}
+        payloads, results = [], []
+
+        def compression_json(tx):
+            got['tx'] = tx
+            tx.on('frame', lambda ws, frame: payloads.append(frame[5]))
+
+            def first(msg):
+                results.append(from_json(msg))
+                return tx.send_p({'json': [1, 2, 3]})
+
+            def second(msg):
+                results.append(from_json(msg))
+                tx.finish()
+
+            return (
+                tx.send_p({'json': data})
+                .then(lambda *args: tx.receive_p())
+                .then(first)
+                .then(lambda *args: tx.receive_p())
+                .then(second)
+            )
+
+        t.ua.websocket_p('/promises/compression/json', {'Sec-WebSocket-Extensions': 'permessage-deflate'}).then(
+            compression_json
+        ).wait()
+        ok(got['tx'].compressed, 'WebSocket has compression')
+        ok(len(payloads[0]) < 1000, 'message has been compressed')
+        is_deeply_ok(results, [[data], [[1, 2, 3]]], 'right results')
+
+    with subtest('Protocols'):
+        t.websocket_ok('/promises/protocols', ['bar', 'foo']).message_ok().message_is('foo')
+        is_ok(t.tx.protocol, 'foo', 'right protocol')
+        t.finish_ok()
+        t.websocket_ok('/promises/protocols', ['baz']).message_ok().message_is('none').finish_ok()
+
+    with subtest('No WebSocket handshake'):
+        c = t.app.build_controller()
+        throws_ok(lambda: c.accept(), re.compile(r'No WebSocket handshake to accept'), 'right error')
+
+    with subtest('Connection already closed'):
+        t.websocket_ok('/promises/closed').finished_ok(1005)
+        wait_until(lambda: send_error)
+        like_ok(str(send_error[0]), r'^Connection closed', 'right error')
 
 with subtest('Exceptions'), t.app.log.capture('error') as logs:
     with subtest('Right after the connection has been established'):
