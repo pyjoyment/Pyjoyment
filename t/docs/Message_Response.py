@@ -199,6 +199,28 @@ with subtest('is_success'):
     boolean = res.is_success
     is_ok(boolean, True, '2xx')
 
+with subtest('raise_for_status'):
+    res = Pyjo.Message.Response.new(code=200)
+    ok(res.raise_for_status() is res, 'response')
+
+    # "404 Not Found"
+    throws_ok(
+        lambda: Pyjo.Message.Response.new(code=404).raise_for_status(), re.compile(r'^404 Not Found'), 'exception'
+    )
+
+with subtest('Error'):
+    res = Pyjo.Message.Response.new(code=404).set(body=b'Oops')
+    message = None
+    try:
+        res.raise_for_status()
+    except Pyjo.Message.Response.Error as e:
+        message = f'{e.message} {e.res.text}'
+    is_ok(message, '404 Not Found Oops', 'message and body')
+    e = Pyjo.Message.Response.Error.new('404 Not Found', res)
+    is_ok(e.message, '404 Not Found', 'message')
+    res = e.res
+    is_ok(res.code, 404, 'response')
+
 with subtest('start_line_size'):
     res = Pyjo.Message.Response.new()
     size = res.start_line_size

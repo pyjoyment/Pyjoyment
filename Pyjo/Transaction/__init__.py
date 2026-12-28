@@ -96,15 +96,17 @@ type Anything = builtins.object
 
 
 # Not in Mojolicious: the exception of raise_for_status, with the transaction for its response
-class Error(Pyjo.Exception.object):
+class Error(Pyjo.Message.Response.Error):
     """
     The exception of :meth:`~Pyjo_Transaction.raise_for_status` for a
-    transaction without a response of a success. ::
+    transaction without a response of a success, a
+    :class:`Pyjo.Message.Response.Error` with the transaction next to the
+    response in ``res``. ::
 
         try:
             ua.get('https://example.com/api').raise_for_status()
         except Pyjo.Transaction.Error as e:
-            print(e.message, e.tx.res.text)
+            print(e.message, e.res.text)
     """
 
     def __init__(self, message: Anything = None, tx: 'Pyjo_Transaction | None' = None) -> None:
@@ -114,15 +116,14 @@ class Error(Pyjo.Exception.object):
 
         Construct a new :class:`Error` object.
         """
-        super().__init__(message)
+        super().__init__(message, tx.res if tx is not None else None)
 
         self.tx = tx
         """::
 
             tx = e.tx
 
-        The transaction, whose response has the status and the body, which the
-        message does not have, as it can be long or confidential.
+        The transaction, with its request and its response.
         """
 
 
@@ -522,8 +523,8 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         """
         return False
 
-    # Not in Mojolicious: a success or an exception in a chain, as raise_for_status of httpx, where Perl has the suffix
-    # "die $res->message if $res->is_error". It is here and not in the response, which does not know its request.
+    # Not in Mojolicious: the raise_for_status of the response, with the request in the message, and a connection error of
+    # the request
     def raise_for_status(self) -> Pyjo.Message.Response.object:
         """::
 
@@ -548,13 +549,8 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
         err = self.error
         if err and not err.get('code'):
             reason = err['message']
-        elif self.is_websocket or res.is_success:
+        elif self.is_websocket or (reason := res._failure()) is None:  # pyright: ignore[reportPrivateUsage]
             return res
-        elif res.code:
-            # A response of HTTP/2 has no message
-            reason = f'{res.code} {res.message or res.default_message()}'.strip()
-        else:
-            reason = 'No response'
         raise Error.new(f'{self.req.method} {self.req.url}: {reason}', self)
 
     @property

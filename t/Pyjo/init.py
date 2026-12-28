@@ -37,6 +37,16 @@ with subtest('Requests'):
     is_ok(p('/', form={'foo': 'bar'}).body, b'POSTfoo=bar', 'right content')
     is_ok(p('/', json={'foo': 'bar'}).body, b'POST{"foo":"bar"}', 'right content')
 
+# Not in Mojolicious: a response of an error is an exception, as the functions give the response, not the transaction
+with subtest('raise_for_status'):
+    is_ok(g('/').raise_for_status().body, b'GET', 'right content')
+    error = None
+    try:
+        g('/missing').raise_for_status()
+    except Exception as e:
+        error = e
+    is_ok(getattr(error, 'message', None), '404 Not Found', 'right error')
+
 with subtest('Mojolicious::Lite'):
     # Unlike Mojolicious: from Pyjo import * does not import the functions of Pyjoyment.Lite, which give the application
     # of a

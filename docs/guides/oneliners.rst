@@ -87,6 +87,15 @@ The other methods of HTTP have their own functions, :func:`Pyjo.p` for
     $ python -m Pyjo 'p("https://httpbin.org/post", json={"hello": "world"}).json("/json")'
     {'hello': 'world'}
 
+A response of an error, as ``404``, has no such value, and the one-liner prints
+nothing and succeeds. With ``raise_for_status()``, which gives the response of
+a success back, it fails with the status, as ``404 Not Found``.
+
+.. code-block:: console
+
+    $ python -m Pyjo 'g("https://pypi.org/pypi/Pyjoyment/json").raise_for_status().json("/info/requires_python")'
+    >=3.12
+
 :func:`Pyjo.y` turns what an API returns into YAML, which is easier to read.
 
 .. code-block:: console

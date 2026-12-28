@@ -1,5 +1,6 @@
 import Pyjo.Exception
 import Pyjo.IOLoop.Server
+import Pyjo.Message.Response
 import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
 import Pyjo.UserAgent
@@ -66,6 +67,8 @@ with subtest('Response of an error'):
     e = error(lambda: ua.get('/broken').raise_for_status())
     is_ok(e.message, f'GET {base()}/broken: 503 Service Unavailable', 'server error without the body')
     is_ok(e.tx.res.json('/detail'), 'out of order', 'body of the response')
+    ok(e.res is e.tx.res, 'response')
+    isa_ok(e, Pyjo.Message.Response.Error, 'exception of the response')
 
 with subtest('Redirect'):
     e = error(lambda: ua.get('/redirect').raise_for_status())

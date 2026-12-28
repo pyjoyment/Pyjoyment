@@ -2628,11 +2628,17 @@ a ``4xx`` or ``5xx`` response, and a redirect that has not been followed.
     # "GET https://pyjoyment.readthedocs.io/missing: 404 Not Found"
     print(ua.get('https://pyjoyment.readthedocs.io/missing').raise_for_status().text)
 
-    # Handle the exception, with the response in its transaction
+    # Handle the exception, with its response
     try:
         ua.get('https://pyjoyment.readthedocs.io/missing').raise_for_status()
     except Pyjo.Transaction.Error as e:
-        print(e.message, e.tx.res.headers.content_type)
+        print(e.message, e.res.headers.content_type)
+
+The response has the same method,
+:meth:`Pyjo.Message.Response.Pyjo_Message_Response.raise_for_status`, for code
+that has no transaction. Its message is only the status, as ``404 Not Found``,
+and its exception :class:`Pyjo.Message.Response.Error` is the base class of the
+one of the transaction.
 
 Web scraping
 ~~~~~~~~~~~~

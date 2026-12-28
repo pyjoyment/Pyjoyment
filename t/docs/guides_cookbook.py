@@ -825,12 +825,12 @@ with subtest('REST web services'):
             'exception',
         )
 
-        # Handle the exception, with the response in its transaction
+        # Handle the exception, with its response
         content_type = None
         try:
             ua.get('https://pyjoyment.readthedocs.io/missing').raise_for_status()
         except Pyjo.Transaction.Error as e:
-            content_type = e.tx.res.headers.content_type
+            content_type = e.res.headers.content_type
         like_ok(content_type, r'^text/html', 'response of the exception')
 
 with subtest('Web scraping'):

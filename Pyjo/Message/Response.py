@@ -57,6 +57,7 @@ of Mojolicious 9.56.
 import Pyjo.Cookie
 import Pyjo.Cookie.Response
 import Pyjo.Date
+import Pyjo.Exception
 import Pyjo.Message
 
 import builtins
@@ -137,6 +138,38 @@ MESSAGES = {
     510: 'Not Extended',  # RFC 2774
     511: 'Network Authentication Required',  # RFC 6585
 }
+
+
+# Not in Mojolicious: the exception of raise_for_status, with its response
+class Error(Pyjo.Exception.object):
+    """
+    The exception of :meth:`~Pyjo_Message_Response.raise_for_status` for a
+    response that is not a success, and the base class of
+    :class:`Pyjo.Transaction.Error`. ::
+
+        try:
+            res.raise_for_status()
+        except Pyjo.Message.Response.Error as e:
+            print(e.message, e.res.text)
+    """
+
+    def __init__(self, message: Anything = None, res: 'Pyjo_Message_Response | None' = None) -> None:
+        """::
+
+            e = Pyjo.Message.Response.Error.new('404 Not Found', res)
+
+        Construct a new :class:`Error` object.
+        """
+        super().__init__(message)
+
+        self.res = res
+        """::
+
+            res = e.res
+
+        The response, which has the status and the body, which the message
+        does not have, as it can be long or confidential.
+        """
 
 
 class Pyjo_Message_Response(Pyjo.Message.object):
@@ -394,6 +427,29 @@ class Pyjo_Message_Response(Pyjo.Message.object):
         """
         return self._status_class(200)
 
+    # Not in Mojolicious: a success or an exception in a chain, as raise_for_status of httpx, where Perl has the suffix
+    # "die $res->message if $res->is_error"
+    def raise_for_status(self) -> Self:
+        """::
+
+            res = res.raise_for_status()
+
+        Returns the response itself, or raises an :class:`Error` if its status
+        :attr:`code` is not ``2xx``, as of a ``4xx`` and ``5xx`` response, or
+        of a redirect that has not been followed, or if it has an
+        :attr:`~Pyjo.Message.Pyjo_Message.error` of its connection or of its
+        parser. A response does not know its request, which
+        :meth:`Pyjo.Transaction.Pyjo_Transaction.raise_for_status` names in its
+        message. Note that this method is **EXPERIMENTAL** and may change
+        without warning! ::
+
+            # "404 Not Found"
+            Pyjo.Message.Response.new(code=404).raise_for_status()
+        """
+        if (reason := self._failure()) is None:
+            return self
+        raise Error.new(reason, self)
+
     @property
     def start_line_size(self) -> int:
         """::
@@ -448,6 +504,17 @@ class Pyjo_Message_Response(Pyjo.Message.object):
         return response
 
     # Not in Mojolicious: a response of urllib
+    # Not in Mojolicious: why the response is not a success, for raise_for_status of the response and of the transaction
+    def _failure(self) -> str | None:
+        if (err := self.error) and not err.get('code'):
+            return err['message']
+        if self.is_success:
+            return None
+        if not self.code:
+            return 'No response'
+        # A response of HTTP/2 has no message
+        return f'{self.code} {self.message or self.default_message()}'.strip()
+
     def _from_urllib(self, response: http.client.HTTPResponse | urllib.response.addinfourl) -> None:
         # A response without a status, as of a file: or data: URL, is a success
         self.code = response.status or 200

@@ -304,7 +304,7 @@ with subtest('Error'):
         ua.get('/api').raise_for_status()
     except Pyjo.Transaction.Error as e:
         like_ok(e.message, re.compile(r'/api: 404 Not Found$'), 'message')
-        like_ok(e.tx.res.text, re.compile('Page Not Found'), 'body')
+        like_ok(e.res.text, re.compile('Page Not Found'), 'body')
     e = Pyjo.Transaction.Error.new('GET http://example.com: 404 Not Found', tx)
     is_ok(e.message, 'GET http://example.com: 404 Not Found', 'message')
     tx = e.tx
