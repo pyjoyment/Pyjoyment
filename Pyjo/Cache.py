@@ -32,6 +32,7 @@ of Mojolicious 9.56.
 import Pyjo.Base
 
 import builtins
+import threading
 
 from collections.abc import Hashable
 from typing import Any, Self
@@ -66,6 +67,9 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
 
         # The order of the keys of a dict is the queue of Mojo, and an entry is the value, and if it has been used
         self._cache: dict[K, list[Any]] = {}
+
+        # Not in Mojolicious: the threads of Pyjo.Server.Prethread share the caches of an application
+        self._lock = threading.Lock()
 
     # Not in Mojolicious: the protocol of a container
     def __contains__(self, key: Anything) -> bool:
@@ -111,19 +115,19 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
             return self
 
         cache = self._cache
+        with self._lock:
+            # Replacing a value does not make the cache any larger
+            if (entry := cache.get(key)) is not None:
+                entry[0] = value
+                return self
 
-        # Replacing a value does not make the cache any larger
-        if (entry := cache.get(key)) is not None:
-            entry[0] = value
-            return self
-
-        # Entries used since the last eviction get a second chance, so popular ones survive many distinct keys
-        while len(cache) >= max:
-            entry = cache.pop(old := next(iter(cache)))
-            if entry[1]:
-                entry[1] = False
-                cache[old] = entry
-        cache[key] = [value, False]
+            # Entries used since the last eviction get a second chance, so popular ones survive many distinct keys
+            while len(cache) >= max:
+                entry = cache.pop(old := next(iter(cache)))
+                if entry[1]:
+                    entry[1] = False
+                    cache[old] = entry
+            cache[key] = [value, False]
 
         return self
 

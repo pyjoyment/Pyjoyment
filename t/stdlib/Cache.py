@@ -2,6 +2,8 @@ import Pyjo.Cache
 
 from Pyjo.Test import *
 
+import threading
+
 
 with subtest('A container'):
     cache = Pyjo.Cache.new(max_keys=2)
@@ -39,5 +41,33 @@ with subtest('Updated value keeps its place'):
     ok('b' not in cache, 'second evicted')
     is_ok(cache.get('c'), 3, 'third kept')
     is_ok(cache.get('d'), 5, 'new value')
+
+with subtest('Evictions in two threads at the same time'):
+    # The hash of the oldest key is read when it is evicted, in the middle of the eviction
+    class Key:
+        evicted = None
+
+        def __hash__(self):
+            if (evicted := self.evicted) is not None:
+                self.evicted = None
+                evicted()
+            return 23
+
+    def evicted():
+        thread.start()
+
+        # The other thread waits for the end of this eviction, so it does not end here
+        thread.join(0.2)
+
+    key = Key()
+    cache = Pyjo.Cache.new(max_keys=2)
+    cache.set(key, 1).set('b', 2)
+    thread = threading.Thread(target=lambda: cache.set('d', 4))
+    key.evicted = evicted
+    cache.set('c', 3)
+    thread.join()
+    is_ok(len(cache), 2, 'limited by max_keys')
+    is_ok(cache.get('c'), 3, 'value of the first thread')
+    is_ok(cache.get('d'), 4, 'value of the other thread')
 
 done_testing()
