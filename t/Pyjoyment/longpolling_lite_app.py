@@ -12,6 +12,7 @@ import Pyjoyment.Controller
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, get
 
+import functools
 import gc
 import sys
 
@@ -157,6 +158,42 @@ def stream(c):
     drain(c)
 
 
+@get('/promises/write')
+def promises_write(c):
+    c.res.headers.content_length = 6
+    c.write_p(b'Hel').then(lambda *args: c.write_p(b'lo!'))
+
+
+# Not a closure that refers to itself, which would keep the controller in a cycle until the garbage collector runs, where
+# Mojo has __SUB__
+def write_next(c, i, *args):
+    c.stash()['subscribers'] = len(c.tx.subscribers('finish'))
+    if i >= 10:
+        c.finish()
+        return None
+    return c.write_chunk_p(str(i).encode()).then(functools.partial(write_next, c, i + 1))
+
+
+@get('/promises/write_chunk')
+def promises_write_chunk(c):
+    c.on('finish', lambda c: None)
+    write_next(c, 0)
+
+
+@get('/promises/closed')
+def promises_closed(c):
+    stash = c.stash()
+    c.write_chunk_p(b'Hello').catch(lambda err: stash.update(error=err))
+    Pyjo.IOLoop.stream(c.tx.connection).close()
+
+
+@get('/promises/unhandled')
+def promises_unhandled(c):
+    promise = c.write_chunk_p(b'Hello')
+    Pyjo.IOLoop.stream(c.tx.connection).close()
+    return promise
+
+
 @get('/promises/exception')
 def promises_exception(c):
     promise = Pyjo.Promise.new()
@@ -169,6 +206,14 @@ def promises_exception(c):
 def interrupted(c):
     c.write_chunk(b'Hello')
     raise Exception('Interrupted right away')
+
+
+@get('/promises/interrupted')
+def promises_interrupted(c):
+    def interrupted(*args):
+        raise Exception('Interrupted')
+
+    return c.write_chunk_p(b'Hello').then(interrupted)
 
 
 @get('/render')
@@ -400,6 +445,34 @@ with subtest('Promises'):
             collect()
         return got['stash']
 
+    with subtest('Write'):
+        t.get_ok('/promises/write').status_is(200).content_is('Hello!')
+
+    with subtest('Write chunks'):
+        stash = None
+
+        def write_chunks_stash(c):
+            global stash
+            stash = c.stash()
+
+        t.app.plugins.once('before_dispatch', write_chunks_stash)
+        t.get_ok('/promises/write_chunk').status_is(200).content_is('0123456789')
+        is_ok(stash['subscribers'], 1, 'no leaking subscribers')
+        while not stash.get('destroyed'):
+            Pyjo.IOLoop.one_tick()
+            collect()
+        ok(not stash.get('error'), 'no error')
+
+    with subtest('Connection closed before everything has been written'):
+        like_ok(str(disconnect('/promises/closed')['error']), r'^Connection closed', 'right error')
+
+    with subtest('Exception after content has been written'):
+        with t.app.log.capture('error') as logs:
+            tx = t.ua.get('/promises/interrupted')
+        is_ok(tx.res.body, b'Hello', 'right content')
+        is_ok(tx.error['message'], 'Premature connection close', 'right error')
+        like_ok(str(logs), r'Interrupted', 'exception has been logged')
+
     with subtest('Exception before content has been written'):
         size, t.app.renderer.min_compress_size = t.app.renderer.min_compress_size, 1
         with t.app.log.capture('error') as logs:
@@ -417,6 +490,12 @@ with subtest('Promises'):
             disconnect('/promises/exception')
         like_ok(str(logs), r'\[error\].*Too late', 'exception has been logged')
         unlike_ok(str(logs), r'Rendering template', 'nothing has been rendered')
+
+    with subtest('Closed connection is not an error'):
+        with t.app.log.capture('debug') as logs:
+            disconnect('/promises/unhandled')
+        like_ok(str(logs), r'\[debug\].*Connection closed', 'exception has been logged')
+        unlike_ok(str(logs), r'\[error\]', 'no errors')
 
 with subtest('Rendering of template'):
     stash = None

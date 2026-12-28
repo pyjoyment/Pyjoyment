@@ -152,7 +152,7 @@ import weakref
 
 from collections.abc import Callable, Sequence
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Self, cast
 
 
 # A location to listen on, which Pyjo.URL parses
@@ -1228,10 +1228,14 @@ class Pyjo_Server_Daemon(Pyjo.Server.object):
         def resume(emitter: Any) -> None:
             _call(ref, '_resume', id)
 
-        if writable:
-            self.ioloop.timer(0, resume)
-        else:
+        def received() -> None:
+            if (this := ref()) is not None:
+                this.ioloop.timer(0, resume)
+
+        if not writable:
             stream.once('drain', resume)
+        else:
+            cast('Pyjo.Transaction.WebSocket.object', tx)._when_received(received)  # pyright: ignore[reportPrivateUsage]
 
     def _trace(self, id: str, message: str) -> None:
         if self._connections.get(id, {}).get('tx') is not None:

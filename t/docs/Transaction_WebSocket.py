@@ -1,6 +1,7 @@
 import Pyjo.IOLoop
 import Pyjo.Message.Request
 import Pyjo.Message.Response
+import Pyjo.Promise
 import Pyjo.Test.Pyjo
 import Pyjo.Transaction.HTTP
 import Pyjo.Transaction.WebSocket
@@ -69,6 +70,11 @@ with subtest('binary'):
     ws = Pyjo.Transaction.WebSocket.new()
     ws.on('binary', lambda ws, data: print(f'Binary: {data}'))
     is_ok(output(lambda: ws.parse_message((1, 0, 0, 0, WS_BINARY, b'\x00'))), "Binary: b'\\x00'\n", 'binary')
+
+with subtest('continue'):
+    ws = Pyjo.Transaction.WebSocket.new()
+    ws.on('continue', lambda ws: ...)
+    ok(ws.has_subscribers('continue'), 'subscribed')
 
 with subtest('drain'):
     ws = Pyjo.Transaction.WebSocket.new()
@@ -346,6 +352,57 @@ with subtest('send'):
 
     ws.send((1, 0, 0, 0, WS_PING, b'Hello World!'))
     is_deeply_ok(frames(ws.server_write()), [(1, 0, 0, 0, WS_PING, b'Hello World!')], 'ping')
+
+with subtest('accept'):
+    ws = Pyjo.Transaction.WebSocket.new()
+    ws = ws.accept()
+    ws = ws.accept(compression=True)
+    ws = ws.accept(protocols=['v2.proto', 'v1.proto'])
+    is_ok(ws.protocol, None, 'no subprotocol')
+
+    # Data structures instead of text and binary messages
+    ws.accept(json=True).send({'test': [1, 2, 3]})
+    is_deeply_ok(frames(ws.server_write()), [(1, 0, 0, 0, WS_TEXT, b'{"test":[1,2,3]}')], 'JSON')
+
+with subtest('has_message'):
+    ws = Pyjo.Transaction.WebSocket.new().accept()
+    boolean = ws.has_message
+    is_ok(boolean, False, 'no message')
+    ws.server_read(build_frame(0, 1, 0, 0, 0, WS_TEXT, b'Hi'))
+    is_ok(ws.has_message, True, 'message')
+
+with subtest('receive_p, iterate and send_p'):
+
+    def receiver():
+        ws = Pyjo.Transaction.WebSocket.new().accept()
+        ws.server_read(build_frame(0, 1, 0, 0, 0, WS_TEXT, b'Hi') + build_frame(0, 1, 0, 0, 0, WS_TEXT, b'Bye'))
+        Pyjo.IOLoop.timer(0.01, lambda loop: ws.closed())
+        return ws
+
+    async def receive_p():
+        ws = receiver()
+        # Receive messages until the connection is closed
+        while (msg := await ws.receive_p()) is not None:
+            print(f'Message: {msg}')
+
+    async def aiter_():
+        async for msg in receiver():
+            print(msg)
+
+    async def iterate():
+        async for msg in receiver().iterate().map(lambda msg: f'echo: {msg}'):
+            print(msg)
+
+    is_ok(output(lambda: Pyjo.Promise.new(receive_p()).wait()), 'Message: Hi\nMessage: Bye\n', 'received')
+    is_ok(output(lambda: Pyjo.Promise.new(aiter_()).wait()), 'Hi\nBye\n', 'asynchronous iterator')
+    is_ok(output(lambda: Pyjo.Promise.new(iterate()).wait()), 'echo: Hi\necho: Bye\n', 'chain')
+
+    ws = Pyjo.Transaction.WebSocket.new()
+    ws.send_p('Hello World!').then(lambda *args: ws.finish()).catch(lambda e: print(f'WebSocket error: {e}'))
+    is_deeply_ok(frames(ws.server_write()), [(1, 0, 0, 0, WS_TEXT, b'Hello World!')], 'sent')
+    ws.server_write()
+    Pyjo.Promise.timer(0.01).wait()
+    is_deeply_ok(frames(ws.server_write()), [(1, 0, 0, 0, WS_CLOSE, b'')], 'finished once it has been written')
 
 with subtest('server_read'):
     ws = Pyjo.Transaction.WebSocket.new()

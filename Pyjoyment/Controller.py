@@ -70,14 +70,15 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Controller <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Controller.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojolicious::Controller <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Controller.pm>`_
+of Mojolicious 9.57.
 """
 
 # No imports, for security reasons!
 import Pyjo.Base
 import Pyjo.Exception
 import Pyjo.Path
+import Pyjo.Promise
 import Pyjo.String.Bytes
 import Pyjo.String.HTML
 import Pyjo.URL
@@ -90,7 +91,7 @@ import re
 import sys
 import weakref
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Concatenate, Self, cast, overload
 
@@ -99,6 +100,7 @@ if TYPE_CHECKING:
     import Pyjo.Message.Request
     import Pyjo.Message.Response
     import Pyjo.Transaction
+    import Pyjo.Transaction.WebSocket
     import Pyjoyment
     import Pyjoyment.Plugin.DefaultHelpers
     import Pyjoyment.Plugin.TagHelpers
@@ -269,6 +271,39 @@ class Pyjoyment_Controller(_Base):
             self._own_tx = None
 
     # Renamed from Mojolicious: continue, which is a keyword of Python
+    def accept(
+        self, *, compression: bool = False, json: bool = False, protocols: Iterable[str] = ()
+    ) -> 'Pyjo.Transaction.WebSocket.object':
+        """::
+
+            ws = c.accept()
+            ws = c.accept(compression=True)
+            ws = c.accept(json=True)
+            ws = c.accept(protocols=['v2.proto', 'v1.proto'])
+
+        Accept WebSocket handshake with a ``101`` response status and return the
+        :mod:`Pyjo.Transaction.WebSocket` object, which can be used to send and
+        receive messages with promises. Takes the same options as
+        :meth:`Pyjo.Transaction.WebSocket.Pyjo_Transaction_WebSocket.accept`.
+        Note that this method is **EXPERIMENTAL** and might change without
+        warning! ::
+
+            # Echo messages until the connection is closed
+            ws = c.accept()
+            while (msg := await ws.receive_p()) is not None:
+                await ws.send_p(f'echo: {msg}')
+        """
+        tx = self._transaction()
+        if not tx.is_websocket:
+            raise Pyjo.Exception.new('No WebSocket handshake to accept')
+        ws = cast('Pyjo.Transaction.WebSocket.object', tx)
+
+        ws.accept(compression=compression, json=json, protocols=protocols)
+        if not ws.established:
+            self.rendered(101)
+
+        return ws
+
     def proceed(self) -> None:
         """::
 
@@ -1179,6 +1214,35 @@ class Pyjoyment_Controller(_Base):
         self.res.content.write_chunk(chunk, _drain(self, cb))
         return self.rendered()
 
+    def write_chunk_p(self, chunk: bytes | None = None) -> Pyjo.Promise.object:
+        """::
+
+            promise = c.write_chunk_p(data)
+
+        Same as :meth:`write_chunk`, but returns a :mod:`Pyjo.Promise` object
+        instead of accepting a callback. The promise will be rejected if the
+        connection is closed before all data has been written. Note that this
+        method is **EXPERIMENTAL** and might change without warning! ::
+
+            c.write_chunk_p(b'Hello ').then(lambda *args: c.finish(b'World!'))
+        """
+        return self._write_p(self.write_chunk, chunk)
+
+    def write_p(self, chunk: bytes | None = None) -> Pyjo.Promise.object:
+        """::
+
+            promise = c.write_p(data)
+
+        Same as :meth:`write`, but returns a :mod:`Pyjo.Promise` object instead
+        of accepting a callback. The promise will be rejected if the connection
+        is closed before all data has been written. Note that this method is
+        **EXPERIMENTAL** and might change without warning! ::
+
+            c.res.headers.content_length = 6
+            c.write_p(b'Hel').then(lambda *args: c.write_p(b'lo!'))
+        """
+        return self._write_p(self.write, chunk)
+
     def write_sse(self, event: dict[str, Any] | None = None, cb: Callable[[Self], Any] | None = None) -> Self:
         """::
 
@@ -1206,6 +1270,44 @@ class Pyjoyment_Controller(_Base):
         """
         self.res.content.write_sse(event, _drain(self, cb))
         return self.rendered()
+
+    def write_sse_p(self, event: dict[str, Any] | None = None) -> Pyjo.Promise.object:
+        """::
+
+            promise = c.write_sse_p()
+            promise = c.write_sse_p(event)
+
+        Same as :meth:`write_sse`, but returns a :mod:`Pyjo.Promise` object
+        instead of accepting a callback. The promise will be rejected if the
+        connection is closed before all data has been written. Note that this
+        method is **EXPERIMENTAL** and might change without warning! ::
+
+            c.write_sse_p({'text': 'Hello World!'}).then(lambda *args: c.finish())
+        """
+        return self._write_p(self.write_sse, event)
+
+    def _write_p(self, method: Callable[[Any, Callable[[Self], Any]], Any], chunk: Any) -> Pyjo.Promise.object:
+        tx = self._transaction()
+        promise = Pyjo.Promise.new()
+        if tx.is_finished:
+            return promise.reject('Connection closed')
+
+        finish: Any = None
+
+        def drain(c: Self) -> None:
+            if (tx := c.tx) is not None and finish is not None:
+                tx.unsubscribe('finish', finish)
+            promise.resolve()
+
+        method(chunk, drain)
+
+        # The drain callback is never called if the connection gets closed first
+        def closed(tx: Any, *args: Any) -> None:
+            promise.reject('Connection closed')
+
+        finish = tx.once('finish', closed)
+
+        return promise
 
     def _transaction(self) -> 'Pyjo.Transaction.object':
         if (tx := self.tx) is None:

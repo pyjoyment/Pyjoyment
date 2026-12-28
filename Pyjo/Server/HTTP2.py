@@ -1214,7 +1214,8 @@ class Pyjo_Server_HTTP2(Pyjo.Base.object):
                 stream['reading'] = False
                 this._read_websocket(stream, b'')
 
-        daemon.ioloop.timer(0, read)
+        loop = daemon.ioloop
+        ws._when_received(lambda: loop.timer(0, read))  # pyright: ignore[reportPrivateUsage]
 
     # The frames of a WebSocket, as much as the windows let through, and the end of its stream once it has finished, or
     # once the client has ended its side without the close frame, as a connection of HTTP/1.1 that is closed

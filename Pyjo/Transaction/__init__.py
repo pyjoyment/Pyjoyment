@@ -103,6 +103,7 @@ class Pyjo_Transaction(Pyjo.EventEmitter.object):
 
     # The messages that a WebSocket has left for the next read, which a server and a user agent call after other events
     _pending = False
+    _promises = False
 
     def __init__(
         self,

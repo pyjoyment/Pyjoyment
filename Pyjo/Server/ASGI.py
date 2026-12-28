@@ -355,6 +355,12 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
                     ws._in_context(ws.parse_message, (1, 0, 0, 0, op, payload))  # pyright: ignore[reportPrivateUsage]
 
             while not writer.closed:
+                # The next message only once the one before it has been received, or is for a new subscriber
+                while ws.has_message:
+                    await ws.once_p('continue')
+                    ws.server_read(b'')
+                if writer.closed:
+                    break
                 message = await receive()
                 if message['type'] == 'websocket.receive':
                     if (text := message.get('text')) is not None:

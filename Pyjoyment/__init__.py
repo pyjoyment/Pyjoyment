@@ -1151,13 +1151,17 @@ def _action(next: Any, c: Pyjoyment.Controller.object, action: Callable[..., Any
 
 
 # Unlike Mojolicious: an async sub of Mojo runs to its end after its connection closes, with the requests that it waits
-# for, as a promise cannot be cancelled; a coroutine is cancelled where it waits, as nothing reads its response anymore
+# for, as a promise cannot be cancelled; a coroutine is cancelled where it waits, as nothing reads its response anymore,
+# but not one that receives the messages of a WebSocket with receive_p, whose code after its loop runs at the end
 def _cancel_on_close(c: Pyjoyment.Controller.object, promise: Pyjo.Promise.object) -> None:
     # Weakly, as the transaction keeps its subscribers, and the coroutine the controller
     controller, ref = weakref.ref(c), weakref.ref(promise)
 
     def finish(tx: Pyjo.Transaction.object, *args: Any) -> None:
         if tx.res.is_finished or (promise := ref()) is None or (c := controller()) is None:
+            return
+        # The promises of the WebSocket end the action, as in Mojolicious: the loop of receive_p gets None
+        if tx._promises:  # pyright: ignore[reportPrivateUsage]
             return
         c.stash()['pyjo.cancelled'] = True
         promise.cancel()

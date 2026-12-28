@@ -41,6 +41,17 @@ Emitted when a complete WebSocket binary message has been received. ::
 
     ws.on('binary', lambda ws, data: print(f'Binary: {data}'))
 
+continue
+~~~~~~~~
+::
+
+    ws.on('continue', lambda ws: ...)
+
+Emitted when all messages have been received with
+:meth:`~Pyjo_Transaction_WebSocket.receive_p`, and more data can be read from
+the connection. Note that this event is **EXPERIMENTAL** and might change
+without warning!
+
 drain
 ~~~~~
 ::
@@ -123,18 +134,20 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Transaction::WebSocket <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Transaction/WebSocket.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::Transaction::WebSocket <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojo/Transaction/WebSocket.pm>`_
+of Mojolicious 9.57.
 """
 
 import Pyjo.IOLoop
+import Pyjo.Iterator
 import Pyjo.Message.Request
 import Pyjo.Message.Response
+import Pyjo.Promise
 import Pyjo.Transaction
 import Pyjo.Transaction.HTTP
 import Pyjo.WebSocket
 
-from Pyjo.JSON import encode_json, j
+from Pyjo.JSON import decode_json, encode_json, j
 from Pyjo.Util import _append, _bind_context, decode, encode, steady_time, trim  # pyright: ignore[reportPrivateUsage]
 from Pyjo.WebSocket import WS_BINARY, WS_CLOSE, WS_PING, WS_PONG, WS_TEXT, Frame
 
@@ -144,14 +157,19 @@ import struct
 import weakref
 import zlib
 
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Self
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Mapping, Sequence
+from typing import Any, Self, cast
 
 
 type Anything = builtins.object
 
 # Maximum number of pong frames waiting to be written
 _MAX_PONGS = 100
+
+_MESSAGE_EVENTS = ('binary', 'json', 'message', 'text')
+
+# Not in Mojolicious: the end of the messages for iterate, as None is a message too, the null of JSON
+_END: Any = builtins.object()
 
 
 class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
@@ -228,13 +246,18 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         self._heartbeat: _Heartbeat | None = None
         self._inflate: Any = None
         self._inflated = 0
+        self._json = False
         self._message: bytearray | None = None
         self._op: int | None = None
         self._pending = False
         self._pmc = False
         self._pong: bytes | None = None
         self._pongs = 0
+        self._promises = False
+        self._queued: tuple[int, bytes, Any] | None = None
         self._read = bytearray()
+        self._receivers: list[tuple[Pyjo.Promise.object, Any]] = []
+        self._senders: set[Pyjo.Promise.object] = set()
         self._write: bytes | bytearray | None = None
 
     @property
@@ -255,6 +278,68 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
     @max_websocket_size.setter
     def max_websocket_size(self, value: int) -> None:
         self._max_websocket_size = value
+
+    # Not in Mojolicious: Perl has no asynchronous iterators
+    def __aiter__(self) -> AsyncIterator[Any]:
+        """::
+
+            async for msg in ws:
+                ...
+
+        Same as :meth:`iterate`.
+        """
+        return aiter(self.iterate())
+
+    def accept(self, *, compression: bool = False, json: bool = False, protocols: Iterable[str] = ()) -> Self:
+        """::
+
+            ws = ws.accept()
+            ws = ws.accept(compression=True)
+            ws = ws.accept(json=True)
+            ws = ws.accept(protocols=['v2.proto', 'v1.proto'])
+
+        Prepare WebSocket handshake response and wait for messages to be
+        received with :meth:`receive_p`, usually called with
+        :meth:`Pyjoyment.Controller.Pyjoyment_Controller.accept`. Note that this
+        method is **EXPERIMENTAL** and might change without warning!
+
+        These options are currently available:
+
+        compression ::
+
+            compression=True
+
+        Negotiate ``permessage-deflate`` extension with
+        :meth:`with_compression`.
+
+        json ::
+
+            json=True
+
+        Encode all messages sent with :meth:`send` and :meth:`send_p`, and
+        decode all messages received with :meth:`receive_p`, as JSON. The
+        connection will be closed with a ``1007`` status if a message is not
+        valid JSON. ::
+
+            # Data structures instead of text and binary messages
+            ws.accept(json=True).send({'test': [1, 2, 3]})
+
+        protocols ::
+
+            protocols=['v2.proto', 'v1.proto']
+
+        Negotiate subprotocol with :meth:`with_protocols`, the result is
+        available as :attr:`protocol`.
+        """
+        if compression:
+            self.with_compression()
+        if protocols:
+            self.with_protocols(*protocols)
+
+        # Messages can arrive before the first one is requested
+        self._json, self._promises = json, True
+
+        return self
 
     def build_message(self, frame: str | Mapping[str, Any]) -> Frame:
         """::
@@ -321,7 +406,14 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         self.times.setdefault('finish', steady_time())
         self.completed()
         args = list(self._close) if self._close else [1006]
-        return self._in_context(self.emit, 'finish', *(args if len(args) > 1 else [*args, None]))
+        self._in_context(self.emit, 'finish', *(args if len(args) > 1 else [*args, None]))
+        receivers, self._receivers = self._receivers, []
+        for promise, end in receivers:
+            promise.resolve(end)
+        senders, self._senders = self._senders, set[Pyjo.Promise.object]()
+        for promise in senders:
+            promise.reject('Connection closed')
+        return self
 
     @property
     def connection(self) -> str | None:
@@ -355,9 +447,26 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
             close.append(1005)
         elif close[0] is None:
             close[0] = 1005
-        self.send((1, 0, 0, 0, WS_CLOSE, payload))._closing = True
+        self._send_frame((1, 0, 0, 0, WS_CLOSE, payload))._closing = True
+
+        # Messages that have not been received yet are ignored
+        if self._queued is not None:
+            self._queued = None
+            self.emit('continue')
 
         return self
+
+    @property
+    def has_message(self) -> bool:
+        """::
+
+            boolean = ws.has_message
+
+        Check if there is a message waiting to be received with
+        :meth:`receive_p`. Note that this attribute is **EXPERIMENTAL** and might
+        change without warning!
+        """
+        return self._queued is not None
 
     # Not in Mojolicious: the pings that ASGI servers and other WebSocket servers send, so that an application does not
     # repeat a recurring timer and its end for every WebSocket
@@ -400,6 +509,31 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         True, this is a :mod:`Pyjo.Transaction.WebSocket` object.
         """
         return True
+
+    # Not in Mojolicious: Perl has no asynchronous iterators
+    def iterate(self) -> Pyjo.Iterator.object[Any]:
+        """::
+
+            async for msg in ws.iterate():
+                ...
+
+        The messages as a :mod:`Pyjo.Iterator`, until the connection has been
+        closed, which :meth:`receive_p` receives. A ``None`` is a message too,
+        the ``null`` of JSON, with the option ``json`` of :meth:`accept`. ::
+
+            # Echo messages until the connection is closed
+            async for msg in ws:
+                await ws.send_p(f'echo: {msg}')
+
+            # The same in a chain
+            async for msg in ws.iterate().map(lambda msg: f'echo: {msg}'):
+                await ws.send_p(msg)
+        """
+        return Pyjo.Iterator.object(self._iterate())
+
+    async def _iterate(self) -> AsyncGenerator[Any]:
+        while (msg := await self._receive(_END)) is not _END:
+            yield msg
 
     @property
     def kept_alive(self) -> bool | None:
@@ -446,6 +580,26 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
     def local_port(self, value: int | None) -> None:
         self.handshake.local_port = value
 
+    def on(self, name: Any, cb: Any = None) -> Any:
+        """::
+
+            cb = ws.on('message', lambda ws, msg: ...)
+
+        Subscribe to event. A message waiting to be received with
+        :meth:`receive_p` will be passed on to new subscribers for the events
+        ``binary``, ``json``, ``message`` and ``text``.
+        """
+        # A decorator, which calls this method again
+        value = super().on(name, cb)
+        if not isinstance(name, str) or cb is None:
+            return value
+
+        # A message that has not been received yet is for the new subscriber
+        if self._queued is not None and self._has_message_events():
+            self.emit('continue')
+
+        return value
+
     def parse_message(self, frame: Sequence[Any]) -> Anything:
         """::
 
@@ -466,7 +620,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
                 self._pong = payload
                 return None
             self._pongs += 1
-            return self.send((1, 0, 0, 0, WS_PONG, payload))
+            return self._send_frame((1, 0, 0, 0, WS_PONG, payload))
         if op == WS_PONG:
             return None
 
@@ -502,12 +656,11 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
             msg = out
             self._inflated += len(msg)
 
-        if self.has_subscribers('json'):
-            self.emit('json', j(msg))
-        op, self._op = self._op, None
-        self.emit('text' if op == WS_TEXT else 'binary', msg)
-        if self.has_subscribers('message'):
-            self.emit('message', decode('UTF-8', msg) if op == WS_TEXT else msg)
+        op, self._op = cast(int, self._op), None
+        if self._promises and not self._has_message_events():
+            self._queue(op, msg)
+        else:
+            self._emit_message(op, msg)
         return None
 
     @property
@@ -519,6 +672,47 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         Return negotiated subprotocol or ``None``.
         """
         return self.res.headers.sec_websocket_protocol
+
+    def receive_p(self) -> Pyjo.Promise.object:
+        """::
+
+            promise = ws.receive_p()
+
+        Receive the next WebSocket message, returns a :mod:`Pyjo.Promise`
+        object that resolves with the message, or ``None`` if the connection
+        has been closed. Text messages will be automatically decoded. Note that
+        this method is **EXPERIMENTAL** and might change without warning! ::
+
+            # Receive messages until the connection is closed
+            while (msg := await ws.receive_p()) is not None:
+                print(f'Message: {msg}')
+
+        Once this method or :meth:`send_p` has been used, a message that has
+        not been received yet will stop more data from being read from the
+        connection. This does not apply if there are subscribers for the events
+        ``binary``, ``json``, ``message`` or ``text``.
+        """
+        return self._receive(None)
+
+    # Not in Mojolicious: with the value that the promise has once the connection has been closed, for iterate
+    def _receive(self, end: Any) -> Pyjo.Promise.object:
+        self._promises = True
+        promise = Pyjo.Promise.new()
+
+        # Continue reading once there are no more messages in the buffer
+        if self._queued is not None:
+            (_, _, msg), self._queued = self._queued, None
+            promise.resolve(msg)
+            self._in_context(self._parse_frames)
+            if self._queued is None:
+                self.emit('continue')
+
+        elif self.is_finished:
+            promise.resolve(end)
+        else:
+            self._receivers.append((promise, end))
+
+        return promise
 
     @property
     def remote_address(self) -> str | None:
@@ -606,7 +800,7 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
     def route(self, value: str | None) -> None:
         self.handshake.route = value
 
-    def send(self, msg: str | Mapping[str, Any] | Sequence[Any], cb: Callable[..., Anything] | None = None) -> Self:
+    def send(self, msg: Any, cb: Callable[..., Anything] | None = None) -> Self:
         """::
 
             ws = ws.send({'binary': data})
@@ -625,10 +819,37 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         """
         if cb is not None:
             self.once('drain', _bind_context(cb))
-        frame = self.build_message(msg) if isinstance(msg, str | Mapping) else msg
-        fin, rsv1, rsv2, rsv3, op, payload = frame
-        self._write = _append(self._write, Pyjo.WebSocket.build_frame(self.masked, fin, rsv1, rsv2, rsv3, op, payload))
-        return self.emit('resume')
+        if self._json:
+            return self._send_frame(self.build_message({'json': msg}))
+        return self._send_frame(self.build_message(cast(Any, msg)) if isinstance(msg, str | Mapping) else msg)
+
+    def send_p(self, msg: Any) -> Pyjo.Promise.object:
+        """::
+
+            promise = ws.send_p({'json': {'test': [1, 2, 3]}})
+            promise = ws.send_p(chars)
+
+        Same as :meth:`send`, but returns a :mod:`Pyjo.Promise` object instead
+        of accepting a callback. The promise will be rejected if the connection
+        is closed before all data has been written. Note that this method is
+        **EXPERIMENTAL** and might change without warning! ::
+
+            ws.send_p('Hello World!').then(lambda *args: ws.finish()).catch(lambda e: print(f'WebSocket error: {e}'))
+        """
+        self._promises = True
+        promise = Pyjo.Promise.new()
+        if self.is_finished:
+            return promise.reject('Connection closed')
+
+        # The drain callback is never called if the connection gets closed first
+        def drain(ws: Self) -> None:
+            ws._senders.discard(promise)
+            promise.resolve()
+
+        self.send(msg, drain)
+        self._senders.add(promise)
+
+        return promise
 
     def server_read(self, chunk: bytes) -> None:
         """::
@@ -642,22 +863,8 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
 
     def _server_read(self, chunk: bytes) -> None:
         self._read += chunk
-        max = self.max_websocket_size
-
-        # Limit how long compressed messages can block (server and user agent continue after handling other events)
-        self._inflated, self._pending = 0, False
-        while not self._closing and not self._pending and (frame := Pyjo.WebSocket.parse_frame(self._read, max)):
-            if isinstance(frame, tuple):
-                self.parse_message(frame)
-            else:
-                self.finish(1009)
-            self._pending = self._inflated > max
-
-        # Ignore everything after we have sent a close frame
-        # Unlike Mojolicious: up to the close frame of the other side, where Mojo discards the bytes without their frames
-        if self._closing:
-            self._message = None
-            self._discard()
+        self._inflated = 0
+        self._parse_frames()
 
     # Not in Mojolicious: the frames after our close frame, discarded without their payload in memory, until the close frame
     # of the other side, which ends the closing handshake, so that a server closes the connection only then
@@ -731,6 +938,80 @@ class Pyjo_Transaction_WebSocket(Pyjo.Transaction.object):
         self.res.headers.sec_websocket_protocol = proto
         return proto
 
+    def _emit_message(self, op: int, msg: bytes) -> None:
+        if self.has_subscribers('json'):
+            self.emit('json', j(msg))
+        self.emit('text' if op == WS_TEXT else 'binary', msg)
+        if self.has_subscribers('message'):
+            self.emit('message', decode('UTF-8', msg) if op == WS_TEXT else msg)
+
+    def _has_message_events(self) -> bool:
+        return any(self.has_subscribers(name) for name in _MESSAGE_EVENTS)
+
+    def _parse_frames(self) -> None:
+        # Subscribers can be added after a message has been queued
+        if self._queued is not None and self._has_message_events():
+            (op, msg, _), self._queued = self._queued, None
+            self._emit_message(op, msg)
+
+        # Limit how long compressed messages can block (server and user agent continue after handling other events)
+        max = self.max_websocket_size
+        while True:
+            self._pending = self._queued is not None or self._inflated > max
+            if self._pending or self._closing:
+                break
+            if not (frame := Pyjo.WebSocket.parse_frame(self._read, max)):
+                break
+            if isinstance(frame, tuple):
+                self.parse_message(frame)
+            else:
+                self.finish(1009)
+
+        # Ignore everything after we have sent a close frame
+        # Unlike Mojolicious: up to the close frame of the other side, where Mojo discards the bytes without their frames
+        if self._closing:
+            self._message = None
+            self._discard()
+
+    def _queue(self, op: int, data: bytes) -> None:
+        # JSON
+        msg: Any = data
+        if self._json:
+            try:
+                msg = decode_json(data)
+            except Exception:
+                self.finish(1007, 'Invalid JSON')
+                return
+
+        # Text messages have to be valid UTF-8 (RFC 6455 8.1)
+        elif op == WS_TEXT and (msg := decode('UTF-8', data)) is None:
+            self.finish(1007)
+            return
+
+        # No more messages are parsed until this one has been received
+        if self._receivers:
+            promise, _ = self._receivers.pop(0)
+            promise.resolve(msg)
+        else:
+            self._queued = (op, data, msg)
+
+    def _send_frame(self, frame: Sequence[Any]) -> Self:
+        fin, rsv1, rsv2, rsv3, op, payload = frame
+        self._write = _append(self._write, Pyjo.WebSocket.build_frame(self.masked, fin, rsv1, rsv2, rsv3, op, payload))
+        return self.emit('resume')
+
+    # Not in Mojolicious: what a server and a user agent do once more data can be read from the connection, in one place
+    # for HTTP/1.1 and HTTP/2, at once, or when the message that waits has been received
+    def _when_received(self, cb: Callable[[], Anything]) -> None:
+        if self._queued is None:
+            cb()
+        else:
+
+            def received(ws: Self) -> None:
+                cb()
+
+            self.once('continue', received)
+
 
 # The pings of a WebSocket, whose timers refer to it weakly, and which end with it
 class _Heartbeat:
@@ -778,7 +1059,7 @@ class _Heartbeat:
             return self.stop()
         if not ws.established or self.pong is not None:
             return
-        ws.send((1, 0, 0, 0, WS_PING, b''))
+        ws._send_frame((1, 0, 0, 0, WS_PING, b''))  # pyright: ignore[reportPrivateUsage]
         if self.timeout:
             ref = weakref.ref(self)
 
