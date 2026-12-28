@@ -434,6 +434,16 @@ minute:
 
     $ pyjo-prove -l -r -j 0 --timeout 60 t
 
+Every ``.py`` file of the directory is a test script. ``--ignore`` leaves out a
+file or a directory that is none, as the modules that the scripts share, and
+``--ignore-glob`` the ones of a pattern, as the options of pytest with the same
+names do:
+
+.. code-block:: console
+
+    $ pyjo-prove -l -r --ignore t/lib t
+    $ pyjo-prove -l -r --ignore-glob '*_helper.py' t
+
 A script that fails for a reason outside of the change at hand, as a remote
 host that is down, is skipped for a while without being removed or changed:
 ``--skip-file`` skips the script of a path, ``--skip-pattern`` the scripts

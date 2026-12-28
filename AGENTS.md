@@ -253,8 +253,8 @@ inspired by Perl's `prove`, runs them, on the reactor of asyncio and, with
 `PYJO_REACTOR`, on `Pyjo.Reactor.Poll`, as CI does on every Python:
 
 ```sh
-PYTHONDEVMODE=1 mise exec -- python -m Pyjo.Prove -l -j 4 --capture-stderr --stderr-lines 1000 -r t
-PYJO_REACTOR=Pyjo.Reactor.Poll PYTHONDEVMODE=1 mise exec -- python -m Pyjo.Prove -l -j 4 --capture-stderr --stderr-lines 1000 -r t
+PYTHONDEVMODE=1 mise exec -- python -m Pyjo.Prove -l -j 4 --capture-stderr --stderr-lines 1000 -r t --ignore t/lib
+PYJO_REACTOR=Pyjo.Reactor.Poll PYTHONDEVMODE=1 mise exec -- python -m Pyjo.Prove -l -j 4 --capture-stderr --stderr-lines 1000 -r t --ignore t/lib
 ```
 
 A change of the code comes with a test of it, which leaves nothing open, as a

@@ -10,7 +10,7 @@ with `Pyjo.Test`, which is inspired by Perl's `Test::More`. They run with
 `Pyjo.Prove`, a TAP harness inspired by Perl's `prove`:
 
 ```sh
-mise exec -- python -m Pyjo.Prove -l -j 4 -r t
+mise exec -- python -m Pyjo.Prove -l -j 4 -r t --ignore t/lib
 ```
 
 A single file runs on its own as well:
@@ -99,8 +99,10 @@ port 0 instead, which `ports()` gives.
 - `t/servers/` runs Pyjoyment on real ASGI, WSGI, CGI and FastCGI servers and
   with the frameworks and the libraries of others, which are in the dependency
   group `servers`; without it, the tests are skipped.
-- `t/lib/` holds helpers shared by the tests. Run on their own, they skip with
-  `plan(skip_all=...)`, so `-r t` reports them as skipped instead of failing.
+- `t/lib/` holds helpers shared by the tests, which `--ignore t/lib` leaves out
+  of a run, as `addopts` of `pyproject.toml` does for pytest. Run on their own,
+  they skip with `plan(skip_all=...)`, so `-r t` without the option, or Perl's
+  `prove`, reports them as skipped instead of failing.
 - `tt/` holds the Python files that the tests use as data, as the templates
   of files of `Pyjoyment.Plugin.PyRenderer`, the modules of `tt/lib` and the
   applications of `tt/external`, which `Pyjoyment.Plugin.Mount` mounts,
@@ -165,7 +167,7 @@ reactor runs in the loop of the ASGI server, or a coroutine that awaits
 `asyncio.sleep`, is skipped on another reactor:
 
 ```sh
-PYJO_REACTOR=Pyjo.Reactor.Poll mise exec -- python -m Pyjo.Prove -l -j 4 --capture-stderr --stderr-lines 1000 -r t
+PYJO_REACTOR=Pyjo.Reactor.Poll mise exec -- python -m Pyjo.Prove -l -j 4 --capture-stderr --stderr-lines 1000 -r t --ignore t/lib
 ```
 
 CI runs them on Windows too, on the Python of `mise.toml` and on 3.12, whose
@@ -266,7 +268,7 @@ them. Locally, uv installs the free-threaded build next to the one of
 `mise.toml`, as mise has it only as a flavor of all its versions of Python:
 
 ```sh
-PYTHONDEVMODE=1 mise exec -- uv run --no-project --python 3.15t python -m Pyjo.Prove -l -j 4 -r t
+PYTHONDEVMODE=1 mise exec -- uv run --no-project --python 3.15t python -m Pyjo.Prove -l -j 4 -r t --ignore t/lib
 ```
 
 A test script with the syntax of a newer Python, as the t-strings of Python
