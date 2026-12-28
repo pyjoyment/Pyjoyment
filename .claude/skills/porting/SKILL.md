@@ -1,6 +1,6 @@
 ---
 name: porting
-description: Port a module of Mojolicious to Pyjoyment, or follow a newer release of Mojolicious, in the framework itself, with the procedure of the tests first, the docstrings of the POD, the markers of what differs from Mojolicious, and the translations of Perl into Python. Use when changing a ported module of Pyjo or Pyjoyment or its ported tests.
+description: Port a module of Mojolicious, or a change of one, to Pyjoyment, in the framework itself, with the procedure of the tests first, the docstrings of the POD, the markers of what differs from Mojolicious, and the translations of Perl into Python. Use when changing a ported module of Pyjo or Pyjoyment or its ported tests. The work around a newer release of Mojolicious is the skill upstream-sync.
 ---
 
 # Porting from Mojolicious
@@ -8,14 +8,13 @@ description: Port a module of Mojolicious to Pyjoyment, or follow a newer releas
 The target is **Mojolicious 9**. A module is ported from a release of it, the
 newest one when the port starts, and its documentation names that release
 ("Ported from ... of Mojolicious 9.49"); the first ports are from 9.49. The
-changes of newer releases are followed in the issue that tracks upstream, and a
-change is ported to the modules it touches, whose documentation then names the
-newer release. `MOJOLICIOUS_VERSION` of `.versions.env` is the release that the
-port is synchronized with: Renovate opens a pull request for a new release, on
-whose branch, or in a pull request of its own, its changes are ported, and the
-new version is merged with them. A fix that cannot wait for a release, as a security one, is
-ported before it, and the module names the release that will have it. An edit
-of a module that ports nothing from upstream leaves its release as it is.
+changes of newer releases are ported to the modules they touch, whose
+documentation then names the newer release, as the skill
+[upstream-sync](../upstream-sync/SKILL.md) says: `MOJOLICIOUS_VERSION` of
+`.versions.env` is the release that the port is synchronized with. A fix that
+cannot wait for a release, as a security one, is ported before it, and the
+module names the release that will have it. An edit of a module that ports
+nothing from upstream leaves its release as it is.
 
 Some modules have no counterpart in Mojolicious: `Pyjo.Test` (inspired by
 Perl's `Test::More`), `Pyjo.Prove` (inspired by Perl's `prove`),

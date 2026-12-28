@@ -284,7 +284,10 @@ around it:
 
 The procedure, the markers and the translations of Perl into Python, which a
 port and any change of ported code follow, are the skill `porting`, in
-`.claude/skills/porting/SKILL.md` and `translations.md` next to it.
+`.claude/skills/porting/SKILL.md` and `translations.md` next to it. The
+synchronization with a newer release of Mojolicious, from its tag to the bump
+of `MOJOLICIOUS_VERSION`, is the skill `upstream-sync`, in
+`.claude/skills/upstream-sync/SKILL.md`.
 
 ## Standard Input and Output
 
@@ -607,11 +610,11 @@ a `SKILL.md` as Markdown, and turns its YAML into a heading.
 
 The skills of whoever changes Pyjoyment itself are skills of the project, in
 `.claude/skills`, which Claude Code loads by their descriptions, and other
-agents read as the files that this file names: `porting`, `framework-tests`,
-`framework-docs`, `stdio-protocols` and `distributions`. Each holds what a
-change of its subject needs, so that this file keeps the principles and what
-every change needs. A skill of the project has the same front matter as one
-of the plugin, which `t/docs/skills.py` checks too.
+agents read as the files that this file names: `porting`, `upstream-sync`,
+`framework-tests`, `framework-docs`, `stdio-protocols` and `distributions`.
+Each holds what a change of its subject needs, so that this file keeps the
+principles and what every change needs. A skill of the project has the same
+front matter as one of the plugin, which `t/docs/skills.py` checks too.
 
 ## Releases
 

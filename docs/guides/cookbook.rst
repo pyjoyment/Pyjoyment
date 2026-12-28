@@ -3671,4 +3671,4 @@ documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Cookbook
 <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Guides/Cookbook.pod>`_
-of Mojolicious 9.56.
+of Mojolicious 9.57.
