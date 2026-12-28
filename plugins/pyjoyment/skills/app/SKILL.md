@@ -221,9 +221,6 @@ python myapp.py inflate                       # a script of Lite: its templates 
   renders the text itself, without the template.
 - The helpers are registered in `startup`, not in a controller, and a value
   shared by the requests, as a model or a pool of connections, is made there.
-- An `async def` action with a template of its own, as `foo/bar.html.ep` of
-  `foo#bar`, calls `self.render_later()` before its first `await`: the template
-  is rendered by itself there otherwise, without the values of the action.
 - A model that blocks, as a database driver without asyncio, blocks every
   connection of the process: a library of asyncio awaited in `async def`
   actions, or the workers of `prefork`.

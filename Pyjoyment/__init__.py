@@ -1136,13 +1136,14 @@ def _action(next: Any, c: Pyjoyment.Controller.object, action: Callable[..., Any
         hint = 'an action gets the controller only, which has the values of the placeholders in c.param(...)'
         Pyjo.Util._call_hint(e, hint)  # pyright: ignore[reportPrivateUsage]
         raise
-    # Not in Mojolicious: the response that an endpoint returns, as a view of another framework does, which the
-    # automatic rendering reports when it renders nothing
-    if last and issubclass(type(val), (str, bytes, dict, list, tuple)):
-        c.stash()['pyjo.returned'] = type(val).__name__
-    # Not in Mojolicious: an action that is a coroutine function runs as a promise, which async sub of Mojo returns
+    if last:
+        Pyjoyment.Routes._returned(c, val)  # pyright: ignore[reportPrivateUsage]
+    # Not in Mojolicious: an action that is a coroutine function runs as a promise, which async sub of Mojo returns, and
+    # which the router takes from the stash, as a hook can return another value, and waits for
     if inspect.iscoroutine(val):
         val = Pyjo.Promise.new(val)
+        if last:
+            stash['pyjo.action'] = val
         _cancel_on_close(c, val)
         stash.setdefault('pyjo.actions', []).append(weakref.ref(val))
     if isinstance(val, Pyjo.Promise.object):
