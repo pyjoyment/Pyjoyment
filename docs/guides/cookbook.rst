@@ -2399,12 +2399,15 @@ of its own.
 
 :meth:`~Pyjo.IOLoop.ChildProcess.Pyjo_IOLoop_ChildProcess.run_p` gives its exit
 code, its output and its error at once, as a promise, which a coroutine awaits.
+With ``check=True``, as of :func:`subprocess.run`, a program that fails raises a
+:class:`Pyjo.IOLoop.ChildProcess.Error`, with its exit code and its error,
+instead of giving an output that is not complete.
 
 .. code-block:: python
 
     @get('/system')
     async def system(c):
-        code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['uname', '-s'])
+        code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['uname', '-s'], check=True)
         c.render(text=out.strip().decode())
 
 Exceptions in non-blocking operations

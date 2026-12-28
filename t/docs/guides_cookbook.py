@@ -698,7 +698,7 @@ with subtest('Timers and subprocesses'):
         app.log.level = 'fatal'
 
         async def system(c):
-            code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['uname', '-s'])
+            code, out, err = await Pyjo.IOLoop.ChildProcess.new().run_p(['uname', '-s'], check=True)
             c.render(text=out.strip().decode())
 
         app.routes.get('/system').to(cb=system)

@@ -34,7 +34,7 @@ script and an action of a server share:
   the :mod:`Pyjo.Exception` of an error of the connection;
 * a :class:`Command` gives the exit code, the output and the error of the
   program, or raises the :mod:`Pyjo.Exception` of a program that cannot be
-  run;
+  run, and with ``check=True`` of one that fails;
 * a :class:`Sleep` waits for a number of seconds;
 * :class:`Steps` of another coroutine give what it returns.
 
@@ -84,10 +84,14 @@ class Command(Pyjo.Base.object):
     """
     A program to run, with its arguments, what it gets on its standard input,
     its environment, the one of the process by default, and the number of
-    seconds that it may run, without a limit by default. ::
+    seconds that it may run, without a limit by default. With ``check``, as
+    the one of :func:`subprocess.run`, a program that a signal terminates, or
+    whose exit code is not ``0``, raises a
+    :class:`Pyjo.IOLoop.ChildProcess.Error`. ::
 
         code, out, err = await Command.new(['hostname'])
         code, out, err = await Command.new(['/opt/bin/token'], env={**os.environ, 'AUDIENCE': audience}, timeout=30)
+        code, out, err = await Command.new(['git', 'log', '-1'], check=True)
     """
 
     def __init__(
@@ -97,11 +101,13 @@ class Command(Pyjo.Base.object):
         *,
         env: Mapping[str, str] | None = None,
         timeout: float | None = None,
+        check: bool = False,
     ) -> None:
         self.args = list(args)
         self.input = input
         self.env = dict(env) if env is not None else None
         self.timeout = timeout
+        self.check = check
 
     def __await__(self) -> Generator[Self, Any, tuple[int | None, bytes, bytes]]:
         """::
@@ -110,7 +116,8 @@ class Command(Pyjo.Base.object):
 
         Run the program and give its exit code, ``None`` for a signal, its
         standard output and its standard error, or an exception of a program
-        that runs longer than its timeout, which is killed.
+        that runs longer than its timeout, which is killed, or, with
+        ``check``, of one that fails.
         """
         return (yield self)
 
@@ -345,6 +352,15 @@ def _timeout(op: Command) -> Pyjo.Exception.object:
     return Pyjo.Exception.new(f'Cannot run {op.args[0]}: no exit in {op.timeout:g} seconds')
 
 
+# What a program that has ended gives, or the exception of check
+def _result(
+    op: Command, code: int | None, signal: int | None, out: bytes, err: bytes
+) -> tuple[int | None, bytes, bytes]:
+    if op.check and code != 0:
+        raise Pyjo.IOLoop.ChildProcess._failure(op.args[0], code, signal, out, err)  # pyright: ignore[reportPrivateUsage]
+    return code, out, err
+
+
 # What a coroutine awaits that is not an operation, as a Pyjo.Promise or a future of asyncio, which only an event loop
 # knows: the coroutine is closed and the error raised, not thrown into it, where catching the errors of a connection
 # would hide it
@@ -369,8 +385,8 @@ def _blocking(op: Operation, ua: Pyjo.UserAgent.object) -> Any:
         except OSError as e:
             raise _error(op, e) from e
         # A signal is a negative code of subprocess, and None of run_p of Pyjo.IOLoop.ChildProcess
-        code = done.returncode if done.returncode >= 0 else None
-        return code, done.stdout, done.stderr
+        code, signal = (done.returncode, None) if done.returncode >= 0 else (None, -done.returncode)
+        return _result(op, code, signal, done.stdout, done.stderr)
     tx: Pyjo.Transaction.HTTP.object = (op.ua or ua).start(op.tx)
     if (err := tx.error) and not err.get('code'):
         raise _error(op, err['message'])
@@ -402,7 +418,7 @@ def _nonblocking_p(op: Operation, ua: Pyjo.UserAgent.object) -> Pyjo.Promise.obj
                 raise _timeout(op)
             for id in timer:
                 child.reactor.remove(id)
-            return code, bytes(out), bytes(err)
+            return _result(op, code, child.signal_code, bytes(out), bytes(err))
 
         return promise.then(result)
     return (op.ua or ua).start_p(op.tx)
