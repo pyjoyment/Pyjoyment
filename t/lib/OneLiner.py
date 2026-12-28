@@ -82,7 +82,9 @@ def run(command, cwd, producers):
         stdin = producers[producer].encode()
     args = shlex.split(command)
     env = {k: v for k, v in os.environ.items() if k not in ('PYJO_LOG_LEVEL', 'PYJO_MODE')}
-    env |= {'PYTHONPATH': ROOT, 'PYJO_PROXY': '0'}
+    # What the terminal shows is compared as a whole, where the debug mode of asyncio, as of PYTHONDEVMODE, would log a
+    # callback that is slow on a busy computer
+    env |= {'PYTHONPATH': ROOT, 'PYJO_PROXY': '0', 'PYJO_ASYNCIO_SLOW_CALLBACK': '60'}
     while '=' in args[0]:
         name, value = args.pop(0).split('=', 1)
         env[name] = value
