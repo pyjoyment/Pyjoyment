@@ -108,9 +108,9 @@ class Command(Pyjo.Base.object):
 
             code, out, err = await command
 
-        Run the program and give its exit code, its standard output and its
-        standard error, or an exception of a program that runs longer than
-        its timeout, which is killed.
+        Run the program and give its exit code, ``None`` for a signal, its
+        standard output and its standard error, or an exception of a program
+        that runs longer than its timeout, which is killed.
         """
         return (yield self)
 
@@ -368,7 +368,9 @@ def _blocking(op: Operation, ua: Pyjo.UserAgent.object) -> Any:
             raise _timeout(op) from e
         except OSError as e:
             raise _error(op, e) from e
-        return done.returncode, done.stdout, done.stderr
+        # A signal is a negative code of subprocess, and None of run_p of Pyjo.IOLoop.ChildProcess
+        code = done.returncode if done.returncode >= 0 else None
+        return code, done.stdout, done.stderr
     tx: Pyjo.Transaction.HTTP.object = (op.ua or ua).start(op.tx)
     if (err := tx.error) and not err.get('code'):
         raise _error(op, err['message'])

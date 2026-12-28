@@ -176,6 +176,15 @@ with subtest('Commands'):
         result = wait(Steps(Command.new(['/nonexistent/program']).__await__()).run_p(ua))
         like_ok(str(result['error']), re.compile(r'^Cannot run /nonexistent/program: '), 'cannot run, non-blocking')
 
+with subtest('Command that a signal terminates'):
+    if sys.platform == 'win32':
+        skip('Windows has no signals of POSIX', 2)
+    else:
+        killed = [sys.executable, '-c', 'import os, signal; os.kill(os.getpid(), signal.SIGTERM)']
+        is_deeply_ok(Steps(Command.new(killed).__await__()).run(ua), (None, b'', b''), 'no exit code, blocking')
+        result = wait(Steps(Command.new(killed).__await__()).run_p(ua))
+        is_deeply_ok(result['value'], (None, b'', b''), 'no exit code, non-blocking')
+
 with subtest('Environment and timeout of commands'):
     env = {**os.environ, 'PYJO_STEPS_TEST': 'environment'}
     printenv = Command.new([sys.executable, '-c', 'import os; print(os.environ["PYJO_STEPS_TEST"])'], env=env)
