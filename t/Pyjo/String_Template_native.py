@@ -26,6 +26,9 @@ with subtest('Constructor'):
     is_ok(template, '<p>&lt;script&gt;</p>', 'rendered')
     is_ok(t(t''), '', 'empty')
 
+# Python before 3.14.8 drops the whitespace at the end of an expression, https://github.com/python/cpython/issues/154719
+keeps_whitespace = t'{name = }'.interpolations[0].expression == 'name '
+
 with subtest('Same as the emulation'):
     for native, emulated in [
         (t'<p>{name}</p>', t('<p>{name}</p>')),
@@ -39,11 +42,14 @@ with subtest('Same as the emulation'):
         native = t(native)
         description = repr(emulated)
         is_ok(native.strings, emulated.strings, f'strings of {description}')
-        is_deeply_ok(
-            [(i.value, i.expression, i.conversion, i.format_spec) for i in native.interpolations],
-            [(i.value, i.expression, i.conversion, i.format_spec) for i in emulated.interpolations],
-            f'interpolations of {description}',
-        )
+        if not keeps_whitespace and any(i.expression != i.expression.rstrip() for i in emulated.interpolations):
+            skip('Python before 3.14.8 drops the whitespace at the end of an expression')
+        else:
+            is_deeply_ok(
+                [(i.value, i.expression, i.conversion, i.format_spec) for i in native.interpolations],
+                [(i.value, i.expression, i.conversion, i.format_spec) for i in emulated.interpolations],
+                f'interpolations of {description}',
+            )
         is_ok(native, emulated, f'rendered {description}')
 
 with subtest('Expressions'):
