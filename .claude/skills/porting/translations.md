@@ -150,7 +150,8 @@ copy:
   modules it uses when it is called, as every `import Pyjo.X` runs
   `Pyjo/__init__.py`. Its `u`, PUT, is `w`, as `u` is for characters, as in
   `Pyjo.String.Unicode`. `y`, which ojo does not have, loads and dumps YAML
-  with `Pyjo.YAML`, as `j` does JSON, and `s` reads and writes the standard
+  with `Pyjo.YAML`, as `j` does JSON, which raises an exception for JSON that
+  is not valid, unlike the one of ojo and `Pyjo.JSON.j`, and `s` reads and writes the standard
   input and output as bytes, as `perl -n` and `<STDIN>` give the input. `z`,
   which ojo does not have either, is the builder of `Pyjo.JSON.Schema`, as `z`
   of zod: an object that imports the module when a method of the builder is

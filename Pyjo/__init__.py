@@ -266,20 +266,28 @@ def i[T](iterable: Iterable[T] | AsyncIterable[T] = ()) -> 'Pyjo.Iterator.object
     return Pyjo.Iterator.new(iterable)
 
 
-def j(value: Any) -> Any:
+# Unlike Mojolicious: JSON that is not valid raises an exception, as YAML of y does, where j of ojo is the one of
+# Mojo::JSON, which gives undef, as python -m Pyjo prints nothing for None, not even the warning of say of Perl, and an
+# empty output reads as a value that is not there
+def j(value: list[Any] | tuple[Any, ...] | dict[Any, Any] | bytes | bytearray | str) -> Any:
     """::
 
         data = j([1, 2, 3])
         data = j({'foo': 'bar'})
         value = j(data)
 
-    Encode Python data structure or decode JSON with :func:`Pyjo.JSON.j`. ::
+    Encode Python data structure with :func:`Pyjo.JSON.encode_json` or decode
+    JSON with :func:`Pyjo.JSON.decode_json`, which raises a
+    :exc:`ValueError` if decoding fails, where :func:`Pyjo.JSON.j` returns
+    ``None``. ::
 
         $ python -m Pyjo 'f("hello.json").spew(j({"hello": "world!"}))'
     """
     import Pyjo.JSON
 
-    return Pyjo.JSON.j(value)
+    if isinstance(value, (list, tuple, dict)):
+        return Pyjo.JSON.encode_json(value)
+    return Pyjo.JSON.decode_json(value)
 
 
 def l(*args: Any) -> 'Pyjo.URL.object':  # noqa: E743

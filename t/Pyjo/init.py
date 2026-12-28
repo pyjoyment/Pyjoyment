@@ -54,6 +54,14 @@ with subtest('JSON'):
     is_ok(j({'foo': 'bar'}), b'{"foo":"bar"}', 'right result')
     is_deeply_ok(j(b'{"foo":"bar"}'), {'foo': 'bar'}, 'right structure')
 
+# Unlike Mojolicious: j raises an exception for JSON that is not valid, where the one of ojo gives undef
+with subtest('JSON that is not valid'):
+    is_ok(j('null'), None, 'null')
+    is_ok(j((1, 2)), b'[1,2]', 'tuple')
+    throws_ok(lambda: j('{bad'), re.compile(r'^Malformed JSON: .*line 1 column 2'), 'syntax error')
+    throws_ok(lambda: j(b''), re.compile(r'^Malformed JSON: '), 'no input')
+    throws_ok(lambda: j(b'["\xff"]'), ValueError, 'bytes that are not UTF-8')
+
 # Not in Mojolicious: y, as j is for JSON
 with subtest('YAML'):
     is_ok(y([1, 2]), '- 1\n- 2\n', 'right result')
@@ -128,6 +136,10 @@ with subtest('python -m Pyjo'):
     is_ok(result.returncode, 0, 'right exit status')
     is_ok(one_liner('None').stdout, '', 'nothing printed for None')
     is_ok(one_liner('j({"a": 1})').stdout, '{"a":1}\n', 'bytes printed as they are')
+    result = one_liner('j(sys.argv[1])', '{bad')
+    is_ok(result.stdout, '', 'nothing printed for JSON that is not valid')
+    like_ok(result.stderr, r'ValueError: Malformed JSON: ', 'right error')
+    is_ok(result.returncode, 1, 'right exit status')
     is_ok(one_liner('bytearray(b"\\xff")').stdout, '\xff\n', 'bytes that are not UTF-8')
     is_ok(one_liner('print(c(1, 2, 3).join("-"))').stdout, '1-2-3\n', 'statement')
     is_ok(one_liner('z.object(a=z.int()).validate({"a": 1}).is_valid').stdout, 'True\n', 'builder of JSON Schema')
