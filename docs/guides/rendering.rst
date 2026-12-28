@@ -227,6 +227,22 @@ You can also disable automatic rendering with the method
 be very useful to delay rendering when a non-blocking operation has to be
 performed first.
 
+.. Not in Mojolicious: the end of an action that is a coroutine function
+
+An action that is a coroutine function does not need it, because automatic
+rendering waits for its end, and the template gets the values that the action
+has waited for.
+
+.. code-block:: python
+
+    # Renders the template of the route once the values are there
+    async def news(self):
+        tx = await self.ua().get_p('https://example.com/news.json')
+        self.stash(items=tx.result.json())
+
+To send the response before the end of such an action, call ``render`` before
+its next ``await``.
+
 Rendering templates
 ~~~~~~~~~~~~~~~~~~~
 

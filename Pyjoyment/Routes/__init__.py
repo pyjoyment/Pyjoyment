@@ -245,6 +245,12 @@ class Pyjoyment_Routes(Pyjoyment_Routes_Route):
         if not last and isinstance(proceed, Pyjo.Promise.object):
             return _wait(self, c, proceed)
 
+        # Unlike Mojolicious: the automatic rendering after an action that is a coroutine function waits for its end,
+        # where Mojo renders the template of the route at the first await, without the values that the action waits for.
+        # A function that returns a promise is not waited for, as in Mojo, where render_later delays the rendering
+        if last and (action := stash.pop('pyjo.action', None)) is not None:
+            return _wait_action(c, action)
+
         if last or proceed:
             self.proceed(c)
 
@@ -449,6 +455,26 @@ def _wait(routes: Pyjoyment_Routes, c: 'Pyjoyment.Controller.object', promise: P
         c.helpers.reply.exception(err)
 
     promise.then(resume, lambda *reason: None).catch(failed)
+
+
+# The rejection of the promise renders the exception page already, or is the cancellation of an action without a client
+def _wait_action(c: 'Pyjoyment.Controller.object', promise: Pyjo.Promise.object) -> None:
+    def resume(*values: Any) -> None:
+        if values:
+            _returned(c, values[0])
+        _render(c)
+
+    def failed(err: Any) -> None:
+        c.helpers.reply.exception(err)
+
+    promise.then(resume, lambda *reason: None).catch(failed)
+
+
+# Not in Mojolicious: the response that an endpoint returns, as a view of another framework does, which the automatic
+# rendering reports when it renders nothing
+def _returned(c: 'Pyjoyment.Controller.object', val: Any) -> None:
+    if issubclass(type(val), (str, bytes, dict, list, tuple)):
+        c.stash()['pyjo.returned'] = type(val).__name__
 
 
 def _render(c: 'Pyjoyment.Controller.object') -> None:

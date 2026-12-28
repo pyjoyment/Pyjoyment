@@ -260,20 +260,19 @@ app.start()
   await `get_p` instead.
 - A promise without `await`, `tx = c.ua().get_p(url)` and then `tx.result`,
   fails with `a promise gives its value to await or to a callback of then`.
-- An action that has rendered nothing at its first `await` gets the template of
-  its route rendered by itself, when there is one: `news.html.ep` for
-  `get('/news')`, or `foo/bar.html.ep` for `foo#bar` of a full application. The
-  client gets it at once, without the values that the action waits for, or a
-  `500` of `name 'items' is not defined`, and the `c.render` after the `await`
-  fails with `A response has already been rendered` in the log only. Call
-  `c.render_later()` before the first `await` of such an action:
+- An `async def` action that ends without a response gets the template of its
+  route rendered, `news.html.ep` for `get('/news')`, or `foo/bar.html.ep` for
+  `foo#bar` of a full application, with the values that it has put into the
+  stash. Before Pyjoyment 0.8.0 the template was rendered at the first `await`,
+  without these values, unless `c.render_later()` came before it. A function
+  that is not `async def` is not waited for: one that renders in a callback, and
+  has a template, calls `c.render_later()`.
 
   ```python
   @get('/news')
   async def news(c):
-      c.render_later()
       tx = await c.ua().get_p('/api/news')
-      c.render(items=tx.result.json())
+      c.stash(items=tx.result.json())
   ```
 - `await Steps(...)` in an action gives its steps to the event loop, which
   does not know them, `Task got bad yield: <Pyjo.Steps.Request ...>`: await

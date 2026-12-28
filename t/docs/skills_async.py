@@ -69,17 +69,15 @@ with subtest('Callbacks and timers'):
     ok(t.tx.res.json('/ticks') >= 1, 'response of the callback')
 
 # The code of the mistakes is indented, as it is in a list, and is a part of an application
-with subtest('Template rendered at the first await'):
+with subtest('Template after the end of an action'):
     code = re.findall(r'^  ```python\n(.*?)^  ```$', Skills.read('async'), re.M | re.S)
     is_ok(len(code), 1, 'one action')
-    action = textwrap.dedent(code[0])
-    like_ok(action, r'\n    c\.render_later\(\)\n', 'with render_later')
     script = """\
 \"\"\"
 __DATA__
 
 @@ news.html.ep
-News: <%= stash('items') %>
+News: <%= items %>
 \"\"\"
 
 import Pyjo.Promise
@@ -97,16 +95,9 @@ async def api(c):
 
 app.start()
 """
-
-    def load_news(name, action):
-        t = Pyjo.Test.Pyjo.new(tmp.child(name).spew(script.replace('{action}', action)))
-        t.app.log.level = 'fatal'
-        t.app.ua.server.app = t.app
-        return t
-
-    t = load_news('later.py', action)
+    t = Pyjo.Test.Pyjo.new(tmp.child('news.py').spew(script.replace('{action}', textwrap.dedent(code[0]))))
+    t.app.log.level = 'fatal'
+    t.app.ua.server.app = t.app
     t.get_ok('/news').status_is(200).content_is('News: fresh\n')
-    t = load_news('trap.py', action.replace('    c.render_later()\n', ''))
-    t.get_ok('/news').status_is(200).content_is('News: \n')
 
 done_testing()
