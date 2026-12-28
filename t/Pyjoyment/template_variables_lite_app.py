@@ -25,9 +25,11 @@ part of <%= name %>
 """
 
 import Pyjo.Cache
+import Pyjo.Template
 import Pyjo.Test.Pyjo
 
 from Pyjo.Test import *
+from Pyjo.Util import md5_sum
 from Pyjoyment.Lite import *
 
 
@@ -86,5 +88,15 @@ with subtest('Helper and a value of its name'):
     t.get_ok('/helper').status_is(200).content_is('helper\n')
     t.get_ok('/helper?greeting=value').status_is(200).content_is('value\n')
     t.get_ok('/helper').status_is(200).content_is('helper\n')
+
+# As the first renders of a template in the threads of Pyjo.Server.Prethread
+with subtest('Template that another thread is parsing'):
+    template = '<%= greeting() %>!'
+    other = Pyjo.Template.new(vars=True)
+    app.renderer.cache.set(md5_sum(template.encode()), other)
+    c = app.build_controller()
+    is_ok(c.render_to_string(inline=template), 'helper!\n', 'right content')
+    ok(other.compiled is None, 'template of the other thread is not used')
+    ok(app.renderer.cache.get(md5_sum(template.encode())).compiled, 'compiled template is cached')
 
 done_testing()

@@ -138,14 +138,16 @@ class Pyjoyment_Plugin_EPRenderer(Pyjoyment.Plugin.EPLRenderer.object):
                 return
             key = md5_sum(encode('UTF-8', name))
 
+            # Unlike Mojolicious: a template that is not compiled yet is not taken from the cache, as another thread of
+            # Pyjo.Server.Prethread may be parsing it
             cache = renderer.cache
-            if (mt := cache.get(key)) is None:
+            if (mt := cache.get(key)) is None or cast(Pyjo.Template.object, mt).compiled is None:
                 cache.set(key, mt := Pyjo.Template.new(**ep))
 
             # Export helpers only once
             if not self._helpers:
-                self._helpers = True
                 _helpers(module, renderer.helpers, names)
+                self._helpers = True
 
             # Make current controller available and render with "epl" handler
             saved = module.__dict__.get('_C', _MISSING)
