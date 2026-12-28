@@ -1222,6 +1222,14 @@ data has actually been written.
 
     Hello World!
 
+With ``async`` and ``await`` you can also use
+:meth:`~Pyjoyment.Controller.Pyjoyment_Controller.write_p` instead of a drain
+callback.
+
+.. literalinclude:: rendering/streaming_async.py
+    :language: python
+    :caption: streaming_async.py
+
 Instead of providing a ``Content-Length`` header you can also call
 :meth:`~Pyjoyment.Controller.Pyjoyment_Controller.finish` and close the
 connection manually once you are done.
@@ -1420,5 +1428,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Rendering
-<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Guides/Rendering.pod>`_
+<https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Guides/Rendering.pod>`_
 of Mojolicious 9.56.

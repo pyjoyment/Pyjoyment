@@ -2321,6 +2321,13 @@ requests that might be processed concurrently.
     :language: python
     :caption: myapp.py
 
+With ``async`` and ``await`` you can use
+:meth:`Pyjo.Promise.Pyjo_Promise.timer` instead.
+
+.. literalinclude:: cookbook/delayed_async.py
+    :language: python
+    :caption: myapp.py
+
 Recurring timers created with :meth:`Pyjo.IOLoop.Pyjo_IOLoop.recurring` are
 slightly more powerful, but need to be stopped manually, or they would just
 keep getting emitted.
@@ -2354,6 +2361,13 @@ The callback passed to :meth:`Pyjo.IOLoop.Subprocess.Pyjo_IOLoop_Subprocess.run_
 will be executed in a child process, without blocking the event loop of the
 parent process. The results of the callback will then be shared between both
 processes, and the promise fulfilled or rejected in the parent process.
+
+.. literalinclude:: cookbook/blocking_async.py
+    :language: python
+    :caption: myapp.py
+
+With ``async`` and ``await`` there is no need to handle exceptions yourself,
+since that happens automatically for all promises returned by actions.
 
 Child processes
 ~~~~~~~~~~~~~~~
@@ -2433,6 +2447,30 @@ events such as ``message`` of :mod:`Pyjo.Transaction.WebSocket` with
 The event ``finish`` of :mod:`Pyjo.Transaction.WebSocket` will be emitted
 right after the WebSocket connection has been closed.
 
+.. literalinclude:: cookbook/echo_async.py
+    :language: python
+    :caption: myapp.py
+
+With ``async`` and ``await`` you can also use
+:meth:`Pyjoyment.Controller.Pyjoyment_Controller.accept` and
+:meth:`Pyjo.Transaction.WebSocket.Pyjo_Transaction_WebSocket.receive_p`
+to process messages one at a time in a loop, which ends once the WebSocket
+connection has been closed. The next message is only read from the connection
+once the one before it has been received, so that a client that sends faster
+than the action processes has to wait. The WebSocket is an asynchronous
+iterator of its messages too.
+
+.. code-block:: python
+
+    @websocket('/echo')
+    async def echo(c):
+        async for msg in c.accept():
+            await c.tx.send_p(f'echo: {msg}')
+
+The code after the loop runs once the connection has been closed, as to remove
+the client from a list. An exception of the action closes the connection with
+the status ``1011``.
+
 .. code-block:: python
 
     c.tx.with_compression()
@@ -2449,6 +2487,14 @@ up to 300KiB per connection.
 You can also use
 :meth:`Pyjo.Transaction.WebSocket.Pyjo_Transaction_WebSocket.with_protocols`
 to negotiate a subprotocol.
+
+.. code-block:: python
+
+    ws = c.accept(compression=True, protocols=['v2.proto', 'v1.proto'])
+
+Both are also available as options for
+:meth:`Pyjoyment.Controller.Pyjoyment_Controller.accept`, and so is ``json=True``,
+which encodes and decodes all messages as JSON.
 
 Server-Sent Events web service
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2467,6 +2513,14 @@ protocol for transport.
 The event ``message`` of :mod:`Pyjo.Log` will be emitted for every new log
 message and the event ``finish`` of :mod:`Pyjo.Transaction` right after the
 transaction has been finished.
+
+.. literalinclude:: cookbook/ticker.py
+    :language: python
+    :caption: myapp.py
+
+With ``async`` and ``await`` you can also use
+:meth:`Pyjoyment.Controller.Pyjoyment_Controller.write_sse_p` to send events in a
+loop, which is cancelled where it waits once the connection has been closed.
 
 Streaming multipart uploads
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3072,6 +3126,28 @@ WebSocket protocol.
     # Handle failed WebSocket handshakes and other exceptions
     echo.catch(lambda err: warn(f'WebSocket error: {err}')).wait()
 
+And with ``async`` and ``await`` there is no need for a followup promise,
+because you can just wait for the next message with
+:meth:`Pyjo.Transaction.WebSocket.Pyjo_Transaction_WebSocket.receive_p`.
+
+.. code-block:: python
+
+    import Pyjo.Promise
+    import Pyjo.UserAgent
+
+
+    # Send a message to echo service and wait for the response
+    @Pyjo.Promise.coroutine
+    async def echo_p(msg):
+        ua = Pyjo.UserAgent.new()
+        tx = await ua.websocket_p('wss://ws.postman-echo.com/raw')
+        await tx.send_p(msg)
+        print('WebSocket message:', await tx.receive_p())
+        tx.finish()
+
+
+    echo_p('Hi!').wait()
+
 UNIX domain sockets
 ~~~~~~~~~~~~~~~~~~~
 
@@ -3083,7 +3159,6 @@ encoded path (``/`` becomes ``%2F``) instead of a hostname.
 
 .. code-block:: python
 
-    import Pyjo.Promise
     import Pyjo.UserAgent
 
     from Pyjo.Util import warn
@@ -3100,17 +3175,12 @@ encoded path (``/`` becomes ``%2F``) instead of a hostname.
     # WebSocket connection via UNIX domain socket "/tmp/baz.sock"
     @ua.websocket_p('ws+unix://%2Ftmp%2Fbaz.sock/echo').then
     def echo(tx):
-        promise = Pyjo.Promise.new()
-        tx.on('finish', lambda tx, *args: promise.resolve())
-
-        @tx.on('message')
-        def message(tx, msg):
+        def message(msg):
             print(f'WebSocket message: {msg}')
             tx.finish()
 
         tx.send('Hi!')
-
-        return promise
+        return tx.receive_p().then(message)
 
 
     echo.catch(lambda err: warn(f'WebSocket error: {err}')).wait()
@@ -3600,5 +3670,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Cookbook
-<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Guides/Cookbook.pod>`_
+<https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Guides/Cookbook.pod>`_
 of Mojolicious 9.56.
