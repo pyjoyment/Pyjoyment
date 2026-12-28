@@ -1383,4 +1383,82 @@ with subtest('Variables with names of Python'):
     mt = Pyjo.Template.new(vars=True)
     is_ok(mt.render('<%= foo %>', {'foo': 1, 'class': 2, 3: 4}), '1\n', 'only the names of Python')
 
+# Not in Mojolicious: the variables are those of each call, not of the first one
+with subtest('Variables of each call'):
+    mt = Pyjo.Template.new(vars=True).parse('<%= one %>')
+    missing = "name 'one' is not defined at template line 1"
+    like_ok(str(mt.process({'two': 1})), missing, 'missing variable')
+    is_ok(mt.process({'one': 1}), '1\n', 'variable after a call without it')
+    is_ok(mt.process({'one': 2, 'two': 1}), '2\n', 'variable with another one')
+    like_ok(str(mt.process({'two': 1})), missing, 'missing variable after a call with it')
+    like_ok(str(mt.process({})), missing, 'no variables')
+    is_ok(mt.process({'one': None}), '\n', 'None is a value')
+    is_ok(mt.compiled({'one': 3}), '3\n', 'compiled code')
+
+with subtest('Variables of a branch'):
+    template = """% if user:
+Hello <%= name %>
+% else:
+Log in
+% end
+"""
+    anonymous, user = {'user': None}, {'user': 1, 'name': 'Sara'}
+    mt = Pyjo.Template.new(vars=True).parse(template)
+    is_ok(mt.process(anonymous), 'Log in\n', 'other branch first')
+    is_ok(mt.process(user), 'Hello Sara\n', 'variable of the branch')
+    is_ok(mt.process(anonymous), 'Log in\n', 'other branch again')
+    exception = mt.process({'a': 1, 'b': 2, 'user': 1})
+    like_ok(str(exception), "name 'name' is not defined at template line 2", 'right line with other variables')
+    is_ok(exception.frames[0].name, '_template', 'frame of the template')
+
+with subtest('Variables and names of the namespace'):
+    mt = Pyjo.Template.new(vars=True).parse('<%= len("abc") if callable(len) else len %>')
+    is_ok(mt.process({}), '3\n', 'builtin')
+    is_ok(mt.process({'len': 23}), '23\n', 'variable hides it')
+    is_ok(mt.process({}), '3\n', 'builtin again')
+
+with subtest('Variables in blocks and functions'):
+    mt = Pyjo.Template.new(vars=True).parse("""% block = begin
+<%= one %><%= [one for _ in range(2)] %>\\
+% end
+% def two():
+%   return f'{one}!'
+% end
+<%= block() %> <%= two() %>
+""")
+    is_ok(mt.process({'three': 1}).message, "name 'one' is not defined", 'missing variable')
+    is_ok(mt.process({'one': 1}), '111 1!\n', 'variable of the enclosing template')
+
+with subtest('Variables that are assigned'):
+    mt = Pyjo.Template.new(vars=True).parse('% one = one + 1\n<%= one %>')
+    is_ok(mt.process({'one': 1}), '2\n', 'new value')
+    is_ok(mt.process({'one': 1}), '2\n', 'new value again')
+
+with subtest('Variables and arguments'):
+    mt = Pyjo.Template.new(vars=True).parse('<%= len(args) %>')
+    is_ok(mt.process({}, 'x'), '2\n', 'dict without variables is an argument')
+    is_ok(mt.process({'one': 1}, 'x'), '1\n', 'dict with variables is not')
+    is_ok(mt.process({}, 'x'), '2\n', 'dict without variables again')
+    mt = Pyjo.Template.new(vars=True).parse('<%= args %> <%= one %>')
+    is_ok(mt.process({'args': 'x', 'one': 1}), 'x 1\n', 'variable with the name of the arguments')
+
+with subtest('Variables by a name that the template computes'):
+    mt = Pyjo.Template.new(vars=True).parse('<%= locals().get("one") %>')
+    is_ok(mt.process({'two': 1}), '\n', 'missing variable')
+    is_ok(mt.process({'one': 1}), '1\n', 'variable')
+
+with subtest('Variables with prepended and appended code'):
+    mt = Pyjo.Template.new(vars=True, prepend='one = 1\ntwo = 2', append='_O.append(str(three))')
+    mt.parse('<%= one %><%= two %>')
+    is_ok(mt.process({'three': 3}), '12\n3', 'values of the prepended code')
+    is_ok(mt.process({'one': 4, 'three': 3}), '42\n3', 'variable after the prepended code')
+    like_ok(str(mt.process({'one': 4})), "name 'three' is not defined", 'variable of the appended code')
+
+with subtest('Many sets of variables'):
+    mt = Pyjo.Template.new(vars=True)
+    names = [f'v{i}' for i in range(8)]
+    mt.parse(f'<%= sum([{", ".join(f"locals().get({name!r}, 0)" for name in names)}]) %>')
+    results = [mt.process({name: 1 for i, name in enumerate(names) if n >> i & 1}) for n in [*range(256), *range(256)]]
+    is_deeply_ok([str(r) for r in results], [f'{n.bit_count()}\n' for n in [*range(256), *range(256)]], 'right results')
+
 done_testing()
