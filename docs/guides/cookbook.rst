@@ -2618,6 +2618,22 @@ While methods like
 :attr:`Pyjo.Message.Response.Pyjo_Message_Response.is_error` serve as
 building blocks for more sophisticated REST clients.
 
+A script or a service that only wants a successful response asks for it with
+:meth:`Pyjo.Transaction.Pyjo_Transaction.raise_for_status`, which gives the
+response, or raises an exception that names the request for a connection error,
+a ``4xx`` or ``5xx`` response, and a redirect that has not been followed.
+
+.. code-block:: python
+
+    # "GET https://pyjoyment.readthedocs.io/missing: 404 Not Found"
+    print(ua.get('https://pyjoyment.readthedocs.io/missing').raise_for_status().text)
+
+    # Handle the exception, with the response in its transaction
+    try:
+        ua.get('https://pyjoyment.readthedocs.io/missing').raise_for_status()
+    except Pyjo.Transaction.Error as e:
+        print(e.message, e.tx.res.headers.content_type)
+
 Web scraping
 ~~~~~~~~~~~~
 

@@ -69,6 +69,11 @@ def raw(c):
     c.on('message', lambda c, msg: c.send(msg))
 
 
+@r.get('/missing')
+def missing(c):
+    c.render(text='Not here!', status=404)
+
+
 # A slow service, which never answers
 @r.post('/v1/slow')
 def slow(c):
@@ -812,6 +817,21 @@ with subtest('REST web services'):
         res = ua.get('google.com').result
         is_ok(res.code, 302, 'redirect')
         is_ok(res.headers.location, 'http://www.google.com/', 'location')
+
+        # "GET https://pyjoyment.readthedocs.io/missing: 404 Not Found"
+        throws_ok(
+            lambda: print(ua.get('https://pyjoyment.readthedocs.io/missing').raise_for_status().text),
+            re.compile(r'^GET \S+/missing: 404 Not Found'),
+            'exception',
+        )
+
+        # Handle the exception, with the response in its transaction
+        content_type = None
+        try:
+            ua.get('https://pyjoyment.readthedocs.io/missing').raise_for_status()
+        except Pyjo.Transaction.Error as e:
+            content_type = e.tx.res.headers.content_type
+        like_ok(content_type, r'^text/html', 'response of the exception')
 
 with subtest('Web scraping'):
     # Fetch website

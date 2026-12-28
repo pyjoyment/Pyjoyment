@@ -2,8 +2,10 @@ import Pyjo.DOM
 import Pyjo.Message.Request
 import Pyjo.Message.Response
 import Pyjo.Transaction.HTTP
+import Pyjo.UserAgent
 
 from Pyjo.Test import *
+from Pyjoyment.Lite import app, post
 
 import contextlib
 import io
@@ -270,6 +272,43 @@ with subtest('is_websocket'):
     tx = Pyjo.Transaction.HTTP.new()
     boolean = tx.is_websocket
     is_ok(boolean, False, 'not a WebSocket')
+
+with subtest('raise_for_status'):
+    app.log.level = 'fatal'
+
+    @post('/token')
+    def post_token(c):
+        c.render(json={'token': c.req.json('/user')})
+
+    ua = Pyjo.UserAgent.new()
+    ua.server.app = app
+
+    tx = ua.post('/token', json={'user': 'sri'})
+    res = tx.raise_for_status()
+    ok(res is tx.res, 'response')
+
+    # One value of a response, or an exception
+    login = {'user': 'sri'}
+    token = ua.post('/token', json=login).raise_for_status().json('/token')
+    is_ok(token, 'sri', 'value')
+
+    # "GET https://example.com/missing: 404 Not Found"
+    throws_ok(
+        lambda: ua.get('/missing').raise_for_status(),
+        re.compile(r'^GET http://\S+/missing: 404 Not Found'),
+        'exception',
+    )
+
+with subtest('Error'):
+    try:
+        ua.get('/api').raise_for_status()
+    except Pyjo.Transaction.Error as e:
+        like_ok(e.message, re.compile(r'/api: 404 Not Found$'), 'message')
+        like_ok(e.tx.res.text, re.compile('Page Not Found'), 'body')
+    e = Pyjo.Transaction.Error.new('GET http://example.com: 404 Not Found', tx)
+    is_ok(e.message, 'GET http://example.com: 404 Not Found', 'message')
+    tx = e.tx
+    ok(tx is not None, 'transaction')
 
 with subtest('remote_address'):
     tx = Pyjo.Transaction.HTTP.new()
