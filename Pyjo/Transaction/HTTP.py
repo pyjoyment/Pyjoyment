@@ -95,8 +95,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Transaction::HTTP <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Transaction/HTTP.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::Transaction::HTTP <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/Transaction/HTTP.pm>`_
+of Mojolicious 9.58.
 """
 
 import Pyjo.Content.Single
@@ -176,7 +176,6 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         self._infos = 0
         self._offset = 0
         self._unchunk: _Unchunk | None = None
-        self._write = 0
         self._writing: bool | None = None
 
     def client_read(self, chunk: bytes) -> Self | None:
@@ -376,23 +375,6 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
 
         return buffer if buffer is not None else b''
 
-    def _headers(self, msg: Pyjo.Message.object, head: bool) -> bytes:
-        # Prepare header chunk
-        buffer = msg.get_header_chunk(self._offset)
-        written = len(buffer)
-        self._write -= written
-        self._offset += written
-
-        # Switch to body
-        if self._write <= 0:
-            self._http_state, self._offset = 'body', 0
-
-            # Response without body
-            if head and self.is_empty:
-                self.completed()._http_state = 'empty'
-
-        return buffer
-
     # Unlike Mojolicious: the response to a request of HTTP/1.0, where Mojo sends the one of HTTP/1.1, whose chunks a
     # client of HTTP/1.0 takes for the body, with their sizes, and which does not tell the client that its connection is
     # kept alive, so that it waits for the end of the connection until the keep-alive timeout
@@ -436,20 +418,7 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         self._info = res.new()
         return self._info, start
 
-    def _start_line(self, msg: Pyjo.Message.object) -> bytes:
-        # Prepare start-line chunk
-        buffer = msg.get_start_line_chunk(self._offset)
-        written = len(buffer)
-        self._write -= written
-        self._offset += written
-
-        # Switch to headers
-        if self._write <= 0:
-            self._http_state, self._write, self._offset = 'headers', msg.header_size, 0
-
-        return buffer
-
-    # Renamed from Mojolicious: _write, the attribute _write is the size left to write
+    # Renamed from Mojolicious: _write
     def _write_chunk(self, server: bool) -> bytes:
         # Client starts writing right away
         if self._writing is None and not server:
@@ -457,8 +426,9 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
         if not self._writing:
             return b''
 
-        # Nothing written yet
+        # Start-line and headers
         msg = self.res if server else self.req
+        chunk = b''
         if not self._http_state:
             # Not in Mojolicious: a response to a client of HTTP/1.0
             if server and self.req.version == '1.0':
@@ -466,16 +436,16 @@ class Pyjo_Transaction_HTTP(Pyjo.Transaction.object):
             # Not in Mojolicious: a connection that ends with this response, as its leftovers have a gap
             elif server and self.req.content.is_limit_exceeded and self.res.code != 101:
                 self.res.headers.connection = 'close'
-            self._http_state, self._write = 'start_line', msg.start_line_size
+            chunk = msg.get_start_line_chunk(0) + msg.get_header_chunk(0)
 
-        # Start-line
-        chunk = b''
-        if self._http_state == 'start_line':
-            chunk += self._start_line(msg)
+            # More than a single chunk
+            if len(chunk) >= 131072:
+                chunk = msg.build_start_line() + msg.build_headers()
 
-        # Headers
-        if self._http_state == 'headers':
-            chunk += self._headers(msg, server)
+            # Response without body
+            self._http_state, self._offset = 'body', 0
+            if server and self.is_empty:
+                self.completed()._http_state = 'empty'
 
         # Body
         if self._http_state == 'body':
