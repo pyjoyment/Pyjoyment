@@ -254,6 +254,13 @@ def timeout_action(c):
     c.render(text=f'{Pyjo.IOLoop.stream(id).timeout:g}')
 
 
+@app.routes.get('/large_headers')
+def large_headers(c):
+    for n in range(1, 21):
+        c.res.headers.header(f'X-Test-{n}', 'a' * 8000)
+    c.render(text='Large!')
+
+
 app.routes.any('/*whatever', {'text': 'Whatever!'})
 
 with subtest('Normal request'):
@@ -261,6 +268,14 @@ with subtest('Normal request'):
     ok(tx.keep_alive, 'will be kept alive')
     is_ok(tx.res.code, 200, 'right status')
     is_ok(tx.res.body, b'Whatever!', 'right content')
+
+with subtest('Headers larger than a single chunk'):
+    tx = ua.get('/large_headers')
+    ok(tx.keep_alive, 'will be kept alive')
+    is_ok(tx.res.code, 200, 'right status')
+    is_ok(tx.res.headers.header('X-Test-1'), 'a' * 8000, 'right "X-Test-1" value')
+    is_ok(tx.res.headers.header('X-Test-20'), 'a' * 8000, 'right "X-Test-20" value')
+    is_ok(tx.res.body, b'Large!', 'right content')
 
 with subtest('Keep-alive request'):
     tx = ua.get('/normal/')

@@ -70,8 +70,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Controller <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Controller.pm>`_
-of Mojolicious 9.57.
+Ported from `Mojolicious::Controller <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojolicious/Controller.pm>`_
+of Mojolicious 9.58.
 """
 
 # No imports, for security reasons!
@@ -1003,6 +1003,8 @@ class Pyjoyment_Controller(_Base):
             # Assign multiple values at once
             c.stash(foo='test', bar=23)
         """
+        if not args and not values:
+            return self._stash
         return Pyjo.Util._stash('stash', self, args, values)  # pyright: ignore[reportPrivateUsage]
 
     def url_for(
