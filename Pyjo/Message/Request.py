@@ -51,8 +51,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Message::Request <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Message/Request.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::Message::Request <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/Message/Request.pm>`_
+of Mojolicious 9.58.
 """
 
 import Pyjo.Cookie.Request
@@ -421,16 +421,22 @@ class Pyjo_Message_Request(Pyjo.Message.object):
 
             req = req.fix_headers()
 
-        Make sure request has all required headers.
+        Make sure request has all required headers, and replace
+        ``Content-Length`` and ``Transfer-Encoding`` headers that do not match
+        the content.
         """
-        if self._fix:
+        # The parser still needs the original headers
+        content = self.content
+        if self._fix or content.is_parsing_body:
             return self
 
         # Headers might have been copied from another request with different content
         headers = self.headers
-        if not self.content.is_dynamic:
+        if not content.is_dynamic:
             headers.remove('Content-Length')
             headers.remove('Transfer-Encoding')
+        elif content.is_chunked:
+            headers.remove('Content-Length')
         super().fix_headers()
 
         # Empty

@@ -656,6 +656,29 @@ with subtest('Bad requests'):
         like_ok(buffer, rb'Connection: close', 'connection has been closed')
         is_deeply_ok(requests, ['/body'], 'application has been reached')
 
+with subtest('Headers built before the body has been received'):
+    # Unlike Mojolicious: Pyjo.HelloWorld, the default application, has no hooks
+    daemon = Pyjo.Server.Daemon.new(app=Pyjoyment.HelloWorld.new(), listen=['http://127.0.0.1'], silent=True)
+
+    @daemon.app.hook('after_build_tx')
+    def build_headers(tx, app):
+        tx.req.content.on('body', lambda content: tx.req.build_headers())
+
+    port = daemon.start().ports()[0]
+    requests = []
+    daemon.on('request', lambda daemon, tx: requests.append(tx.req.url.path.to_str()))
+    body = b'GET /body HTTP/1.1\x0d\x0a\x0d\x0a'
+    head = b'POST /upload HTTP/1.1\x0d\x0aContent-Length: %d\x0d\x0a\x0d\x0a' % len(body)
+    next_ = b'GET /next HTTP/1.1\x0d\x0aConnection: close\x0d\x0a\x0d\x0a'
+
+    @Pyjo.IOLoop.client(port=port)
+    def pipelined_client(loop, err, stream):
+        stream.on('close', lambda stream: Pyjo.IOLoop.stop())
+        stream.write(head + body + next_)
+
+    Pyjo.IOLoop.start()
+    is_deeply_ok(requests, ['/upload', '/next'], 'body has not been handled as another request')
+
 with subtest('Body does not match "Content-Length"'):
     dir = tempdir()
     file = dir.child('body.txt')

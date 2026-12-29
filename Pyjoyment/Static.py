@@ -33,8 +33,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojolicious::Static <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Static.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojolicious::Static <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojolicious/Static.pm>`_
+of Mojolicious 9.58.
 """
 
 import Pyjo.Asset
@@ -550,7 +550,7 @@ class Pyjoyment_Static(Pyjo.Base.object):
 
         # Protect files without extensions and templates with two extensions
         name = rel.rpartition('/')[2]
-        if not re.search(r'\.\w+$', name) or re.search(r'\.\w+(?:\+[^/]+)?\.\w+$', name):
+        if not re.fullmatch(r'[^.]*\.\w+', name):
             return None
 
         # Find file

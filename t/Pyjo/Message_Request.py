@@ -2859,6 +2859,37 @@ with subtest('Headers from a request with different content'):
         req.content.write(b'Hello')
         is_ok(req.fix_headers().headers.content_length, '100', 'right "Content-Length" value')
 
+    with subtest('Dynamic content (chunked)'):
+        req = Pyjo.Message.Request.new(method='PUT')
+        req.headers.content_length = 100
+        req.content.write_chunk(b'Hello')
+        is_ok(req.fix_headers().headers.content_length, None, 'no "Content-Length" value')
+        is_ok(req.headers.transfer_encoding, 'chunked', 'right "Transfer-Encoding" value')
+
+with subtest('Build headers before the content has been received'):
+
+    def build(*chunks):
+        req = Pyjo.Message.Request.new()
+        req.content.on('body', lambda content: req.build_headers())
+        for chunk in chunks:
+            req.parse(chunk)
+        return req
+
+    with subtest('Content-Length'):
+        req = build(b'POST / HTTP/1.1\x0d\x0aContent-Length: 5\x0d\x0a\x0d\x0a', b'Hello')
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.body, b'Hello', 'right content')
+        is_ok(req.content.leftovers(), b'', 'no leftovers')
+
+    with subtest('Chunked'):
+        req = build(
+            b'POST / HTTP/1.1\x0d\x0aTransfer-Encoding: chunked\x0d\x0a\x0d\x0a',
+            b'5\x0d\x0aHello\x0d\x0a0\x0d\x0a\x0d\x0a',
+        )
+        ok(req.is_finished, 'request is finished')
+        is_ok(req.body, b'Hello', 'right content')
+        is_ok(req.content.leftovers(), b'', 'no leftovers')
+
 # Not in Mojolicious: a method that would end the line
 with subtest('Invalid characters in method'):
     for method in 'GET / HTTP/1.1\x0d\x0aX-Foo: bar\x0d\x0a\x0d\x0aGET', 'GET\x0a', 'GET /':

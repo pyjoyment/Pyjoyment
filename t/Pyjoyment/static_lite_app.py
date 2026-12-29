@@ -9,6 +9,9 @@ Unreachable template.
 @@ hidden.html+phone.ep
 Unreachable template.
 
+@@ hidden.en-US.ep
+Unreachable template.
+
 @@ some.dir+test/hidden.html+phone.ep
 Unreachable template.
 
@@ -460,6 +463,7 @@ with subtest('Hidden inline file'):
 with subtest('Hidden inline templates'):
     t.get_ok('/hidden.html.ep').status_is(404).content_unlike(r'Unreachable template')
     t.get_ok('/hidden.html+phone.ep').status_is(404).content_unlike(r'Unreachable template')
+    t.get_ok('/hidden.en-US.ep').status_is(404).content_unlike(r'Unreachable template')
     t.get_ok('/some.dir+test/hidden.html+phone.ep').status_is(404).content_unlike(r'Unreachable template')
 
 with subtest('Inline file in a directory with dots'):
