@@ -764,7 +764,8 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
                 else:
                     index[0].append(i)
 
-            # Only the complete index, as other threads of Pyjo.Server.Prethread match their requests with it
+            # Unlike Mojolicious: only the complete index is assigned, where Mojo fills the one that it has assigned, as
+            # other threads of Pyjo.Server.Prethread match their requests with it
             self._prefix_index = index
 
         # Children that could match the path, in their original order
