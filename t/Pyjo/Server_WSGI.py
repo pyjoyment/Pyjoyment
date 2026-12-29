@@ -44,6 +44,12 @@ def cookies(c):
     c.render(text='nomnomnom')
 
 
+@get('/interrupted')
+def interrupted(c):
+    c.write_chunk(b'Hello')
+    raise ValueError('Interrupted')
+
+
 @post('/params')
 def params(c):
     c.render(json=c.req.params.to_dict())
@@ -444,6 +450,26 @@ with subtest('Response given later'):
     is_ok(started[0][0], '200 OK', 'right status')
     is_ok(started[0][1]['Content-Length'], '12', 'right "Content-Length" value')
     is_ok(b''.join(chunks[1:]), b'Hello later!', 'right content')
+    os.environ.pop('PYJO_HELLO', None)
+
+with subtest('Exception after content has been written'):
+    env = {
+        'PATH_INFO': '/interrupted',
+        'REQUEST_METHOD': 'GET',
+        'SCRIPT_NAME': '/',
+        'HTTP_HOST': 'localhost:8080',
+        'SERVER_PROTOCOL': 'HTTP/1.1',
+        'wsgi.url_scheme': 'http',
+        'wsgi.input': io.BytesIO(),
+    }
+    res = call(Pyjoyment.Command.wsgi.new(app=app).run(), env)
+    is_ok(res[0], '500 Internal Server Error', 'right status')
+    # Unlike Mojolicious: the page of the exception, as nothing has been sent yet, where Mojo sends the content that has
+    # been written, without the last chunk
+    body = b''.join(res[2])
+    res[2].close()
+    is_ok(dict(res[1])['Content-Length'], str(len(body)), 'right "Content-Length" value')
+    like_ok(body, rb'(?s)^<!DOCTYPE html>.*Interrupted', 'right content')
     os.environ.pop('PYJO_HELLO', None)
 
 with subtest('Dot segments'):
