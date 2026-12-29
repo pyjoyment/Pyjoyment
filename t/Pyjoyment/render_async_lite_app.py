@@ -123,9 +123,13 @@ async def callback(c):
 
 
 # A function that is not a coroutine function is not waited for, as in Mojolicious, also with the promise that it returns
+# The test resolves the promise, as a timer could fire before the response arrives on a slow machine
+returned_promise = Pyjo.Promise.new()
+
+
 @get('/promise', {'template': 'static_news'})
 def promise(c):
-    return wait().then(lambda: events.append('promise'))
+    return returned_promise.then(lambda: events.append('promise'))
 
 
 @get('/function', {'template': 'news'})
@@ -230,7 +234,7 @@ with subtest('Function that is not a coroutine function'):
     t.get_ok('/function').status_is(200).content_is('News: function\n')
     t.get_ok('/promise').status_is(200).content_is('Static news\n')
     is_deeply_ok(events, [], 'the promise is not waited for')
-    Pyjo.Promise.timer(0.05).wait()
+    returned_promise.resolve().wait()
     is_deeply_ok(events, ['promise'], 'fulfilled later')
     events.clear()
 

@@ -172,7 +172,8 @@ with subtest('Multiple workers and graceful shutdown'):
     def heartbeat(prefork, pid):
         global worker, tx
         worker = pid
-        if prefork.healthy < 4:
+        # A heartbeat that the manager reads after it has handled TERM comes when its listen sockets are closed
+        if prefork.healthy < 4 or tx is not None:
             return
         # The user agent closes its connection, as PyPy frees it only when its garbage collector runs, which
         # the workers of a later server, forked with it, may do
@@ -262,7 +263,7 @@ with subtest('Multiple workers and graceful shutdown (Pyjo.HelloWorld)'):
     def heartbeat(prefork, pid):
         global worker, tx
         worker = pid
-        if prefork.healthy < 4:
+        if prefork.healthy < 4 or tx is not None:
             return
         ua = Pyjo.UserAgent.new()
         tx = ua.get(f'http://127.0.0.1:{prefork.ports()[0]}')
@@ -549,7 +550,7 @@ with subtest('Worker of management'):
 
     @prefork.on('heartbeat')
     def heartbeat(prefork, pid):
-        if prefork.healthy < 3:
+        if prefork.healthy < 3 or 'second' in got:
             return
         application, management = prefork.ports()
         ua = Pyjo.UserAgent.new()
