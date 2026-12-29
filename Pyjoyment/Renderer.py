@@ -466,8 +466,7 @@ class Pyjoyment_Renderer(Pyjo.Base.object):
             raise Pyjo.Exception.new('A response has already been rendered')
 
         # Unlike Mojolicious: a response over dynamic content, as the page of an exception, where Mojo sends the part
-        # that has been written with the status of the page, and waits for the rest, which never comes, until the
-        # inactivity timeout of the connection, which a server without connections, as Pyjo.Server.WSGI, does not have
+        # that has been written with the status of the page, without the last chunk, and closes the connection
         res = c.res
         if res.content.is_dynamic:
             if res.is_fixed:

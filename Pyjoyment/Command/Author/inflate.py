@@ -33,7 +33,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Command::Author::inflate
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Command/Author/inflate.pm>`_ of Mojolicious 9.49.
+<https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojolicious/Command/Author/inflate.pm>`_ of Mojolicious 9.58.
 
 Classes
 -------
@@ -93,7 +93,7 @@ class Pyjoyment_Command_Author_inflate(Pyjoyment.Command.object):
 
         # Turn them into real files
         for name in (name for name in all if re.search(r'\.\w+$', name)):
-            prefix = 'templates' if re.search(r'\.\w+\.\w+$', name) else 'public'
+            prefix = 'templates' if re.search(r'\.[^/]*\.\w+$', name) else 'public'
             self.write_file(self.rel_file(f'{prefix}/{name}'), all[name])
 
 

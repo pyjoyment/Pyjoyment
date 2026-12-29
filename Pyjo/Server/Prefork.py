@@ -214,8 +214,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Server::Prefork <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Server/Prefork.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::Server::Prefork <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/Server/Prefork.pm>`_
+of Mojolicious 9.58.
 
 Classes
 -------
@@ -473,9 +473,8 @@ class Pyjo_Server_Prefork(Pyjo.Server.Daemon.object):
             finally:
                 os.close(fd)
         except Exception as e:
-            # Unlike Mojolicious: a file that another process has created since the check is there, as during a hot
-            # deployment, where the old manager creates it for the new one, which would die of the error in Mojo
-            if isinstance(e, FileExistsError) and not os.path.islink(file):
+            # Another process has been faster
+            if isinstance(e, FileExistsError) and os.path.exists(file):
                 return
             err = f'Can\'t create process id file "{file}": {e}'
             self.app.log.error(err)

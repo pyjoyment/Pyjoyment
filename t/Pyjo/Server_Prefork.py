@@ -95,7 +95,27 @@ with subtest('PID file is not created through a symbolic link'):
     else:
         ok(True, 'symbolic links are not available')
 
-# Not in Mojolicious: the old and the new manager of a hot deployment create the file at the same time
+with subtest('PID file created by multiple processes at the same time'):
+    dir = tempdir()
+    prefork = Pyjo.Server.Prefork.new(cleanup=False)
+    prefork.app.log.level = 'fatal'
+    pids = []
+    for _ in range(4):
+        if pid := os.fork():
+            pids.append(pid)
+            continue
+        status = 1
+        try:
+            for n in range(500):
+                prefork.pid_file = dir.child(str(n + 1))
+                prefork.ensure_pid_file(os.getpid())
+            status = 0
+        finally:
+            os._exit(status)
+    for pid in pids:
+        is_ok(os.waitpid(pid, 0)[1], 0, 'no error')
+
+# Not in Mojolicious: the same, without depending on the time of the processes
 with subtest('PID file created by another process at the same time'):
     file = tempdir().child('prefork.pid')
     prefork = Pyjo.Server.Prefork.new(pid_file=file)

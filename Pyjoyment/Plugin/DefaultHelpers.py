@@ -683,7 +683,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Plugin::DefaultHelpers
-<https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.57.
+<https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojolicious/Plugin/DefaultHelpers.pm>`_ of Mojolicious 9.58.
 """
 
 import Pyjo.Asset
@@ -928,7 +928,7 @@ def _exception(c: 'Controller', e: Any = None) -> Any:
             ws.finish(1011)
             return c
 
-    # Left out from Mojolicious: the end of a connection with a partially written response, which respond of
+    # Left out from Mojolicious: the end of a partially written response, which respond of
     # Pyjoyment.Renderer aborts, or replaces while nothing has been sent
     return c.helpers.reply.http_exception(e)
 

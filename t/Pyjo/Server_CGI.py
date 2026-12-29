@@ -78,6 +78,12 @@ async def later_promise(c):
     c.render(text='Promised!')
 
 
+@get('/interrupted')
+def interrupted(c):
+    c.write_chunk(b'Hello')
+    raise ValueError('Interrupted')
+
+
 @get('/params')
 def params(c):
     c.inactivity_timeout(60)
@@ -228,6 +234,27 @@ with subtest('Later'):
     is_ok(res.code, 200, 'right status')
     like_ok(msg, rb'\x0d\x0aTransfer-Encoding: chunked\x0d\x0a', 'is chunked')
     is_ok(res.body, b'onetwo', 'right content')
+
+with subtest('Exception after content has been written'):
+    with local(
+        {
+            'PATH_INFO': '/interrupted',
+            'REQUEST_METHOD': 'GET',
+            'SCRIPT_NAME': '/',
+            'HTTP_HOST': 'localhost:8080',
+            'SERVER_PROTOCOL': 'HTTP/1.0',
+        }
+    ) as stdout:
+        status = Pyjoyment.Command.cgi.new(app=app).run()
+        msg = stdout.getvalue()
+    is_ok(status, 500, 'right status')
+
+    # Unlike Mojolicious: the page of the exception, as nothing has been sent yet, where Mojo sends the content that has
+    # been written, without the last chunk
+    res = Pyjo.Message.Response.new().parse(b'HTTP/1.1 500 Internal Server Error\x0d\x0a' + msg)
+    ok(res.is_finished, 'response is finished')
+    is_ok(res.headers.status, '500 Internal Server Error', 'right "Status" value')
+    like_ok(res.body, rb'(?s)^<!DOCTYPE html>.*Interrupted', 'right content')
 
 with subtest('Parameters'):
     with local(
