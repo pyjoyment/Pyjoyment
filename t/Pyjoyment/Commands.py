@@ -1,3 +1,16 @@
+"""
+__DATA__
+
+@@ static.txt
+Static file.
+
+@@ test.html+phone.ep
+Template with variant.
+
+@@ test.en-US.ep
+Template with non-word format.
+"""
+
 import Pyjo.File
 
 from Pyjo.Test import *
@@ -1176,10 +1189,21 @@ with contextlib.redirect_stderr(buffer):
 like_ok(buffer.getvalue(), r'Unknown option: unknown', 'right output')
 os.chdir(cwd)
 
-# inflate
-inflate = Pyjoyment.Command.Author.inflate.new()
-ok(inflate.description, 'has a description')
-like_ok(inflate.usage, r'inflate', 'has usage information')
+with subtest('inflate'):
+    inflate = Pyjoyment.Command.Author.inflate.new()
+    ok(inflate.description, 'has a description')
+    like_ok(inflate.usage, r'inflate', 'has usage information')
+    inflate.app.renderer.classes = ['__main__']
+    dir = Pyjo.File.tempdir()
+    os.chdir(dir)
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        inflate.run()
+    like_ok(buffer.getvalue(), r'static\.txt', 'right output')
+    ok(os.path.exists(inflate.rel_file('public/static.txt')), 'static file exists')
+    ok(os.path.exists(inflate.rel_file('templates/test.html+phone.ep')), 'template with variant exists')
+    ok(os.path.exists(inflate.rel_file('templates/test.en-US.ep')), 'template with non-word format exists')
+    os.chdir(cwd)
 
 with subtest('prefork'):
     with subtest('Description'):
