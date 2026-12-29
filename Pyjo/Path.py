@@ -30,8 +30,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Path <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Path.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::Path <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/Path.pm>`_
+of Mojolicious 9.58.
 
 Classes
 -------
@@ -336,8 +336,10 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
             Pyjo.Path.new('/i/%E2%99%A5/pyjoyment').to_route()
             Pyjo.Path.new('i/%E2%99%A5/pyjoyment').to_route()
         """
-        clone = self.clone()
-        return '/' + '/'.join([*clone.parts, ''] if clone.trailing_slash else clone.parts)
+        # Parsing would change how the path gets stringified
+        path = self if self._parts is not None else self.clone()
+        parts = path.parts
+        return '/' + '/'.join([*parts, ''] if path.trailing_slash else parts)
 
     def to_str(self) -> str:
         """::
@@ -353,8 +355,8 @@ class Pyjo_Path(Pyjo.Base.object, Pyjo.String.Mixin.object):
             Pyjo.Path.new('i/%E2%99%A5/pyjoyment').to_str()
         """
         # Path
-        if self._path is not None:
-            return url_escape(self._encode(self._path), rb"^A-Za-z0-9\-._~!$&'()*+,;=%:@/").decode('ascii')
+        if self._parts is None:
+            return url_escape(self._encode(self._path or ''), rb"^A-Za-z0-9\-._~!$&'()*+,;=%:@/").decode('ascii')
 
         # Build path
         path = '/'.join(

@@ -48,8 +48,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::URL <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/URL.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::URL <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/URL.pm>`_
+of Mojolicious 9.58.
 
 Classes
 -------
@@ -420,7 +420,7 @@ class Pyjo_URL(Pyjo.Base.object, Pyjo.String.Mixin.object):
             # "/"
             Pyjo.URL.new('http://example.com/').path_query
         """
-        query = self.query.to_str()
+        query = self._query.to_str() if self._query is not None else ''
         return self.path.to_str() + (f'?{query}' if query else '')
 
     @path_query.setter

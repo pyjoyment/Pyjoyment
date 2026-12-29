@@ -27,6 +27,21 @@ def push(target, *prefix):
     return cb
 
 
+# Unlike Mojolicious: a property, as ioloop of Pyjo.Promise is one
+class PromiseTest(Pyjo.Promise.object):
+    _loop = None
+
+    @property
+    def ioloop(self):
+        if self._loop is None:
+            self._loop = Pyjo.IOLoop.new()
+        return self._loop
+
+    @ioloop.setter
+    def ioloop(self, value):
+        self._loop = value
+
+
 with subtest('Resolved'):
     promise = Pyjo.Promise.new()
     results, errors = [], []
@@ -267,6 +282,29 @@ with subtest('Clone'):
     loop.one_tick()
     is_deeply_ok(results, ['success'], 'promise resolved')
     is_deeply_ok(errors, [], 'promise not rejected')
+
+with subtest('Event loop'):
+    with subtest('Event loop per promise'):
+        promise = PromiseTest.new()
+        # Unlike Mojolicious: a promise of two values, as a callback returns one, and two more ticks of the event loop for it
+        promise2 = promise.then(lambda *values: Pyjo.Promise.resolve(*values, 'second').set(ioloop=promise.ioloop))
+        isnt_ok(promise.ioloop, Pyjo.IOLoop.singleton, 'not the singleton')
+        is_ok(promise2.ioloop, promise.ioloop, 'same loop')
+        results = []
+        promise2.then(store(results))
+        promise.resolve('first')
+        for _ in range(4):
+            promise.ioloop.one_tick()
+        is_deeply_ok(results, ['first', 'second'], 'promise resolved')
+
+    with subtest('Destroyed event loop'):
+        loop = Pyjo.IOLoop.new()
+        promise = Pyjo.Promise.new().set(ioloop=loop)
+        del loop
+        gc.collect()
+        # Unlike Mojolicious: an exception, where Mojo gives undef
+        throws_ok(lambda: promise.ioloop, ReferenceError, 'no loop')
+        throws_ok(promise.clone, ReferenceError, 'no loop')
 
 with subtest('Exception in chain'):
     promise = Pyjo.Promise.new()
