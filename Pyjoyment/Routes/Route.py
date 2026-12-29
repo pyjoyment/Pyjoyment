@@ -754,14 +754,18 @@ class Pyjoyment_Routes_Route(Pyjo.Base.object):
         children = self.children
         if not children:
             return children
-        if (index := self._prefix_index) is None:
-            index = self._prefix_index = ([], {})
+        index: _PrefixIndex | None = self._prefix_index
+        if index is None:
+            index = ([], {})
             for i, child in enumerate(children):
                 if (prefixes := child._prefixes()) is not None:
                     for prefix in prefixes:
                         index[1].setdefault(len(prefix), {}).setdefault(prefix, []).append(i)
                 else:
                     index[0].append(i)
+
+            # Only the complete index, as other threads of Pyjo.Server.Prethread match their requests with it
+            self._prefix_index = index
 
         # Children that could match the path, in their original order
         if not (text := index[1]):
