@@ -27,7 +27,7 @@ See also
 :mod:`Pyjoyment`, https://mojolicious.org.
 
 Ported from `Mojolicious::Routes::Pattern
-<https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojolicious/Routes/Pattern.pm>`_ of Mojolicious 9.56.
+<https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojolicious/Routes/Pattern.pm>`_ of Mojolicious 9.58.
 """
 
 import Pyjo.Base
@@ -598,7 +598,8 @@ def _compile_successive(successive: str, prefix: str, ahead: str) -> str:
         again = (f'(?({name})(?P={name}))' if optional else f'(?P={name})') + text + again
         rest = f'(?>[^/.]{"*" if optional else "+"}?{text}{follow if num == 0 else ""}){rest}'
 
-    return f'(?={regex}){again}'
+    # What follows can be expensive to match, so make sure there is an end at all
+    return (f'(?={rest})' if ahead else '') + f'(?={regex}){again}'
 
 
 # If a regular expression has a part that can match the character, or one that is not known
