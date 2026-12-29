@@ -32,6 +32,7 @@ of Mojolicious 9.56.
 import Pyjo.Base
 
 import builtins
+import os
 import threading
 
 from collections.abc import Hashable
@@ -39,6 +40,12 @@ from typing import Any, Self
 
 
 type Anything = builtins.object
+
+
+# Not in Mojolicious: the threads of Pyjo.Server.Prethread share the caches of an application. All the caches have one
+# lock, as an object with a lock of its own cannot be copied nor pickled. The thread that has it can take it again, as
+# the destructor of an evicted value can use a cache
+_lock = threading.RLock()
 
 
 class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
@@ -67,9 +74,6 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
 
         # The order of the keys of a dict is the queue of Mojo, and an entry is the value, and if it has been used
         self._cache: dict[K, list[Any]] = {}
-
-        # Not in Mojolicious: the threads of Pyjo.Server.Prethread share the caches of an application
-        self._lock = threading.Lock()
 
     # Not in Mojolicious: the protocol of a container
     def __contains__(self, key: Anything) -> bool:
@@ -115,7 +119,7 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
             return self
 
         cache = self._cache
-        with self._lock:
+        with _lock:
             # Replacing a value does not make the cache any larger
             if (entry := cache.get(key)) is not None:
                 entry[0] = value
@@ -131,6 +135,16 @@ class Pyjo_Cache[K: Hashable, V](Pyjo.Base.object):
 
         return self
 
+
+# Not in Mojolicious: the thread that evicts entries during a fork is not in the child, where nothing would release its
+# lock
+def _after_fork_in_child() -> None:
+    global _lock
+    _lock = threading.RLock()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_after_fork_in_child)
 
 new = Pyjo_Cache.new
 object = Pyjo_Cache

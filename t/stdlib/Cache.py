@@ -2,7 +2,12 @@ import Pyjo.Cache
 
 from Pyjo.Test import *
 
+import copy
+import os
+import pickle
+import signal
 import threading
+import warnings
 
 
 with subtest('A container'):
@@ -42,16 +47,19 @@ with subtest('Updated value keeps its place'):
     is_ok(cache.get('c'), 3, 'third kept')
     is_ok(cache.get('d'), 5, 'new value')
 
-with subtest('Evictions in two threads at the same time'):
-    # The hash of the oldest key is read when it is evicted, in the middle of the eviction
-    class Key:
-        evicted = None
 
-        def __hash__(self):
-            if (evicted := self.evicted) is not None:
-                self.evicted = None
-                evicted()
-            return 23
+# The hash of the oldest key is read when it is evicted, in the middle of the eviction
+class Key:
+    evicted = None
+
+    def __hash__(self):
+        if (evicted := self.evicted) is not None:
+            self.evicted = None
+            evicted()
+        return 23
+
+
+with subtest('Evictions in two threads at the same time'):
 
     def evicted():
         thread.start()
@@ -69,5 +77,61 @@ with subtest('Evictions in two threads at the same time'):
     is_ok(len(cache), 2, 'limited by max_keys')
     is_ok(cache.get('c'), 3, 'value of the first thread')
     is_ok(cache.get('d'), 4, 'value of the other thread')
+
+with subtest('Fork while another thread evicts'):
+    if not hasattr(os, 'fork'):
+        plan(skip_all='no os.fork on this platform')
+
+    evicting, forked = threading.Event(), threading.Event()
+
+    def evicted():
+        evicting.set()
+        forked.wait()
+
+    key = Key()
+    cache = Pyjo.Cache.new(max_keys=1).set(key, 1)
+    key.evicted = evicted
+    thread = threading.Thread(target=lambda: cache.set('b', 2))
+    thread.start()
+    evicting.wait()
+    with warnings.catch_warnings():
+        # Python warns of a fork of a process with threads
+        warnings.simplefilter('ignore', DeprecationWarning)
+        pid = os.fork()
+    if not pid:
+        # A child that waits for the lock is killed
+        signal.alarm(10)
+        os._exit(0 if cache.set('c', 3).get('c') == 3 else 1)
+    forked.set()
+    thread.join()
+    is_ok(os.waitpid(pid, 0)[1], 0, 'value cached in the child')
+    is_ok(cache.get('b'), 2, 'value of the thread of the parent')
+
+with subtest('Destructor of an evicted value that uses the cache'):
+
+    class Value:
+        def __del__(self):
+            cache.set('deleted', 1)
+
+    # The free-threaded Python destroys a value at once only in the thread that has made it
+    def evict():
+        cache.set('a', Value()).set('b', 2).set('c', 3)
+        cache.max_keys = 1
+        cache.set('d', 4)
+
+    cache = Pyjo.Cache.new(max_keys=3)
+    thread = threading.Thread(target=evict, daemon=True)
+    thread.start()
+    thread.join(10)
+    ok(not thread.is_alive(), 'thread does not wait for itself')
+    is_ok(len(cache), 1, 'limited by max_keys')
+
+with subtest('Copies'):
+    cache = Pyjo.Cache.new(max_keys=2).set('a', [1])
+    for name, copied in {'deepcopy': copy.deepcopy(cache), 'pickle': pickle.loads(pickle.dumps(cache))}.items():
+        is_ok(copied.max_keys, 2, f'max_keys of {name}')
+        is_deeply_ok(copied.get('a'), [1], f'value of {name}')
+        copied.set('b', 2)
+        ok('b' not in cache, f'{name} has entries of its own')
 
 done_testing()
