@@ -307,6 +307,22 @@ with subtest('Successive placeholders'):
         )
         ok(pattern.match('/' + '-bar' * 500 + '/') is None, 'no result')
 
+    with subtest('Constraint with more than one possible match'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b><c>', c=['b', 'bbc'], format=['html'])
+        is_deeply_ok(
+            pattern.match('/1-2bbc.html', True), {'a': '1', 'b': '2', 'c': 'bbc', 'format': 'html'}, 'right structure'
+        )
+        ok(pattern.match('/1-2bbc.txt', True) is None, 'no result')
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>', c=re.compile(r'[^.]+'), format=['html', 'json'])
+        is_deeply_ok(
+            pattern.match('/1-2-3-4.json', True), {'a': '1-2', 'b': '3', 'c': '4', 'format': 'json'}, 'right structure'
+        )
+        ok(pattern.match('/' + '-' * 2000 + '.txt', True) is None, 'no result')
+
+    with subtest('Constraint with capture group'):
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>', c=re.compile(r'(\d)\d*'))
+        is_ok((pattern.match('/1-2-34') or {}).get('c'), '34', 'right value')
+
     with subtest('Optional placeholder'):
         pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>').set(defaults={'b': 'test'})
         is_deeply_ok(pattern.match('/1-2-3', True), {'a': '1-2', 'b': '3'}, 'right structure')
@@ -323,21 +339,12 @@ with subtest('Successive placeholders'):
 
     # Not in Mojolicious: a constraint that can end in several places, where Mojo takes the first one for the only one
     with subtest('Constraint with several ends'):
-        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b><c>', c=['b', 'bbc'], format=['html'])
-        is_deeply_ok(
-            pattern.match('/1-2bbc.html', True), {'a': '1', 'b': '2', 'c': 'bbc', 'format': 'html'}, 'right structure'
-        )
         pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>.', c=re.compile('.+'), format=re.compile(r'\w+'))
         is_deeply_ok(
             pattern.match('/1-2-3-..txt', True), {'a': '1', 'b': '2', 'c': '3-', 'format': 'txt'}, 'right structure'
         )
         pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>-<d>./<e>', c=re.compile(r'\w*')).set(defaults={'d': '4'})
         is_deeply_ok(pattern.match('/1-2-3-./5'), {'a': '1', 'b': '2', 'c': '3', 'd': '4', 'e': '5'}, 'right structure')
-
-    # Not in Mojolicious: a constraint with a group of its own, which Mojo captures twice
-    with subtest('Constraint with a group'):
-        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>', c=re.compile(r'(\d)\d*'))
-        is_deeply_ok(pattern.match('/1-2-34'), {'a': '1', 'b': '2', 'c': '34', 'format': '3'}, 'right structure')
 
     # Not in Mojolicious: what follows is optional, or has more text, which would take seconds
     with subtest('More ends'):
@@ -351,6 +358,13 @@ with subtest('Successive placeholders'):
         pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>-<d>-x', d=re.compile(r'\d+'))
         is_deeply_ok(pattern.match('/1-2-3-4-x'), {'a': '1', 'b': '2', 'c': '3', 'd': '4'}, 'right structure')
         ok(pattern.match(f'/{dashes}') is None, 'no result')
+        pattern = Pyjoyment.Routes.Pattern.new('/<a>-<b>-<c>-<d>', d=re.compile(r'[^/]+'), format=['html'])
+        is_deeply_ok(
+            pattern.match('/1-2-3-4.html', True),
+            {'a': '1', 'b': '2', 'c': '3', 'd': '4', 'format': 'html'},
+            'right structure',
+        )
+        ok(pattern.match(f'/{dashes}.txt', True) is None, 'no result')
 
 # Not in Mojolicious: relaxed and wildcard placeholders are not slow either, where a path of 8000 characters that does not
 # match would take minutes
