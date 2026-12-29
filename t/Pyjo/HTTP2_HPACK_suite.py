@@ -26,7 +26,9 @@ stories = {}
 @subtest('The corpus', reruns=2, reruns_delay=10)
 def _():
     stories.clear()
-    res = Pyjo.UserAgent.new().get(URL).result
+    # A download that stalls, or goes on slowly, which no inactivity timeout ends, leaves time for the reruns within the 120
+    # seconds that CI gives a script
+    res = Pyjo.UserAgent.new(request_timeout=25).get(URL).result
     is_ok(res.code, 200, 'archive of the corpus')
     with tarfile.open(fileobj=io.BytesIO(res.body), mode='r:gz') as tar:
         for member in tar:
