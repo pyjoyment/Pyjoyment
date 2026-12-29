@@ -176,7 +176,7 @@ with subtest('Multiple workers and graceful shutdown (Pyjo.HelloWorld)'):
     @prethread.on('heartbeat')
     def heartbeat(prethread, id):
         global tx
-        if prethread.healthy < 4:
+        if prethread.healthy < 4 or tx is not None:
             return
         with Pyjo.UserAgent.new() as ua:
             tx = ua.get(f'http://127.0.0.1:{prethread.ports()[0]}')
@@ -250,7 +250,7 @@ with subtest('UNIX domain socket'):
         @prethread.on('heartbeat')
         def heartbeat(prethread, id):
             global tx
-            if prethread.healthy < 2:
+            if prethread.healthy < 2 or tx is not None:
                 return
             with Pyjo.UserAgent.new() as ua:
                 tx = ua.get(f'http+unix://{sock.replace("/", "%2F")}/')
