@@ -12,10 +12,13 @@ Template with non-word format.
 """
 
 import Pyjo.File
+import Pyjo.JSON
+import Pyjo.YAML
 
 from Pyjo.Test import *
 
 import contextlib
+import functools
 import gc
 import gzip
 import importlib
@@ -1274,6 +1277,110 @@ buffer = io.StringIO()
 with contextlib.redirect_stderr(buffer):
     throws_ok(lambda: routes.run('--unknown'), re.compile(r'Usage: APPLICATION routes'), 'unknown option')
 like_ok(buffer.getvalue(), r'Unknown option: unknown', 'right output')
+
+
+# Not in Mojolicious: the routes as JSON and YAML, for a program
+def routes_action(c):
+    c.render(text='works')
+
+
+class RoutesView:
+    def show(self, c):
+        c.render(text='works')
+
+    def __call__(self, c):
+        c.render(text='works')
+
+
+def print_routes(app, *args):
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        Pyjoyment.Command.routes.new(app=app).run(*args)
+    return buffer.getvalue()
+
+
+with subtest('Routes as JSON and YAML'):
+    app = Pyjoyment.new()
+    is_deeply_ok(Pyjo.JSON.from_json(print_routes(app, '--json')), [], 'no routes')
+    is_deeply_ok(Pyjo.YAML.load(print_routes(app, '--yaml')), [], 'no routes')
+
+    r = app.routes
+    r.get('/').to(cb=routes_action)
+    r.any(['GET', 'POST'], '/♥/<id:num>/*rest', 'heart').to('foo#bar')
+    r.get('/partial').to(cb=functools.partial(routes_action))
+    r.get('/method').to(cb=RoutesView().show)
+    r.get('/callable').to(cb=RoutesView())
+    r.websocket('/ws').requires(host='example.com').to(cb=routes_action)
+    under = r.under('/admin').to('auth#check', cb=routes_action)
+    under.get('/users/#name').to('#list')
+    r.any('/nested').to('nested#').any('/deeper').get('/action').to('#action')
+    r.any('/class').partial = True
+    r.find('class').to('MyApp')
+    r.any('/instance').partial = True
+    r.find('instance').to(Pyjoyment.new())
+
+    text = print_routes(app, '--json')
+    like_ok(text, r'^\[.*\]\n\Z', 'one line')
+    routes = Pyjo.JSON.from_json(text)
+    is_deeply_ok(Pyjo.YAML.load(print_routes(app, '--yaml')), routes, 'same values as YAML')
+    is_deeply_ok(Pyjo.JSON.from_json(print_routes(app, '--json', '-v')), routes, 'same values with verbose')
+
+    is_deeply_ok(
+        routes[0],
+        {
+            'path': '/',
+            'pattern': '/',
+            'methods': ['GET'],
+            'websocket': False,
+            'name': None,
+            'custom_name': False,
+            'controller': None,
+            'action': None,
+            'callback': f'{__name__}.routes_action',
+            'app': None,
+            'placeholders': [],
+            'regex': '^',
+            'conditions': [],
+            'partial': False,
+            'under': False,
+            'children': [],
+        },
+        'right route',
+    )
+
+    heart = routes[1]
+    is_ok(heart['path'], '/♥/<id:num>/*rest', 'right path')
+    is_deeply_ok(heart['methods'], ['GET', 'POST'], 'right methods')
+    is_ok(heart['name'], 'heart', 'right name')
+    ok(heart['custom_name'], 'custom name')
+    is_deeply_ok([heart['controller'], heart['action'], heart['callback']], ['foo', 'bar', None], 'right action')
+    is_deeply_ok(heart['placeholders'], ['id', 'rest'], 'right placeholders')
+    is_deeply_ok(re.match(heart['regex'], '/♥/23/a/b').groups(), ('23', 'a/b'), 'right regex')
+
+    is_ok(routes[2]['callback'], f'{__name__}.routes_action', 'function of a partial')
+    is_ok(routes[3]['callback'], f'{__name__}.RoutesView.show', 'method')
+    is_ok(routes[4]['callback'], f'{__name__}.RoutesView', 'class of a callable object')
+    is_ok(routes[5]['websocket'], True, 'WebSocket')
+    is_deeply_ok(routes[5]['conditions'], ['host'], 'right conditions')
+
+    is_ok(routes[6]['under'], True, 'intermediate destination')
+    is_ok(routes[6]['methods'], None, 'all methods')
+    is_ok(routes[6]['callback'], f'{__name__}.routes_action', 'right callback')
+    child = routes[6]['children'][0]
+    is_deeply_ok([child['path'], child['pattern']], ['/admin/users/#name', '/users/#name'], 'right path')
+    is_deeply_ok([child['controller'], child['action']], ['auth', 'list'], 'controller of the parent')
+    is_ok(child['callback'], None, 'no callback of the parent')
+
+    action = routes[7]['children'][0]['children'][0]
+    is_ok(action['path'], '/nested/deeper/action', 'right path')
+    is_deeply_ok([action['controller'], action['action']], ['nested', 'action'], 'controller of the ancestor')
+
+    is_deeply_ok([routes[8]['partial'], routes[8]['app']], [True, 'MyApp'], 'application by its name')
+    is_deeply_ok([routes[9]['partial'], routes[9]['app']], [True, 'Pyjoyment.Pyjoyment_App'], 'application')
+
+    throws_ok(
+        lambda: print_routes(app, '--json', '--yaml'), re.compile(r'as JSON or as YAML, not both'), 'both formats'
+    )
 
 # stdio
 # Not in Mojolicious: the command stdio, for a protocol on the standard input and output

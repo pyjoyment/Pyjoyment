@@ -681,6 +681,16 @@ expressions.
       +/baz     ...W  GET   baz      ^/baz
     /yada       ....  *     yada     ^/yada
 
+With ``--json`` or ``--yaml``, it prints them for a program, as a script, ``jq``
+or a coding agent, as a list of nested routes with their whole paths, their
+methods and names, and the controller and the action, the function or the
+application that each one runs.
+
+.. code-block:: console
+
+    $ ./myapp.py routes --json | jq -r '.. | objects | select(.action) | "\(.path) \(.controller)#\(.action)"'
+    /foo/:name foo#bar
+
 .. _routing-under:
 
 Under
