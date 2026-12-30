@@ -32,6 +32,19 @@ not include files: its examples are copies of `examples/`.
 `docs/conf.py` takes the name, the authors and the version from
 `pyproject.toml`.
 
+`llms.txt`, the index of the documentation for language models, is made by
+`write_llms_txt` of `docs/conf.py` from the template `docs/_templates/llms.txt`,
+and Read the Docs serves the one of the default version, the last release, at
+the root of the domain, so its links are absolute. The template has the text
+and the pages of `docs/` itself; the guides come with the descriptions of the
+list of `docs/guides/index.rst`, the modules with those of their titles, and
+the skills of the plugin with the first sentence of their descriptions. A page
+without a link and an entry without a description are warnings, so a new guide
+goes into that list and a new page of `docs/` into the template. There is no
+Markdown of the pages in the build, as Read the Docs converts a page for a
+request with `Accept: text/markdown`, and no `llms-full.txt`, as the whole
+documentation is megabytes of text, more than the context of a model.
+
 The guides of Mojolicious, `Mojolicious::Guides::*`, are pages of
 `docs/guides`, as `tutorial.rst` for `Mojolicious::Guides::Tutorial`, which
 start as ports, with the sections and the wording of Mojo and the forms of

@@ -199,13 +199,14 @@ lint:
         - t/Pyjoyment/json_config_lite_app.json
         - t/Pyjoyment/toml_config_lite_app.toml
         - t/Pyjoyment/yaml_config_lite_app*.yml
-    # Benchmarks, examples and tests that need other libraries, which are not
-    # installed for the project, as the servers of the dependency group
-    # "servers" and pytest of "pytest"
+    # Benchmarks, examples, tests and the configuration of Sphinx, which need
+    # other libraries that are not installed for the project, as the servers of
+    # the dependency group "servers" and pytest of "pytest"
     - linters:
         - pyright
       paths:
         - benchmarks/**
+        - docs/conf.py
         - docs/guides/django/**
         - examples/aws/s3.py
         - examples/mount/hello_mangum.py
