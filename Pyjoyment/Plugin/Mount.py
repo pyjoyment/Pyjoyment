@@ -88,6 +88,12 @@ and the log a warning, as the application could not tell that the body was
 cut off, where an action of :mod:`Pyjoyment` checks
 :attr:`~Pyjo.Message.Pyjo_Message.is_limit_exceeded`.
 
+Such an application gets the whole body with its length, so on a route with the
+value ``stream_request`` of the stash it is called at the end of the request
+too, while the hooks and the callbacks of
+:meth:`~Pyjoyment.Routes.Route.Pyjoyment_Routes_Route.under` run once its
+headers are complete, and can reject it before its body arrives.
+
 The static files of :mod:`Pyjoyment.Static` are served before the routes, also
 the bundled ``favicon.ico`` of :attr:`~Pyjoyment.Static.Pyjoyment_Static.extra`,
 so an application mounted on ``/`` has its own ``favicon.ico`` in a directory

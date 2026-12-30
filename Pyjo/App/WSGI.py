@@ -144,9 +144,7 @@ class Pyjo_App_WSGI(Pyjo.App.object):
             if not Pyjo.App._within(c):  # pyright: ignore[reportPrivateUsage]
                 return Pyjo.App._not_found(c)  # pyright: ignore[reportPrivateUsage]
             c.render_later()
-        if Pyjo.App._cut_off(self, tx, c):  # pyright: ignore[reportPrivateUsage]
-            return
-        _Call(self, application, tx, c).start()
+        Pyjo.App._start(self, tx, c, lambda: _Call(self, application, tx, c).start())  # pyright: ignore[reportPrivateUsage]
 
     def server(self, server: Pyjo.Server.object) -> None:
         """::

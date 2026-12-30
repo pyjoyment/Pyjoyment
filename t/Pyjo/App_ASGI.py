@@ -163,6 +163,16 @@ with subtest('Body over a limit'):
         limited.log.level = 'fatal'
         BodyLimit.check(limited)
 
+with subtest('Body that streams into a route'):
+    # The length of the body, which is the one that the application was told
+    def length(res):
+        size = sum(len(message['body']) for message in res.json('/messages'))
+        is_ok(int(dict(res.json('/headers')).get('content-length', 0)), size, 'right content length')
+        return size
+
+    with Pyjo.App.ASGI.new(app=echo) as streamed:
+        BodyLimit.check_stream(streamed, length)
+
 with subtest('Path of a route'):
     with Pyjo.App.ASGI.new(app=echo) as asgi:
         t = Pyjo.Test.Pyjo.new(application(asgi))

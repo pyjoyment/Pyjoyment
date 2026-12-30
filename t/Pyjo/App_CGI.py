@@ -270,6 +270,16 @@ with subtest('Body over a limit'):
         limited.log.level = 'fatal'
         BodyLimit.check(limited)
 
+with subtest('Body that streams into a route'):
+    # The length of the body, which is the one that the application was told
+    def length(res):
+        size = len(res.json('/body') or '')
+        is_ok(int(res.json('/env/CONTENT_LENGTH') or 0), size, 'right content length')
+        return size
+
+    with Pyjo.App.CGI.new(script=env_cgi) as streamed:
+        BodyLimit.check_stream(streamed, length)
+
 with subtest('Directory of the programs'):
     with Pyjo.App.CGI.new(document_root=root.to_str()) as cgi:
         t = Pyjo.Test.Pyjo.new(application(cgi, '/cgi-bin'))

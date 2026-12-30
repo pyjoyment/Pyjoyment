@@ -75,6 +75,7 @@ import Pyjo.Util
 import os
 import sys
 
+from collections.abc import Callable
 from types import TracebackType
 from typing import Any, Self, overload
 
@@ -414,9 +415,9 @@ def _not_found(c: Any) -> Any:  # pyright: ignore[reportUnusedFunction]
 # Not in Mojolicious: the answer 413 to a request whose body was cut off at a limit, as max_request_size, before the
 # application is called, as it has no is_limit_exceeded to check, which an action of Pyjoyment has, and the length that it
 # gets would be the one of what is left
-def _cut_off(app: Pyjo_App, tx: Any, c: Any) -> bool:  # pyright: ignore[reportUnusedFunction]
+def _cut_off(app: Pyjo_App, tx: Any, c: Any) -> bool:
     req = tx.req
-    if tx.is_websocket or not req._cut_off:
+    if not req._cut_off:
         return False
     app.log.warn(f'{req.error["message"]}, 413 without a call of the application')
     res = tx.res
@@ -428,6 +429,38 @@ def _cut_off(app: Pyjo_App, tx: Any, c: Any) -> bool:  # pyright: ignore[reportU
     else:
         tx.resume()
     return True
+
+
+# Not in Mojolicious: the call of an application of another framework, which gets the whole body with its length, so that a
+# route whose value stream_request runs it once the headers of the request are complete waits for the end of the request
+def _start(app: Pyjo_App, tx: Any, c: Any, start: Callable[[], None]) -> None:  # pyright: ignore[reportUnusedFunction]
+    if tx.is_websocket:
+        return start()
+
+    # The body goes to the content again instead of its iterator, with the limit of the size of the request
+    req = tx.req
+    req._keep_body()
+    if req.is_finished or not tx.stream_request:
+        if not _cut_off(app, tx, c):
+            start()
+        return
+
+    start = Pyjo.Util._bind_context(start)  # pyright: ignore[reportPrivateUsage]
+
+    def finish(req: Any) -> None:
+        tx.unsubscribe('finish', gone)
+        # The request may have its response already, as the 504 of its request_timeout
+        if c is not None and c.stash().get('mojo.finished'):
+            return
+        if not _cut_off(app, tx, c):
+            start()
+
+    # The connection is gone before the end of the request
+    def gone(tx: Any) -> None:
+        req.unsubscribe('finish', finish)
+
+    req.on('finish', finish)
+    tx.on('finish', gone)
 
 
 # The environment of CGI for the request, as an application of another framework gets it: the path that a route embeds

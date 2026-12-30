@@ -472,6 +472,18 @@ with subtest('Body over a limit'):
         limited.log.level = 'fatal'
         BodyLimit.check(limited)
 
+with subtest('Body that streams into a route'):
+    # The length of the body, which is the one that the application was told
+    def length(res):
+        event = res.json('/event')
+        data = event.get('body') or ''
+        size = len(base64.b64decode(data) if event['isBase64Encoded'] else data)
+        is_ok(int(event['headers'].get('content-length', 0)), size, 'right content length')
+        return size
+
+    with function('echo') as streamed:
+        BodyLimit.check_stream(streamed, length)
+
 with subtest('Process kept'):
     with function('pid') as fcn:
         t = Pyjo.Test.Pyjo.new(fcn)

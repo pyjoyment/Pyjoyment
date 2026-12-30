@@ -186,6 +186,16 @@ class Pyjo_Content_Single(Pyjo.Content.object):
         self.emit('upgrade', multi)
         return multi.parse()
 
+    # Not in Mojolicious: the end of the iterator of the body, whose chunks that nothing has taken go to the asset, as the
+    # rest of the body does
+    def _keep_body(self) -> None:
+        if (iterator := self._chunks_iterator) is None:
+            return
+        self._chunks_iterator = None
+        self.on('read', self._read)
+        for chunk in iterator.release(self):
+            self._read(self, chunk)
+
 
 # The default content parser
 def _read(single: Pyjo_Content_Single, chunk: bytes) -> None:
