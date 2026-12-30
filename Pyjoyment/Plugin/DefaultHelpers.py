@@ -195,10 +195,7 @@ seconds. ``None`` stops it. ::
     # A stream of events whose connection stays open while it waits
     @app.routes.get('/events', {'heartbeat': 15})
     async def events(c):
-        c.write_sse()
-        async for chunk in llm.stream(c.param('q')):
-            c.write_sse({'text': chunk})
-        c.finish()
+        await c.stream_sse(llm.stream(c.param('q')))
 
 inactivity_timeout ::
 

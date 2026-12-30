@@ -77,6 +77,7 @@ of Mojolicious 9.58.
 # No imports, for security reasons!
 import Pyjo.Base
 import Pyjo.Exception
+import Pyjo.Iterator
 import Pyjo.Path
 import Pyjo.Promise
 import Pyjo.String.Bytes
@@ -91,7 +92,7 @@ import re
 import sys
 import weakref
 
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterable, Awaitable, Callable, Iterable, Mapping
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Concatenate, Self, cast, overload
 
@@ -1006,6 +1007,70 @@ class Pyjoyment_Controller(_Base):
         if not args and not values:
             return self._stash
         return Pyjo.Util._stash('stash', self, args, values)  # pyright: ignore[reportPrivateUsage]
+
+    # Not in Mojolicious: the events of an iterator, as the stream of a model of language, in one call
+    def stream_sse(
+        self, source: AsyncIterable[str | Mapping[str, Any]] | Iterable[str | Mapping[str, Any]]
+    ) -> Pyjo.Promise.object:
+        """::
+
+            promise = c.stream_sse(source)
+
+        Write the elements of an asynchronous iterable, as an async generator,
+        or of an iterable as Server-Sent Events (SSE), and finish the response
+        after the last one. An element is the text of an event, or the event
+        itself, as :meth:`write_sse` takes it. Returns a :mod:`Pyjo.Promise`
+        object, which is fulfilled once the stream has ended. Note that this
+        method is **EXPERIMENTAL** and might change without warning! ::
+
+            # The answer of a model, as it comes, and an event of its end
+            async def answer(prompt):
+                async for text in model.stream(prompt):
+                    yield text
+                yield {'type': 'done', 'text': 'stop'}
+
+            await c.stream_sse(answer(c.param('prompt')))
+
+        The next element is taken once the event before it has been written, so
+        a slow client slows the source down. When the connection is closed
+        first, the iteration is cancelled where it waits, and an async generator
+        is closed, so that its ``finally`` and ``async with`` blocks run and end
+        what it reads from, as the request to a model.
+
+        The headers of the response are written at once, before the first
+        element, so that the client and the ``heartbeat`` of the route do not
+        wait for it. An exception of the source therefore comes too late for an
+        error page: it is logged, and the stream ends, which a client cannot
+        tell from its end after the last element. An event of the end, as in the
+        example, and one of an error that the generator catches tell it.
+        """
+        given: Any = source
+        if isinstance(given, str | bytes | Mapping) or not isinstance(given, AsyncIterable | Iterable):
+            hint = ', await it first' if isinstance(given, Awaitable) else ''
+            name = type(source).__name__
+            raise TypeError(f'Events come from an iterable or an asynchronous iterable, not from "{name}"{hint}')
+
+        def write(event: Any, num: int) -> Pyjo.Promise.object:
+            if not isinstance(event, str | Mapping):
+                raise TypeError(f'An event is a string or a dict, not "{type(event).__name__}"')
+            return self.write_sse_p({'text': event} if isinstance(event, str) else cast(dict[str, Any], event))
+
+        def end(*args: Any) -> None:
+            self.finish()
+
+        self.write_sse()
+        promise = Pyjo.Iterator.new(source).each_p(write).then(end)
+
+        # An action that is a coroutine function is cancelled with the promise that it awaits, and any other one is not
+        ref = weakref.ref(promise)
+
+        def cancel(tx: 'Pyjo.Transaction.object') -> None:
+            if not tx.res.is_finished and (promise := ref()) is not None:
+                self._stash['pyjo.cancelled'] = True
+                promise.cancel()
+
+        self._transaction().on('finish', cancel)
+        return promise
 
     def url_for(
         self, target: 'str | dict[str, Any] | Pyjo.URL.object | None' = None, /, *args: dict[str, Any], **values: Any

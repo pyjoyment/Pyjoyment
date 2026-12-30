@@ -786,6 +786,24 @@ with subtest('Server-Sent Events web service'):
         t.get_sse_ok('/time').status_is(200).sse_ok().sse_type_is('time').sse_text_like(r'^\d+$')
         t.sse_ok().sse_type_is('time').sse_finish_ok()
 
+    with cookbook('chat') as t:
+        t.get_ok('/').status_is(200).content_like(re.compile(r"new EventSource\('/answer\?' \+ prompt\)"))
+        t.get_sse_ok('/answer?prompt=Hi+there').status_is(200)
+        for text in ('You ', 'have ', 'asked: ', 'Hi ', 'there '):
+            t.sse_ok().sse_type_is('message').sse_text_is(text)
+        t.sse_ok().sse_type_is('done').sse_finished_ok()
+
+        # A model that fails after a part of its answer
+        async def model(prompt):
+            yield 'You '
+            raise ValueError('Overloaded')
+
+        sandbox('chat').model = model
+        with t.app.log.capture('error') as logs:
+            t.get_sse_ok('/answer?prompt=Hi').sse_ok().sse_text_is('You ')
+            t.sse_ok().sse_type_is('failed').sse_text_is('Please try again later.').sse_finished_ok()
+        like_ok(str(logs), re.compile(r'Model failed: Overloaded'), 'logged')
+
 with subtest('Streaming multipart uploads'):
     with cookbook('upload') as t:
         t.get_ok('/').status_is(200).element_exists('form[enctype="multipart/form-data"] input[name="example"]')

@@ -784,6 +784,30 @@ with subtest('write_p, write_chunk_p and write_sse_p'):
     is_ok(request(app, '/chunk').res.body, b'Hello World!', 'chunked')
     Pyjo.Test.Pyjo.new(app).get_sse_ok('/sse').sse_ok().sse_text_is('Hello World!').sse_finished_ok()
 
+with subtest('stream_sse'):
+    app = Pyjoyment.new()
+    app.log.level = 'fatal'
+
+    class model:
+        @staticmethod
+        async def stream(prompt):
+            for text in ('Hello ', prompt):
+                yield text
+
+    # The answer of a model, as it comes, and an event of its end
+    async def answer(prompt):
+        async for text in model.stream(prompt):
+            yield text
+        yield {'type': 'done', 'text': 'stop'}
+
+    @app.routes.get('/')
+    async def stream(c):
+        await c.stream_sse(answer(c.param('prompt')))
+
+    t = Pyjo.Test.Pyjo.new(app)
+    t.get_sse_ok('/?prompt=Pyjo').sse_ok().sse_text_is('Hello ').sse_ok().sse_text_is('Pyjo')
+    t.sse_ok().sse_type_is('done').sse_text_is('stop').sse_finished_ok()
+
 with subtest('write_sse'):
     app = Pyjoyment.new()
     app.log.level = 'fatal'

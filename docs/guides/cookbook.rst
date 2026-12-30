@@ -2525,6 +2525,27 @@ With ``async`` and ``await`` you can also use
 :meth:`Pyjoyment.Controller.Pyjoyment_Controller.write_sse_p` to send events in a
 loop, which is cancelled where it waits once the connection has been closed.
 
+:meth:`Pyjoyment.Controller.Pyjoyment_Controller.stream_sse` does it in one call
+for the elements of an iterator, as the answer of a model of language that
+an SDK gives piece by piece.
+
+.. literalinclude:: cookbook/chat.py
+    :language: python
+    :caption: myapp.py
+
+Each piece of text is an event of its own, and a :class:`dict` is an event
+with a type. The next piece is taken once the one before it has been written,
+and when the client goes away, the iteration is cancelled where it waits, with
+the request to the model, whose answer nobody reads anymore.
+A stream of an SDK that is an asynchronous context manager belongs into an
+``async with`` block of the generator, which closes it then too.
+
+The response starts before the first piece, so an error of the model has no
+error page anymore, and the end of a stream that has failed looks to the
+client as any other end. That is why the generator catches the exception, and
+sends an event for each of the two ends. A model that thinks for minutes needs
+the timeouts of :ref:`cookbook-long-requests` too.
+
 Streaming multipart uploads
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
