@@ -254,8 +254,10 @@ routes
 ::
 
     $ ./myapp.py routes
+    $ ./myapp.py routes --json
 
-Use :mod:`Pyjoyment.Command.routes` to list application routes.
+Use :mod:`Pyjoyment.Command.routes` to list application routes, also as JSON
+or YAML for a program.
 
 stdio
 ~~~~~

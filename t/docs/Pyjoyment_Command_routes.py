@@ -1,3 +1,4 @@
+import Pyjo.JSON
 import Pyjoyment
 import Pyjoyment.Command.routes
 
@@ -20,6 +21,11 @@ with subtest('Synopsis'):
     with contextlib.redirect_stdout(buffer):
         routes.run('-v')
     like_ok(buffer.getvalue(), r'^/foo +\.\.\.\. +GET +"foo" +\^/foo', 'verbose')
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        routes.run('--json')
+    documents = Pyjo.JSON.from_json(buffer.getvalue())
+    is_deeply_ok([(route['path'], route['name']) for route in documents], [('/foo', 'foo')], 'JSON')
 
 with subtest('Attributes'):
     is_ok(Pyjoyment.Command.routes.new().description, 'Show available routes', 'description')

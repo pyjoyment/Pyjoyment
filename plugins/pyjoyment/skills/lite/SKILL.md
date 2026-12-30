@@ -214,6 +214,7 @@ python app.py prefork -w 4                          # workers in processes of th
 pyjo-reload app.py                                  # restarts when the files change
 python app.py reload                                # the same, as a command of the application
 python app.py routes                                # the routes and their names
+python app.py routes --json                         # the same with their actions, for jq, since Pyjoyment 0.8
 python app.py get /users/23                         # a request without a server
 uvx --from Pyjoyment pyjo generate lite-app app.py  # a new script
 PYJO_MODE=production python app.py daemon
