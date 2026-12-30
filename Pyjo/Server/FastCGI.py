@@ -349,6 +349,10 @@ class Pyjo_Server_FastCGI(Pyjo.Base.object):
             if len(body):
                 tx.req.parse(bytes(body))
 
+        # Not in Mojolicious: a body that ends before its length ends for the action that it streams into too
+        if tx.stream_request:
+            tx.req.finish()
+
         if error := tx.req.error:
             self._trace(error['message'])
 

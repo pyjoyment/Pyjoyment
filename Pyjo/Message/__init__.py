@@ -701,12 +701,9 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
 
         # Check message size (including decompressed content)
         content = self.content
-        gz = content._gz is not None  # pyright: ignore[reportPrivateUsage]
         # Not in Mojolicious: a body that goes to an iterator, which keeps none of it, has no limit
         iterated = content._chunks_iterator is not None  # pyright: ignore[reportPrivateUsage]
-        if (
-            max and not iterated and (max < self._raw_size or gz and max < content._gz_total)  # pyright: ignore[reportPrivateUsage]
-        ):
+        if not iterated and self._is_too_large():
             return self._limit_exceeded('Maximum message size exceeded')
 
         # Check header size
@@ -851,6 +848,23 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
                 cached.setdefault(obj.name, []).append(obj)
 
         return self._cached[method].get(name, [])
+
+    # The check of parse for the size of the message, which _keep_body makes too
+    def _is_too_large(self) -> bool:
+        max, content = self.max_message_size, self.content
+        gz = content._gz is not None  # pyright: ignore[reportPrivateUsage]
+        return bool(max and (max < self._raw_size or gz and max < content._gz_total))  # pyright: ignore[reportPrivateUsage]
+
+    # Not in Mojolicious: the body kept by the content again instead of by its iterator, with the limit of its size, also
+    # for what has arrived already, for an application that takes a body as a whole
+    def _keep_body(self) -> None:
+        content = self.content
+        if content._chunks_iterator is None:  # pyright: ignore[reportPrivateUsage]
+            return
+        _single(content)._keep_body()  # pyright: ignore[reportPrivateUsage]
+        if self._is_too_large():
+            self._cut_off = True
+            self._limit_exceeded('Maximum message size exceeded')
 
     def _limit_exceeded(self, message: str) -> Self:
         # Renamed from Mojolicious: _limit, the attribute _limit is the flag

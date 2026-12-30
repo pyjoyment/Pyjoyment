@@ -165,6 +165,10 @@ class Pyjo_Server_CGI(Pyjo.Server.object):
             if length <= 0:
                 break
 
+        # Not in Mojolicious: a body that ends before its length ends for the action that it streams into too
+        if tx.stream_request:
+            req.finish()
+
         # Unlike Mojolicious: the response once the application resumes the transaction, as the daemon writes it, as the
         # event loop runs while the script waits, where Mojo writes the default response of a later one
         resumed: list[Any] = []

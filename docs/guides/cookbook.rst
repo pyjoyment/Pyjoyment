@@ -2581,9 +2581,11 @@ bidirectional stream of gRPC does.
 
 The route is matched by the headers of the request before the hooks
 ``before_dispatch`` and ``before_routes``, which, as the callbacks of
-:ref:`under <routing-under>`, see the request without its body. A response
-that ends before the request closes its connection on HTTP/1.1, and resets
-the stream of the request on HTTP/2.
+:ref:`under <routing-under>`, see the request without its body. An application
+of another framework that :mod:`Pyjoyment.Plugin.Mount` mounts on such a route
+gets the whole body, at the end of the request, with the limit of
+``max_request_size``. A response that ends before the request closes its
+connection on HTTP/1.1, and resets the stream of the request on HTTP/2.
 
 More event loops
 ~~~~~~~~~~~~~~~~

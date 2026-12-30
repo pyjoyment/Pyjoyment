@@ -250,6 +250,10 @@ class Pyjo_Server_Lambda(Pyjo.Server.object):
         if request.body:
             req.parse(request.body)
 
+        # Not in Mojolicious: a body that ends before its length ends for the action that it streams into too
+        if tx.stream_request:
+            req.finish()
+
         # The response, which the application can give later
         resumed: list[bool] = []
 

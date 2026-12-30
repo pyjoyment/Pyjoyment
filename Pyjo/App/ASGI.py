@@ -211,14 +211,16 @@ class Pyjo_App_ASGI(Pyjo.App.object):
             if not Pyjo.App._within(c):  # pyright: ignore[reportPrivateUsage]
                 return Pyjo.App._not_found(c)  # pyright: ignore[reportPrivateUsage]
             c.render_later()
-        if Pyjo.App._cut_off(self, tx, c):  # pyright: ignore[reportPrivateUsage]
-            return
-        call = _WebSocket(self, application, tx, c) if tx.is_websocket else _Call(self, application, tx, c)
 
-        # The lifespan of the application starts with its first request, which waits for its startup
-        if (lifespan := self._lifespan()).ready:
-            return call.start(lifespan)
-        lifespan.started.then(lambda *args: call.start(lifespan))
+        def start() -> None:
+            call = _WebSocket(self, application, tx, c) if tx.is_websocket else _Call(self, application, tx, c)
+
+            # The lifespan of the application starts with its first request, which waits for its startup
+            if (lifespan := self._lifespan()).ready:
+                return call.start(lifespan)
+            lifespan.started.then(lambda *args: call.start(lifespan))
+
+        Pyjo.App._start(self, tx, c, start)  # pyright: ignore[reportPrivateUsage]
 
     def server_stopped(self, server: Any) -> Pyjo.Promise.object | None:
         """::

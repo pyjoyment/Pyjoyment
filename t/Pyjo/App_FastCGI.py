@@ -213,6 +213,18 @@ with subtest('Body over a limit'):
         limited.log.level = 'fatal'
         BodyLimit.check(limited, '/env')
 
+with subtest('Body that streams into a route'):
+    # The length of the body, which is the one that the application was told
+    def length(res):
+        size = int(res.json('/env/CONTENT_LENGTH') or 0)
+        # The application, which is one of Pyjoyment, parses the parts of a multipart body
+        if not (res.json('/env/CONTENT_TYPE') or '').startswith('multipart/'):
+            is_ok(len(res.json('/body')), size, 'right content length')
+        return size
+
+    with Pyjo.App.FastCGI.new(url=URL) as streamed:
+        BodyLimit.check_stream(streamed, length, '/env')
+
 with subtest('Path of a route'):
     with Pyjo.App.FastCGI.new(url=URL) as fcgi:
         t = Pyjo.Test.Pyjo.new(application(fcgi))

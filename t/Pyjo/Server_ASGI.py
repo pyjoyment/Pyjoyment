@@ -1,6 +1,7 @@
 import Pyjo.IOLoop
 import Pyjo.Reactor.Asyncio
 import Pyjo.Server.ASGI
+import Pyjoyment
 
 from Pyjo.Test import *
 from Pyjo.WebSocket import WS_PING, WS_PONG
@@ -114,6 +115,22 @@ with subtest('Empty request body without Content-Length'):
     ASGIClient.run(app, *ASGIClient.http('GET', '/'))
     is_ok(got['length'], None, 'no "Content-Length" value')
     ok(got['finished'], 'request is finished')
+
+with subtest('Request body that streams into an action and ends before its length'):
+    app = Pyjoyment.new()
+    app.log.level = 'fatal'
+
+    async def streamed(c):
+        size = 0
+        async for chunk in c.req.content:
+            size += len(chunk)
+        c.render(text=str(size))
+
+    app.routes.post('/', {'stream_request': True}, streamed)
+    scope, messages = ASGIClient.http('POST', '/', headers=[(b'content-length', b'10')])
+    messages = [{'type': 'http.request', 'body': b'Hello', 'more_body': True}, {'type': 'http.disconnect'}]
+    sent = ASGIClient.run(Pyjo.Server.ASGI.new(app=app).to_asgi_app(), scope, messages)
+    is_ok(ASGIClient.response(sent)[2], b'5', 'what has arrived')
 
 with subtest('Addresses'):
     got = {}

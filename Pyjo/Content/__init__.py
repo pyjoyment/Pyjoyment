@@ -1003,6 +1003,17 @@ class _Chunks:
             content.emit('backpressure', False)
         return chunk
 
+    # The chunks that nothing has taken, for a content that keeps its body again
+    def release(self, content: Pyjo_Content) -> list[bytes]:
+        content.unsubscribe('read', self._read)
+        chunks = list(self._chunks)
+        self._chunks.clear()
+        self._size = 0
+        if self._full:
+            self._full = False
+            content.emit('backpressure', False)
+        return chunks
+
     def _add(self, content: Pyjo_Content, chunk: bytes) -> None:
         self._chunks.append(chunk)
         self._size += len(chunk)

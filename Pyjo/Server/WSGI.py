@@ -198,6 +198,10 @@ class Pyjo_Server_WSGI(Pyjo.Server.object):
                 if length <= 0:
                     break
 
+        # Not in Mojolicious: a body that ends before its length ends for the action that it streams into too
+        if tx.stream_request:
+            req.finish()
+
         # Unlike Mojolicious: a response given later than the request event, as the one of an application that a route
         # embeds, is waited for while the event loop runs, where Mojo takes the response at the end of the event
         resumed: list[bool] = []
