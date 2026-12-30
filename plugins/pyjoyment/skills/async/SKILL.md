@@ -287,6 +287,10 @@ app.start()
   `heartbeat` there, or `c.heartbeat(15)`, writes a comment of Server-Sent
   Events, or a ping of a WebSocket, while the stream waits, for a proxy with
   an idle timeout of its own.
+- A loop of `c.write_sse` over the stream of a model fills the memory when the
+  client is slow: `await c.stream_sse(events())`, since Pyjoyment 0.8, writes
+  the strings and the events of an async generator one after another, finishes
+  the response, and closes the generator when the client goes away.
 - An action of a whole request waits for the end of its body. One that reads
   the body as it arrives, as an upload counted or stored piece by piece, or a
   stream of a client, has the value `stream_request` of the stash of its
