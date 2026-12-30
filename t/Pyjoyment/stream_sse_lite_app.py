@@ -141,10 +141,15 @@ def returned_plain(c):
     return c.stream_sse(stuck('back'))
 
 
-# A source that is silent, as a model that thinks, with the comments of the heartbeat
+# A source that is silent before its only element and after it, as a model that thinks, with the comments of the heartbeat
 @get('/silent', {'heartbeat': 0.05})
 async def silent(c):
-    await c.stream_sse(model('silent', 1, 0.4))
+    async def source():
+        await Pyjo.Promise.timer(0.3)
+        yield 'one'
+        await Pyjo.Promise.timer(0.3)
+
+    await c.stream_sse(source())
 
 
 # More than the buffers of a client that does not read
@@ -211,8 +216,9 @@ with subtest('Source that is no iterable, before the response starts'):
         t.get_ok(f'/type/{name}').status_is(500).content_like(f'not from "{type}"', name)
     t.get_ok('/type/coroutine').status_is(500).content_like('not from "coroutine", await it first')
 
-with subtest('Heartbeat before the first element'):
-    t.get_ok('/silent').status_is(200).content_like(r'\A: heartbeat\r\n\r\n(?s:.)*data: silent 1\r\n\r\n\Z')
+with subtest('Heartbeat while the source is silent'):
+    beats = r'(?:: heartbeat\r\n\r\n)+'
+    t.get_ok('/silent').status_is(200).content_like(rf'\A{beats}data: one\r\n\r\n{beats}\Z')
 
 with subtest('Backpressure of a client that does not read'):
     events.clear()
