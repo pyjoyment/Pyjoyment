@@ -126,6 +126,9 @@ in the skill `deploy`.
 - `PYJO_REACTOR=Pyjo.Reactor.Poll` cannot run the ASGI application, and
   `await ua.get_p(...)` in an `async def` view of WSGI fails there with
   `Task got bad yield`.
+- An upload over 16 MiB is `413`, as gunicorn has no limit of the body and
+  Pyjoyment has: `app.max_request_size = 1073741824`, or `0` for none. Up to
+  Pyjoyment 0.7 the project gets it cut off, without an error.
 - `Health` without `healthz=None` answers the `/healthz` of the project
   itself, before its routes.
 - A check with `connection.cursor()` alone keeps a connection that the

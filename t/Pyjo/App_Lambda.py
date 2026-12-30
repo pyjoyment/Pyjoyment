@@ -10,10 +10,15 @@ import Pyjoyment
 from Pyjo.Test import *
 
 import base64
+import importlib
 import os
 import re
 import sys
 import time
+
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
+BodyLimit = importlib.import_module('BodyLimit')
 
 
 if os.name == 'nt':
@@ -461,6 +466,11 @@ with subtest('Errors'):
         re.compile(r'^Invalid Lambda payload format "3\.0"'),
         'invalid payload format',
     )
+
+with subtest('Body over a limit'):
+    with function('echo') as limited:
+        limited.log.level = 'fatal'
+        BodyLimit.check(limited)
 
 with subtest('Process kept'):
     with function('pid') as fcn:

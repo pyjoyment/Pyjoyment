@@ -81,6 +81,13 @@ an application of another framework does not get, as its ``SCRIPT_NAME`` or
 the ones of PromQL do, with the rest of it for the application in its group
 ``path``.
 
+An application of another framework does not get a request whose body is over
+:attr:`~Pyjoyment.Pyjoyment_App.max_request_size` of the application that
+mounts it, 16 MiB by default, or has too many parts: the client gets ``413``,
+and the log a warning, as the application could not tell that the body was
+cut off, where an action of :mod:`Pyjoyment` checks
+:attr:`~Pyjo.Message.Pyjo_Message.is_limit_exceeded`.
+
 The static files of :mod:`Pyjoyment.Static` are served before the routes, also
 the bundled ``favicon.ico`` of :attr:`~Pyjoyment.Static.Pyjoyment_Static.extra`,
 so an application mounted on ``/`` has its own ``favicon.ico`` in a directory

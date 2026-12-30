@@ -15,9 +15,15 @@ from Pyjo.WebSocket import WS_PING, WS_PONG
 import asyncio
 import concurrent.futures
 import http.client
+import importlib
 import json
 import os
 import re
+import sys
+
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
+BodyLimit = importlib.import_module('BodyLimit')
 
 
 # The connection scope of the request, and the messages of the body that the application receives
@@ -151,6 +157,11 @@ with subtest('Body in a file'):
             del os.environ['PYJO_MAX_MEMORY_SIZE']
         else:
             os.environ['PYJO_MAX_MEMORY_SIZE'] = max_memory_size
+
+with subtest('Body over a limit'):
+    with Pyjo.App.ASGI.new(app=echo) as limited:
+        limited.log.level = 'fatal'
+        BodyLimit.check(limited)
 
 with subtest('Path of a route'):
     with Pyjo.App.ASGI.new(app=echo) as asgi:
