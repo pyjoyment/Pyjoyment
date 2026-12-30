@@ -232,6 +232,10 @@ class Pyjo_Server_ASGI(Pyjo.Server.object):
                 if req.is_finished:
                     break
 
+        # Not in Mojolicious: a body that ends before its length ends for the action that it streams into too
+        if tx.stream_request:
+            req.finish()
+
         resumed = _Resumed(tx)
         tx.on('abort', resumed.resume)
         try:

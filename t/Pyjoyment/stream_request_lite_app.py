@@ -1,12 +1,20 @@
 import Pyjo.IOLoop
 import Pyjo.Promise
+import Pyjo.Server.CGI
+import Pyjo.Server.Lambda
+import Pyjo.Server.WSGI
 import Pyjo.Test.Pyjo
 
 from Pyjo.Test import *
 from Pyjoyment.Lite import app, group, post, under
 
+import io
+import os
 import socket
+import sys
 import time
+
+from unittest.mock import patch
 
 
 # Not in Mojolicious: the action of a route with the value stream_request of the stash, which runs once the headers of
@@ -197,5 +205,39 @@ with subtest('A request without a body'):
     events.clear()
     t.post_ok('/echo').status_is(200).json_is('/body', '')
     is_deeply_ok(events, ['started', 'ended'], 'no chunks')
+
+# The web server of these servers gives less than the length of the request, as of a client that went away
+with subtest('A body that ends before its length'):
+    env = {'REQUEST_METHOD': 'POST', 'PATH_INFO': '/group', 'SCRIPT_NAME': '', 'CONTENT_LENGTH': '10'}
+    env.update(HTTP_HOST='localhost:8080', SERVER_PROTOCOL='HTTP/1.0')
+
+    wsgi_app = Pyjo.Server.WSGI.new(app=app).to_wsgi_app()
+    body = wsgi_app({**env, 'wsgi.input': io.BytesIO(b'Hello')}, lambda status, headers, exc_info=None: None)
+    is_ok(b''.join(body), b'5', 'WSGI')
+    body.close()
+
+    stdout = io.BytesIO()
+    with (
+        patch.dict(os.environ, env, clear=True),
+        patch.object(sys, 'stdin', io.TextIOWrapper(io.BytesIO(b'Hello'))),
+        patch.object(sys, 'stdout', io.TextIOWrapper(stdout, write_through=True)),
+    ):
+        Pyjo.Server.CGI.new(app=app).run()
+        output = stdout.getvalue()
+    like_ok(output, rb'\x0d\x0a\x0d\x0a5$', 'CGI')
+
+    event = {
+        'version': '2.0',
+        'rawPath': '/group',
+        'rawQueryString': '',
+        'headers': {'host': 'localhost', 'content-length': '10'},
+        'requestContext': {
+            'http': {'method': 'POST', 'path': '/group', 'protocol': 'HTTP/1.1', 'sourceIp': '192.0.2.1'},
+            'stage': '$default',
+        },
+        'body': 'Hello',
+        'isBase64Encoded': False,
+    }
+    is_ok(Pyjo.Server.Lambda.new(app=app).to_lambda_app()(event, None)['body'], '5', 'Lambda')
 
 done_testing()

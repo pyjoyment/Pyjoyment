@@ -207,6 +207,14 @@ def upload(c):
     )
 
 
+@r.post('/streamed', {'stream_request': True})
+async def streamed(c):
+    size = 0
+    async for chunk in c.req.content:
+        size += len(chunk)
+    c.render(text=str(size))
+
+
 @r.get('/stream')
 def streaming(c):
     c.write_chunk(b'Hello ')
@@ -318,6 +326,12 @@ with subtest('Request body'):
     headers, body, end = client.response()
     like_ok(body, re.compile(rb'"length":12'), 'body without length')
     like_ok(body, re.compile(rb'"type":"text\\/plain"'), 'content type')
+
+    # Less than its length, for an action that it streams into
+    client = Client(address='127.0.0.1', port=port)
+    client.send(request(method='POST', path='/streamed', body=b'Hello', params={'CONTENT_LENGTH': '10'}))
+    headers, body, end = client.response()
+    is_ok(body, b'5', 'body that ends before its length')
 
     # No more of it is kept than the limit of a request
     app.max_request_size, max = 100000, app.max_request_size
