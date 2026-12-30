@@ -183,6 +183,8 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
         self._formdata: _FormData | None = None
         self._json: Any = None
         self._limit = False
+        # Not in Mojolicious: whether the limit has cut the message off, see _limit_exceeded
+        self._cut_off = False
         self._raw_size = 0
         self._state: str | None = None
 
@@ -853,6 +855,10 @@ class Pyjo_Message(Pyjo.EventEmitter.object):
     def _limit_exceeded(self, message: str) -> Self:
         # Renamed from Mojolicious: _limit, the attribute _limit is the flag
         self._limit = True
+        # Not in Mojolicious: a limit of the parser ends the message before its end, while the ones of cookies and
+        # parameters are checked once they are read, usually of a whole message, which the error finishes too
+        if not self._finished:
+            self._cut_off = True
         self.error = {'message': message}
         return self
 

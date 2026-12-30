@@ -286,6 +286,8 @@ class Pyjo_App_Lambda(Pyjo.App.object):
             if not Pyjo.App._within(c):  # pyright: ignore[reportPrivateUsage]
                 return Pyjo.App._not_found(c)  # pyright: ignore[reportPrivateUsage]
             c.render_later()
+        if Pyjo.App._cut_off(self, tx, c):  # pyright: ignore[reportPrivateUsage]
+            return
         _Invocation(self, tx, c).start()
 
     def _environment(self) -> '_Environment':

@@ -411,6 +411,25 @@ def _not_found(c: Any) -> Any:  # pyright: ignore[reportUnusedFunction]
     return c.helpers.reply.not_found()
 
 
+# Not in Mojolicious: the answer 413 to a request whose body was cut off at a limit, as max_request_size, before the
+# application is called, as it has no is_limit_exceeded to check, which an action of Pyjoyment has, and the length that it
+# gets would be the one of what is left
+def _cut_off(app: Pyjo_App, tx: Any, c: Any) -> bool:  # pyright: ignore[reportUnusedFunction]
+    req = tx.req
+    if tx.is_websocket or not req._cut_off:
+        return False
+    app.log.warn(f'{req.error["message"]}, 413 without a call of the application')
+    res = tx.res
+    res.code = 413
+    res.headers.content_type = 'text/plain'
+    res.body = res.default_message().encode()
+    if c is not None:
+        c.rendered()
+    else:
+        tx.resume()
+    return True
+
+
 # The environment of CGI for the request, as an application of another framework gets it: the path that a route embeds
 # the application under is SCRIPT_NAME, and the rest of it is PATH_INFO, as unescaped bytes in the characters 0-255
 def _cgi(tx: Any, c: Any) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
@@ -434,9 +453,9 @@ def _cgi(tx: Any, c: Any) -> dict[str, str]:  # pyright: ignore[reportUnusedFunc
     if (port := tx.remote_port) is not None:
         env['REMOTE_PORT'] = str(port)
 
-    # Headers, joined as CGI has them, and the length of the body, which is whole, as it has been read. A name with an
-    # underscore is left out, as nginx does, since it would be the one with a dash, as X_Forwarded_For that a client
-    # sends through a proxy that sets X-Forwarded-For
+    # Headers, joined as CGI has them, and the length of the body, which is whole, as _cut_off lets no other in. A name
+    # with an underscore is left out, as nginx does, since it would be the one with a dash, as X_Forwarded_For that a
+    # client sends through a proxy that sets X-Forwarded-For
     headers = req.headers
     for name in headers.names():
         if '_' in name:

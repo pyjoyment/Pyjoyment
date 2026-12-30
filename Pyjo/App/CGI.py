@@ -367,6 +367,8 @@ class _Response:
             if not Pyjo.App._within(c):  # pyright: ignore[reportPrivateUsage]
                 return Pyjo.App._not_found(c)  # pyright: ignore[reportPrivateUsage]
             c.render_later()
+        if Pyjo.App._cut_off(app, tx, c):  # pyright: ignore[reportPrivateUsage]
+            return
         cls(app, config, tx, c, *args).start()
 
     def start(self) -> None:

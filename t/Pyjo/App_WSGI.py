@@ -18,6 +18,7 @@ import asyncio
 import concurrent.futures
 import contextvars
 import http.client
+import importlib
 import os
 import re
 import sys
@@ -26,6 +27,10 @@ import time
 import wsgiref.util
 
 from wsgiref.validate import validator
+
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
+BodyLimit = importlib.import_module('BodyLimit')
 
 
 # The environment of the request without the objects of WSGI, and the body that the application reads
@@ -208,6 +213,11 @@ with subtest('Body in a file'):
             del os.environ['PYJO_MAX_MEMORY_SIZE']
         else:
             os.environ['PYJO_MAX_MEMORY_SIZE'] = max_memory_size
+
+with subtest('Body over a limit'):
+    with Pyjo.App.WSGI.new(app=echo) as limited:
+        limited.log.level = 'fatal'
+        BodyLimit.check(limited)
 
 with subtest('Path of a route'):
     with Pyjo.App.WSGI.new(app=echo) as wsgi:

@@ -132,6 +132,9 @@ plugin('Mount', {re.compile(r'/(?P<user>\w+)/blog(?P<path>/.*)?'): flask_app})
   the request is the 404 of the application that mounts it; a regular
   expression of the whole path, with its group `path`, is exact.
 - `PYJO_REACTOR=Pyjo.Reactor.Poll` cannot run an ASGI application.
+- A body over `app.max_request_size` of the application that mounts, 16 MiB by
+  default, is `413` without a call of the mounted one; up to Pyjoyment 0.7 the
+  mounted one gets it cut off, without an error.
 - `plugin('Health')` answers `/livez`, `/readyz` and `/healthz` before the
   routes, so a mounted application with a `/healthz` of its own, which its
   monitors request, loses it: `plugin('Health', healthz=None)`.

@@ -68,6 +68,9 @@ option.
       - ``PYJO_MAX_LINE_SIZE``
     * - ``--limit-request-fields``
       - ``PYJO_MAX_LINES``
+    * - none, the body has no limit
+      - ``app.max_request_size``, ``PYJO_MAX_MESSAGE_SIZE``: 16 MiB, over which
+        the client gets ``413``, and ``0`` for no limit
     * - ``--pid``
       - ``-P``, ``PYJO_PID_FILE``
     * - ``--worker-tmp-dir``, ``--control-socket``

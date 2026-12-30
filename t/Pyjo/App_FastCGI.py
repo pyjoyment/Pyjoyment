@@ -15,12 +15,17 @@ from Pyjo.Util import url_escape
 
 import concurrent.futures
 import http.client
+import importlib
 import os
 import re
 import socket
 import struct
 import sys
 import time
+
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
+BodyLimit = importlib.import_module('BodyLimit')
 
 
 # An application of Pyjoyment on the FastCGI server of Pyjo, in the event loop of the test, which gives the parameters
@@ -202,6 +207,11 @@ with subtest('Body'):
         t.post_ok('/env', body).status_is(200)
         is_ok(t.tx.res.json('/env/CONTENT_LENGTH'), '200000', 'right content length')
         ok(t.tx.res.json('/body') == body.decode(), 'right body')
+
+with subtest('Body over a limit'):
+    with Pyjo.App.FastCGI.new(url=URL) as limited:
+        limited.log.level = 'fatal'
+        BodyLimit.check(limited, '/env')
 
 with subtest('Path of a route'):
     with Pyjo.App.FastCGI.new(url=URL) as fcgi:

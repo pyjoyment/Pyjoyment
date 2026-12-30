@@ -11,10 +11,15 @@ from Pyjo.Test import *
 
 import concurrent.futures
 import http.client
+import importlib
 import os
 import re
 import sys
 import time
+
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'lib'))
+BodyLimit = importlib.import_module('BodyLimit')
 
 
 if os.name == 'nt':
@@ -259,6 +264,11 @@ with subtest('Body'):
         # More than the pipe takes at once
         body = b'0123456789' * 50000
         t.post_ok('/prefix', body).status_is(200).json_is('/body', body.decode())
+
+with subtest('Body over a limit'):
+    with Pyjo.App.CGI.new(script=env_cgi) as limited:
+        limited.log.level = 'fatal'
+        BodyLimit.check(limited)
 
 with subtest('Directory of the programs'):
     with Pyjo.App.CGI.new(document_root=root.to_str()) as cgi:
