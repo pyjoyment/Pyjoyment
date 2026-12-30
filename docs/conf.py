@@ -2,6 +2,7 @@
 
 import builtins
 import functools
+import glob
 import importlib.util
 import inspect
 import os
@@ -9,6 +10,10 @@ import re
 import subprocess
 import sys
 import tomllib
+
+from docutils import nodes
+from sphinx import addnodes
+from sphinx.util import logging
 
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -39,6 +44,9 @@ mermaid_init_config = {
     'sequence': {'mirrorActors': False},
 }
 
+# The template of llms.txt
+templates_path = ['_templates']
+
 # A diagram has its own size, where sphinxcontrib-mermaid makes each one 500 pixels high
 html_static_path = ['_static']
 html_css_files = ['mermaid.css']
@@ -51,6 +59,9 @@ COMMIT = (
 )
 
 SOURCE = f'https://github.com/pyjoyment/Pyjoyment/blob/{COMMIT}'
+RAW_SOURCE = f'https://raw.githubusercontent.com/pyjoyment/Pyjoyment/{COMMIT}'
+
+LOGGER = logging.getLogger(__name__)
 
 
 # The link [source] of a class, a function or a method goes to the lines of its source on GitHub; an object without
@@ -147,7 +158,66 @@ def source_link(app, pagename, templatename, context, doctree):
     context['pathto'] = lambda uri, *args, **kwargs: url if uri == sources else pathto(uri, *args, **kwargs)
 
 
+# The index of the documentation for language models, https://llmstxt.org, which
+# Read the Docs serves at the root of the domain from the default version, so its
+# links are absolute. Its text is in _templates/llms.txt, and the lists come from
+# the pages, so that a new guide, module or skill is in it; a page without a link
+# or a description is a warning, which fails the build.
+def write_llms_txt(app):
+    env, builder = app.env, app.builder
+    base = (os.environ.get('READTHEDOCS_CANONICAL_URL') or 'https://pyjoyment.readthedocs.io/en/stable/').rstrip('/')
+    linked = {'index', 'api/index'}
+
+    def url(page):
+        linked.add(page)
+        return f'{base}/{builder.get_target_uri(page)}'
+
+    def entry(title, url, description):
+        if not description:
+            LOGGER.warning('llms.txt: no description of %s', title)
+        return {'title': title, 'url': url, 'description': description.rstrip('.')}
+
+    # The descriptions of the guides are those of the list of guides/index.rst
+    descriptions = {}
+    for item in env.get_doctree('guides/index').findall(nodes.definition_list_item):
+        term, definition = item[0], item[-1]
+        for link in term.findall(addnodes.pending_xref):
+            if link['reftype'] == 'doc':
+                descriptions[f'guides/{link["reftarget"]}'] = ' '.join(definition.astext().split())
+    guides = [
+        entry(env.titles[page].astext(), url(page), descriptions.get(page, ''))
+        for page in env.toctree_includes['guides/index']
+    ]
+
+    # The title of a module is its name and its description, as "Pyjo.URL - Uniform Resource Locator"
+    modules = []
+    for page in env.toctree_includes['api/index']:
+        name, _, description = env.titles[page].astext().partition(' - ')
+        modules.append(entry(name, url(page), description))
+
+    # The first sentence of the description of a skill says what it is for, the others when an agent loads it
+    skills = []
+    for path in sorted(glob.glob(os.path.join(ROOT, 'plugins/pyjoyment/skills/*/SKILL.md'))):
+        with open(path, encoding='UTF-8') as f:
+            description = re.search(r'^description: (.+?\.)(?: |$)', f.read(), re.M)
+        file = os.path.relpath(path, ROOT).replace(os.sep, '/')
+        name = os.path.basename(os.path.dirname(path))
+        skills.append(entry(name, f'{RAW_SOURCE}/{file}', description.group(1) if description else ''))
+
+    text = (
+        builder.templates.environment.overlay(trim_blocks=True)
+        .get_template('llms.txt')
+        .render(project=project, release=release, url=url, guides=guides, skills=skills, modules=modules)
+    )
+    for page in sorted(env.found_docs - linked):
+        LOGGER.warning('llms.txt: no link to the page', location=page)
+    with open(os.path.join(app.outdir, 'llms.txt'), 'w', encoding='UTF-8', newline='\n') as f:
+        f.write(text)
+    return []
+
+
 def setup(app):
+    app.connect('html-collect-pages', write_llms_txt)
     app.connect('doctree-read', unlink_builtins)
     app.connect('missing-reference', link_object)
     app.connect('autodoc-skip-member', skip_alias)

@@ -1,0 +1,45 @@
+# {{ project }}
+
+> Glue, run and ship Python applications. Zero dependencies. {{ project }} is a web framework, its toolkit and its servers for Python 3.12 and newer, a port of Mojolicious, the real-time web framework for Perl.
+
+This is the documentation of {{ project }} {{ release }}. Its pages are HTML, and Markdown for a request with the header `Accept: text/markdown`.
+
+- `Pyjo` is the toolkit, the user agent, the DOM, JSON, the event loop, the servers and the tests, which works without the framework. `Pyjoyment` is the framework, and `Pyjoyment.Lite` its form for an application in a single file.
+- The API is the one of Mojolicious with Python names, not the one of Flask, FastAPI or Django: an action gets the controller `c` and generates the response with its methods, as `c.render(json={'hello': 'world'})`, and what it returns is not the response.
+- `pip install Pyjoyment` or `uv add Pyjoyment` installs it, and `uvx --from Pyjoyment pyjo generate lite-app app.py` makes a new application, which `python app.py daemon` runs.
+
+## Start
+
+- [Intro]({{ url('intro') }}): What Pyjoyment is, and what each of its parts does
+- [Installation]({{ url('installation') }}): The package, the generators of a project or a script, and the skills for coding agents
+- [Examples]({{ url('examples') }}): Whole scripts and applications to start from
+- [Guides]({{ url('guides/index') }}): The map of the guides, the conventions of the examples and the hierarchy of the classes
+- [Status]({{ url('status') }}): The relation to Mojolicious, and the versions of Python and the systems that Pyjoyment runs on
+- [Distributions]({{ url('distributions') }}): What needs another library, as reactors, plugins, MCP and the clients of clouds, in packages of their own
+- [License]({{ url('license') }}): The license of Pyjoyment
+
+## Guides
+
+{% for guide in guides %}
+- [{{ guide.title }}]({{ guide.url }}): {{ guide.description }}
+{% endfor %}
+
+## Skills for coding agents
+
+The idioms, the commands and the common mistakes of one subject each, with tested examples, shorter than a guide.
+
+{% for skill in skills %}
+- [{{ skill.title }}]({{ skill.url }}): {{ skill.description }}
+{% endfor %}
+
+## API of the framework
+
+{% for module in modules if module.title.startswith('Pyjoyment') %}
+- [{{ module.title }}]({{ module.url }}): {{ module.description }}
+{% endfor %}
+
+## API of the toolkit
+
+{% for module in modules if not module.title.startswith('Pyjoyment') %}
+- [{{ module.title }}]({{ module.url }}): {{ module.description }}
+{% endfor %}

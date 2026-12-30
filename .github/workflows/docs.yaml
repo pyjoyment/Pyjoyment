@@ -1,9 +1,9 @@
 name: Docs
 
 # Builds the documentation with the Sphinx of docs/requirements.txt, as Read
-# the Docs does, from the pages of docs, the docstrings of the modules and the
-# examples that the pages include: a warning of Sphinx, as a
-# reference that is not found or a docstring that is not valid
+# the Docs does, from the pages of docs, the docstrings of the modules, the
+# examples that the pages include and the skills that llms.txt lists: a warning
+# of Sphinx, as a reference that is not found or a docstring that is not valid
 # reStructuredText, fails the build.
 on:
   push:
@@ -17,6 +17,7 @@ on:
       - Pyjoyment/**
       - mise.lock
       - mise.toml
+      - plugins/pyjoyment/skills/**
       - pyproject.toml
   pull_request:
     branches:
@@ -29,6 +30,7 @@ on:
       - Pyjoyment/**
       - mise.lock
       - mise.toml
+      - plugins/pyjoyment/skills/**
       - pyproject.toml
   workflow_dispatch: {}
 
