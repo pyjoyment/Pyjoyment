@@ -188,6 +188,24 @@ with subtest('client and server'):
     loop.start()
     isa_ok(id2, str, 'decorator')
 
+    import Pyjo.Promise
+
+    # Answer once the client has ended its request
+    @Pyjo.Promise.coroutine
+    async def answer(stream):
+        request = await stream.read_all_p()
+        await stream.write_p(b'echo: ' + request)
+        stream.close_gracefully()
+
+    id = Pyjo.IOLoop.server(lambda loop, stream, id: answer(stream), address='127.0.0.1', half_open=True)
+    got = []
+    promise = Pyjo.IOLoop.client_p(address='127.0.0.1', port=Pyjo.IOLoop.acceptor(id).port, half_open=True)
+    promise.then(
+        lambda stream: (got.append(stream.half_open), stream.write(b'Hi').end_write(), stream.read_all_p())[-1]
+    ).then(got.append).wait()
+    is_deeply_ok(got, [True, b'echo: Hi'], 'half-open connection')
+    Pyjo.IOLoop.remove(id)
+
 with subtest('client_p'):
     import Pyjo.Promise
 

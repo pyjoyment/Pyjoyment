@@ -144,7 +144,6 @@ class Pyjo_IOLoop_Stdio(Pyjo.IOLoop.Stream.object):
 
         super().__init__(os.fdopen(input, 'rb', buffering=0))
         self._timeout = 0
-        self._ended = False
         self._reading: str | None = None
         self._registered = False
         self._watched = _is_watched(input)

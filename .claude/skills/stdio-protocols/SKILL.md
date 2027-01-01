@@ -55,9 +55,10 @@ before the coroutine that awaits it, as
 `read_all_p` asks for its first chunk at once, and `once_p` before the event
 that it waits for. A stream that is closed already gives `None` and rejects a
 write at once, and fulfills `once_p('close')` and `close_gracefully_p`, as its
-event `close` comes no more; `close_gracefully_p` subscribes the event before
-the close, which comes at once when nothing waits to be written. The
-inactivity timeout of a stream rejects its promises with `TimeoutError`, so
+event `close` comes no more, and one that has ended, as `Pyjo.IOLoop.Stdio` or
+a socket with `half_open`, gives `None` and fulfills `once_p('end')`;
+`close_gracefully_p` subscribes the event before the close, which comes at
+once when nothing waits to be written. The inactivity timeout of a stream rejects its promises with `TimeoutError`, so
 that it is not taken for the end of the stream. `client_p` of `Pyjo.IOLoop`
 and `connect_p` of `Pyjo.IOLoop.Datagram` make the pull before they fulfill
 their promise, so that what a peer sends at once, as a greeting or the

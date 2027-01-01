@@ -57,6 +57,20 @@ drain
 
 Emitted once all data has been written.
 
+end
+~~~
+::
+
+    stream.on('end', lambda stream: ...)
+
+Emitted once the peer has ended its output, if :attr:`half_open` is true,
+while the stream can still be written. Without a subscriber of this event, the
+stream closes gracefully, once all data has been written; with one, the
+subscriber closes it. ::
+
+    # Answer once the request has ended
+    stream.on('end', lambda stream: stream.write(b'Bye!').close_gracefully())
+
 error
 ~~~~~
 ::
@@ -101,14 +115,17 @@ of Mojolicious 9.57.
 """
 
 import Pyjo.EventEmitter
+import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.Reactor
 
 from Pyjo.Util import _bind_context  # pyright: ignore[reportPrivateUsage]
 
 import builtins
+import contextlib
 import os
 import select
+import socket
 import ssl
 import sys
 import weakref
@@ -159,13 +176,16 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
 
         # A bytearray, whose front is cut without copying the rest, as substr of Perl does
         self._buffer = bytearray()
+        self._ended = False
         self._graceful = False
+        self._half_open = False
         self._handle: Any = handle
         self._paused = False
         self._read = 0
         self._reactor: weakref.ref[Pyjo.Reactor.object] | None = None
         self._timeout: float = 15
         self._timer: str | None = None
+        self._write_ended = False
         self._written = 0
 
     def __del__(self) -> None:
@@ -258,7 +278,7 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
 
         True if calling :meth:`write` is safe.
         """
-        return self._handle is not None and self.bytes_waiting < self.high_water_mark
+        return self._handle is not None and not self._write_ended and self.bytes_waiting < self.high_water_mark
 
     def close(self) -> None:
         """::
@@ -317,6 +337,64 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
         promise = self.once_p('close')
         self.close_gracefully()
         return promise
+
+    # Not in Mojolicious: the end of one direction, as end of a net.Socket of Node.js
+    def end_write(self) -> None:
+        """::
+
+            stream.end_write()
+
+        End the output of the stream once all data has been written, while it
+        is still read, so that the peer finds the end of a request that only
+        the end of the connection ends. The stream closes when the peer ends
+        its output too, and at once if it has ended it already, and a
+        :meth:`write` after it raises an exception. It needs a socket without
+        TLS, as :mod:`ssl` does not end one direction of a connection. ::
+
+            stream = await Pyjo.IOLoop.client_p(address='127.0.0.1', port=3000)
+            stream.write(b'Hello!').end_write()
+            reply = await stream.read_all_p()
+        """
+        if (handle := self._handle) is None or self._write_ended:
+            return
+        if isinstance(handle, ssl.SSLSocket):
+            raise Pyjo.Exception.new('TLS cannot end one direction of a connection')
+        if not hasattr(handle, 'shutdown'):
+            raise Pyjo.Exception.new('Only a socket has one direction to end')
+        self._write_ended = True
+        if not self.is_writing:
+            self._shutdown()
+
+    # Not in Mojolicious: a connection whose peer ends its output only, as allowHalfOpen of Node.js
+    @property
+    def half_open(self) -> bool:
+        """::
+
+            boolean = stream.half_open
+            stream.half_open = True
+
+        Keep the stream open for writing when the peer ends its output, and
+        emit the event ``end`` instead of closing it, defaults to false. A peer
+        that has closed the connection looks the same until something is
+        written to it, so this is for a protocol whose request ends with the
+        output of the client, as the one of ``nc -N`` or ``socat``, and a stream
+        whose peer is gone may close only after its :attr:`timeout`. Raises an
+        exception with TLS, as :mod:`ssl` does not end one direction of a
+        connection. ::
+
+            # Answer the whole request
+            stream.half_open = True
+            request = await stream.read_all_p()
+            await stream.write_p(b'echo: ' + request)
+            stream.close_gracefully()
+        """
+        return self._half_open
+
+    @half_open.setter
+    def half_open(self, value: bool) -> None:
+        if value and isinstance(self._handle, ssl.SSLSocket):
+            raise Pyjo.Exception.new('TLS cannot end one direction of a connection')
+        self._half_open = value
 
     @property
     def handle(self) -> Any:
@@ -387,11 +465,12 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
 
         Same as :meth:`~Pyjo.EventEmitter.Pyjo_EventEmitter.once_p` of
         :mod:`Pyjo.EventEmitter`, but fulfilled at once for the event
-        ``close`` of a stream that is closed already, as it comes no more.
+        ``close`` of a stream that is closed already, and for the event
+        ``end`` of one that has ended, as they come no more.
         """
         import Pyjo.Promise
 
-        if name == 'close' and self._handle is None:
+        if (name == 'close' and self._handle is None) or (name == 'end' and self._ended):
             return Pyjo.Promise.resolve()
         return super().once_p(name)
 
@@ -434,11 +513,10 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
 
         Return a :mod:`Pyjo.Promise` object, which is fulfilled with the next
         chunk of the stream, at most ``size`` bytes, or ``None`` at its end,
-        the event ``close``, or ``end`` of :mod:`Pyjo.IOLoop.Stdio`, or when it
-        is closed already, and rejected with the error of the event ``error``,
-        or a :class:`TimeoutError` when the stream has been inactive for too
-        long. The stream reads only
-        while a promise waits, and stops in between, so that a chunk that
+        the event ``close`` or ``end``, or when it is closed already, and
+        rejected with the error of the event ``error``, or a
+        :class:`TimeoutError` when the stream has been inactive for too long.
+        The stream reads only while a promise waits, and stops in between, so that a chunk that
         comes before is kept for the next promise, and a stream that is read
         no more stops reading, as the streams of Node.js in their paused mode.
         The subscribers of the event ``read`` get the chunks that the stream
@@ -462,6 +540,9 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
             return
         reactor = self.reactor
         if self._paused:
+            # Not in Mojolicious: the end of the input, after which the handle would be readable all the time
+            if self._ended:
+                return
             self._paused = False
             reactor.watch(handle, True, self.is_writing)
             return
@@ -543,6 +624,10 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
         optional drain callback will be executed once all data has been
         written.
         """
+        # Not in Mojolicious: a write that could not be written
+        if self._write_ended:
+            raise Pyjo.Exception.new('Stream has ended its output')
+
         # Left out from Mojolicious: utf8::downgrade, as the chunk is bytes already
         self._buffer += chunk
         if cb is not None:
@@ -572,6 +657,8 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
 
         if self._handle is None:
             return Pyjo.Promise.reject(Pyjo.Exception.new('Stream closed before all data has been written'))
+        if self._write_ended:
+            return Pyjo.Promise.reject(Pyjo.Exception.new('Stream has ended its output'))
         promise = Pyjo.Promise.new()
 
         def closed(stream: Any) -> None:
@@ -592,10 +679,10 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
         self.write(chunk, drained)
         return self._hold(promise)
 
-    # Not in Mojolicious: the pull of the chunks, which a stream that is closed already has ended
+    # Not in Mojolicious: the pull of the chunks, which ends at once for a stream that is closed or has ended already
     def _chunks(self) -> Any:
         pull = self._pull('read', True)
-        if self._handle is None:
+        if self._handle is None or self._ended:
             pull.end()
         return pull
 
@@ -603,8 +690,26 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
         if self._timer is not None:
             self.reactor.again(self._timer)
 
+    # Not in Mojolicious: the end of the input of a stream that is half-open, which reads no more, as one that is paused
+    def _end(self) -> None:
+        self._ended = True
+        self.stop()
+        if self.has_subscribers('end'):
+            self.emit('end')
+        elif not self._write_ended:
+            return self.close_gracefully()
+
+        # Both directions have ended
+        if self._write_ended and not self.is_writing:
+            self.close()
+
     # Renamed from Mojolicious: _read, the attribute _read is the number of bytes read
     def _read_handle(self) -> None:
+        # Not in Mojolicious: a hang-up or an error after the end of the input, which a reactor of poll reports also when it
+        # watches for nothing, as the peer is gone
+        if self._ended:
+            return self.close()
+
         handle = self._handle
         try:
             chunk = handle.recv(131072) if hasattr(handle, 'recv') else os.read(handle.fileno(), 131072)
@@ -622,8 +727,16 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
 
         self._read += len(chunk)
         if not len(chunk):
-            return self.close()
+            # Not in Mojolicious: the end of the input only
+            return self._end() if self._half_open else self.close()
         self.emit('read', chunk)._again()
+
+    # Not in Mojolicious: the end of the output, which fails when the peer is gone already, as the next read finds
+    def _shutdown(self) -> None:
+        if self._ended:
+            return self.close()
+        with contextlib.suppress(OSError):
+            self._handle.shutdown(socket.SHUT_WR)
 
     def _write(self) -> None:
         # Handle errors only when reading (to avoid timing problems), unless the stream has been paused
@@ -649,6 +762,9 @@ class Pyjo_IOLoop_Stream(Pyjo.EventEmitter.object):
             return
         if self._graceful:
             return self.close()
+        # Not in Mojolicious: the end of the output, which waits for what is written
+        if self._write_ended and self._handle is not None:
+            self._shutdown()
         if self._handle is not None:
             self.reactor.watch(self._handle, not self._paused, False)
 

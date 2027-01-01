@@ -52,6 +52,12 @@ Pyjo.IOLoop.start()
 - `stream.write(chunk)`, `stream.close_gracefully()` after what is written,
   `stream.timeout = 15` of inactivity; `tls=True` makes it TLS, and
   `path='/tmp/sock'` a UNIX domain socket.
+- A stream closes when the peer ends its output. For a client that ends only its
+  request with it, as `nc -N`, `socat` or `shutdown(SHUT_WR)`, and waits for the
+  answer, `server(cb, half_open=True)` keeps the stream open: it emits `end`,
+  `read_all_p` and `async for` end, and the one who reads closes it after the
+  answer. `stream.end_write()` is such an end in a client. Neither works with
+  TLS.
 - `Pyjo.IOLoop.recurring(seconds)` repeats, `Pyjo.IOLoop.remove(id)` ends a
   server, a connection or a timer, `Pyjo.IOLoop.next_tick(cb)` runs a callback
   as soon as possible.
@@ -175,6 +181,8 @@ with (
   refuses a running loop of asyncio, as Django, run.
 - An event loop that nothing stops runs for ever: a script stops it, or a
   promise that `wait()` waits for settles.
+- `Stream closed before all data has been written` after `read_all_p` in a
+  server: the end of the request closed the stream, without `half_open=True`.
 - A stream that nothing closes keeps its socket open; the end of a `with` block
   closes a server, a user agent or a loop, and `PYTHONDEVMODE=1` reports a
   `ResourceWarning` of what stayed open.

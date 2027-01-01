@@ -332,7 +332,9 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
         Open a TCP/IP or UNIX domain socket connection with
         :mod:`Pyjo.IOLoop.Client` and create a stream object (usually
         :mod:`Pyjo.IOLoop.Stream`), takes the same arguments as
-        :meth:`Pyjo.IOLoop.Client.connect`.
+        :meth:`Pyjo.IOLoop.Client.connect`, and ``half_open``, the value of
+        :attr:`~Pyjo.IOLoop.Stream.Pyjo_IOLoop_Stream.half_open` of the stream,
+        which needs a connection without TLS.
         """
         # Not in Mojolicious: a decorator
         if cb is None:
@@ -341,6 +343,9 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
                 return self.client(cb, **options)
 
             return decorator
+
+        # Not in Mojolicious: the option of the stream
+        half_open = _half_open(options)
 
         id = self._id()
         client: Any = Pyjo.IOLoop.Client.new(reactor=self.reactor)
@@ -353,6 +358,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
                 return
             del loop._out[id]['client']
             stream = Pyjo.IOLoop.Stream.new(handle)
+            stream.half_open = half_open
             loop._stream(stream, id)
             cb(loop, None, stream)
 
@@ -636,6 +642,21 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
             # Listen on random port
             id = Pyjo.IOLoop.server(lambda loop, stream, id: ..., address='127.0.0.1')
             port = Pyjo.IOLoop.acceptor(id).port
+
+        With ``half_open``, the value of
+        :attr:`~Pyjo.IOLoop.Stream.Pyjo_IOLoop_Stream.half_open` of the stream,
+        a connection stays open when the client ends only its output, as
+        ``nc -N`` and ``socat`` do, so that it gets its answer. The one who
+        reads closes the stream then, and the connection has no TLS. ::
+
+            # Answer once the client has ended its request
+            @Pyjo.Promise.coroutine
+            async def answer(stream):
+                request = await stream.read_all_p()
+                await stream.write_p(b'echo: ' + request)
+                stream.close_gracefully()
+
+            id = Pyjo.IOLoop.server(lambda loop, stream, id: answer(stream), port=3000, half_open=True)
         """
         # Not in Mojolicious: a decorator
         if cb is None:
@@ -645,6 +666,9 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
 
             return decorator
 
+        # Not in Mojolicious: the option of the stream
+        half_open = _half_open(options)
+
         server: Any = Pyjo.IOLoop.Server.new()
         ref = weakref.ref(self)
 
@@ -652,6 +676,7 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
             if (loop := ref()) is None:
                 return
             stream = Pyjo.IOLoop.Stream.new(handle)
+            stream.half_open = half_open
             id = loop._stream(stream, loop._id(), True)
             cb(loop, stream, id)
 
@@ -976,6 +1001,14 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
                 raise
 
         return getattr(self.reactor, method)(after, timer)
+
+
+# Not in Mojolicious: the option of the stream of a server or a client, which fails before there is a connection with TLS
+def _half_open(options: dict[str, Any]) -> bool:
+    half_open = bool(options.pop('half_open', False))
+    if half_open and options.get('tls'):
+        raise Pyjo.Exception.new('TLS cannot end one direction of a connection')
+    return half_open
 
 
 def _name(cls: type) -> str:
