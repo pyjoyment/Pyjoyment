@@ -598,6 +598,7 @@ with subtest('async/await'):
     results = []
     hello_p().then(results.append).wait()
     is_deeply_ok(results, ['Hello Pyjo!'], 'coroutine')
+    is_ok(hello_p().value(), 'Hello Pyjo!', 'value of the promise')
 
     with Pyjo.UserAgent.new() as ua, remote(ua):
         # Search GitHub non-blocking for multiple terms sequentially

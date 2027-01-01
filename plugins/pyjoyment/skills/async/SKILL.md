@@ -239,10 +239,12 @@ app.start()
   without asyncio, where a promise works and a coroutine of asyncio does not.
 - A coroutine of asyncio awaits a promise of Pyjoyment, and
   `promise.to_future()` gives a future of asyncio.
-- `promise.wait()` runs the event loop until the promise settles, in a script;
-  in an action or a coroutine of asyncio, as in `asyncio.run` or a notebook of
-  Jupyter, where the event loop runs already, it returns at once, so they
-  await.
+- `promise.value()` runs the event loop until the promise settles, in a
+  script, and returns its value or raises its exception, as `await` does;
+  `promise.wait()` only waits, and returns `None` also when it was rejected. In
+  an action or a coroutine of asyncio, as in `asyncio.run` or a notebook of
+  Jupyter, where the event loop runs already, `value()` raises a
+  `RuntimeError` and `wait()` returns at once, so they await.
 
 ## Mistakes
 

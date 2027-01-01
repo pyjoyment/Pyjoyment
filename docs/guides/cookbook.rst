@@ -2167,6 +2167,14 @@ raised in the function it will result in a rejected promise.
 
     hello_p().then(print).wait()
 
+A script that needs the value itself gets it with
+:meth:`Pyjo.Promise.Pyjo_Promise.value`, which waits for the promise too, and
+raises an exception if it has been rejected.
+
+.. code-block:: python
+
+    print(hello_p().value())
+
 The ``await`` keyword on the other hand makes Python wait for the promise to
 be settled. It then returns the fulfillment values or raises an exception with
 the rejection reason. While waiting, the event loop is free to perform other
