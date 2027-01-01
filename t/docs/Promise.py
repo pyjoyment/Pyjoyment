@@ -125,6 +125,9 @@ with subtest('Coroutines'):
 
     is_ok(asyncio.run(main()), 'https://mojolicious.org', 'awaited in asyncio')
 
+    title = get_p('https://mojolicious.org').result().res.dom().at('title').text
+    is_ok(title, 'https://mojolicious.org', 'value without a coroutine')
+
 with subtest('Debugging'):
     env = dict(os.environ, PYJO_PROMISE_DEBUG='1')
     code = 'import gc, Pyjo.Promise; Pyjo.Promise.reject("Oops"); gc.collect()'
@@ -308,6 +311,22 @@ with subtest('reject and resolve'):
     promise = Pyjo.Promise.new().resolve('h')
     promise.then(lambda *value: got.append(value)).wait()
     is_deeply_ok(got, [('a', 'b'), ('c',), ('d',), ('e', 'f'), ('h',)], 'settled')
+
+with subtest('result'):
+    ua = FakeUA()
+    ua.get_p = get_p
+
+    # The value of a coroutine in a script
+    @Pyjo.Promise.coroutine
+    async def title(url):
+        tx = await ua.get_p(url)
+        return tx.res.dom().at('title').text
+
+    is_ok(title('https://mojolicious.org').result(), 'https://mojolicious.org', 'title')
+
+    # Give up after 5 seconds
+    tx = ua.get_p('https://mojolicious.org').timeout(5).result()
+    is_ok(tx.res.code, 200, 'transaction')
 
 with subtest('then'):
     output = io.StringIO()

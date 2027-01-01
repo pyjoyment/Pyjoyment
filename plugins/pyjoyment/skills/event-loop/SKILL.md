@@ -89,8 +89,10 @@ main().wait()
 - `stream.iterate()`, `messages.iterate()` and `e.events(name)` are
   `Pyjo.Iterator` objects, whose chain, as `.map(bytes.upper)`, works with
   `async for`, and with `for` in a script, which waits with the event loop.
-- `wait()` runs the event loop in a script until the promise settles; code
-  that the event loop runs awaits instead.
+- `wait()` runs the event loop in a script until the promise settles, and
+  `result()` also returns its value or raises its exception, as in
+  `data, peer = server.recv_p().result()`; code that the event loop runs awaits
+  instead.
 
 ## Processes and UDP
 

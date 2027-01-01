@@ -648,10 +648,19 @@ with subtest('Wait for stopped loop'):
 with subtest('Attribute of the value'):
     promise = Pyjo.Promise.resolve(1)
     try:
-        promise.result
+        promise.res
     except AttributeError as e:
         err = e
-    like_ok(str(err), r"^'Pyjo_Promise' object has no attribute 'result', a promise gives its value to await", 'hint')
+    like_ok(str(err), r"^'Pyjo_Promise' object has no attribute 'res', a promise gives its value to await", 'hint')
+    try:
+        promise.result.json()
+    except AttributeError as e:
+        err = e
+    like_ok(
+        str(err),
+        r"^method 'result' of 'Pyjo_Promise' object has no attribute 'json', a promise gives its value to await",
+        'hint of the result of a transaction',
+    )
     ok(not hasattr(promise, '_missing'), 'no private attribute')
 
 done_testing()

@@ -117,7 +117,12 @@ async def main():
     promise = Pyjo.Promise.timer(0.01, 'timer')
     promise.wait()
     got.append('wait returned')
+    try:
+        promise.result()
+    except RuntimeError as e:
+        got.append(str(e))
     got.append(await promise)
+    got.append(promise.result())
     try:
         list(Pyjo.Iterator.new([1]).map(lambda e: Pyjo.Promise.timer(0.01, e)))
     except RuntimeError as e:
@@ -133,11 +138,61 @@ print(asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop))
         output = result.stdout + result.stderr
     except subprocess.TimeoutExpired:
         output = 'timeout'
+    error = 'A promise cannot be waited for in a running event loop, await it instead'
     is_ok(
         output,
-        "[True, 'wait returned', 'timer', 'A promise cannot be waited for in a running event loop, await it instead']\n",
-        'the event loop of asyncio runs, wait returns at once and for fails',
+        f'{[True, "wait returned", error, "timer", "timer", error]}\n',
+        'the event loop of asyncio runs, wait returns at once, result of a pending promise and for fail',
     )
+
+
+# The value of a promise, its exception, and the event loop that runs already
+def value(loop):
+    def promise(cb=None):
+        promise = Pyjo.Promise.new()
+        promise.ioloop = loop
+        if cb is not None:
+            loop.timer(0.01, lambda loop: cb(promise))
+        return promise
+
+    def reason(promise):
+        try:
+            promise.result()
+        except Exception as e:
+            return e
+
+    is_ok(promise(lambda promise: promise.resolve('one')).result(), 'one', 'value')
+    is_deeply_ok(promise(lambda promise: promise.resolve('one', 2)).result(), ('one', 2), 'several values')
+    is_ok(promise(lambda promise: promise.resolve()).result(), None, 'no value')
+    settled = promise().resolve('settled')
+    is_deeply_ok([settled.result(), settled.result()], ['settled', 'settled'], 'settled, as many times as asked')
+
+    with warnings.catch_warnings(record=True) as warn:
+        warnings.simplefilter('always')
+        error = ValueError('no')
+        ok(reason(promise(lambda promise: promise.reject(error))) is error, 'exception')
+        ok(reason(promise().reject(error)) is error, 'exception of a promise that is rejected already')
+        err = reason(promise(lambda promise: promise.reject('Oops', 2)))
+        isa_ok(err, Pyjo.Exception.object, 'exception of a reason')
+        is_ok(err.message, 'Oops', 'right message')
+        err = reason(promise().timeout(0.01))
+        is_ok(err.message, 'Promise timeout', 'timeout')
+        gc.collect()
+        is_deeply_ok([str(w.message) for w in warn], [], 'handled, no warnings')
+
+    # In a callback of the event loop
+    pending = promise()
+    got = []
+    loop.next_tick(lambda loop: got.append(reason(pending)))
+    promise(lambda promise: promise.resolve()).wait()
+    like_ok(str(got[0]), r'cannot be waited for in a running event loop', 'pending while the event loop runs')
+    pending.resolve()
+    loop.reset()
+
+
+for name, reactor in {'Asyncio': Pyjo.Reactor.Asyncio, 'Poll': Pyjo.Reactor.Poll}.items():
+    with subtest(f'The value of a promise without a coroutine on {name}'):
+        value(Pyjo.IOLoop.new(reactor=reactor.new()))
 
 with subtest('Promise of a future or a task of asyncio'):
 
