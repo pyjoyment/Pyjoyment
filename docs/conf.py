@@ -26,7 +26,7 @@ with open(os.path.join(ROOT, 'pyproject.toml'), 'rb') as f:
 
 project = PROJECT['name']
 author = ', '.join(a['name'] for a in PROJECT['authors'])
-copyright = f'2014-2026, {author}'
+copyright = f'2014-2027, {author}'
 version = release = PROJECT['version']
 
 # The diagrams of the guides, which mermaid.js renders in the browser
