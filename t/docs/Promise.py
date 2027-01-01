@@ -125,7 +125,7 @@ with subtest('Coroutines'):
 
     is_ok(asyncio.run(main()), 'https://mojolicious.org', 'awaited in asyncio')
 
-    title = get_p('https://mojolicious.org').result().res.dom().at('title').text
+    title = get_p('https://mojolicious.org').value().res.dom().at('title').text
     is_ok(title, 'https://mojolicious.org', 'value without a coroutine')
 
 with subtest('Debugging'):
@@ -312,22 +312,6 @@ with subtest('reject and resolve'):
     promise.then(lambda *value: got.append(value)).wait()
     is_deeply_ok(got, [('a', 'b'), ('c',), ('d',), ('e', 'f'), ('h',)], 'settled')
 
-with subtest('result'):
-    ua = FakeUA()
-    ua.get_p = get_p
-
-    # The value of a coroutine in a script
-    @Pyjo.Promise.coroutine
-    async def title(url):
-        tx = await ua.get_p(url)
-        return tx.res.dom().at('title').text
-
-    is_ok(title('https://mojolicious.org').result(), 'https://mojolicious.org', 'title')
-
-    # Give up after 5 seconds
-    tx = ua.get_p('https://mojolicious.org').timeout(5).result()
-    is_ok(tx.res.code, 200, 'transaction')
-
 with subtest('then'):
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
@@ -388,6 +372,22 @@ with subtest('to_future'):
         future.add_done_callback(lambda future: print(future.result()))
         Pyjo.Promise.timer(0.05).wait()
     is_ok(output.getvalue(), 'Done!\n', 'printed')
+
+with subtest('value'):
+    ua = FakeUA()
+    ua.get_p = get_p
+
+    # The value of a coroutine in a script
+    @Pyjo.Promise.coroutine
+    async def title(url):
+        tx = await ua.get_p(url)
+        return tx.res.dom().at('title').text
+
+    is_ok(title('https://mojolicious.org').value(), 'https://mojolicious.org', 'title')
+
+    # Give up after 5 seconds
+    tx = ua.get_p('https://mojolicious.org').timeout(5).value()
+    is_ok(tx.res.code, 200, 'transaction')
 
 with subtest('wait'):
     promise = Pyjo.Promise.timer(0.01, 'waited')

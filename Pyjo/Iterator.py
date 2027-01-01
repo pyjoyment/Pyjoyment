@@ -651,7 +651,7 @@ def _to_sync[T](source: AsyncIterator[T]) -> collections.abc.Iterator[T]:
 
 # The value of a promise, which for waits for with the event loop
 def _wait(promise: Pyjo.Promise.object) -> Any:
-    return promise.result()
+    return promise.value()
 
 
 def _unseen(seen: set[str], value: Any) -> bool:

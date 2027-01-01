@@ -118,11 +118,11 @@ async def main():
     promise.wait()
     got.append('wait returned')
     try:
-        promise.result()
+        promise.value()
     except RuntimeError as e:
         got.append(str(e))
     got.append(await promise)
-    got.append(promise.result())
+    got.append(promise.value())
     try:
         list(Pyjo.Iterator.new([1]).map(lambda e: Pyjo.Promise.timer(0.01, e)))
     except RuntimeError as e:
@@ -142,7 +142,7 @@ print(asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop))
     is_ok(
         output,
         f'{[True, "wait returned", error, "timer", "timer", error]}\n',
-        'the event loop of asyncio runs, wait returns at once, result of a pending promise and for fail',
+        'the event loop of asyncio runs, wait returns at once, value of a pending promise and for fail',
     )
 
 
@@ -157,15 +157,15 @@ def value(loop):
 
     def reason(promise):
         try:
-            promise.result()
+            promise.value()
         except Exception as e:
             return e
 
-    is_ok(promise(lambda promise: promise.resolve('one')).result(), 'one', 'value')
-    is_deeply_ok(promise(lambda promise: promise.resolve('one', 2)).result(), ('one', 2), 'several values')
-    is_ok(promise(lambda promise: promise.resolve()).result(), None, 'no value')
+    is_ok(promise(lambda promise: promise.resolve('one')).value(), 'one', 'value')
+    is_deeply_ok(promise(lambda promise: promise.resolve('one', 2)).value(), ('one', 2), 'several values')
+    is_ok(promise(lambda promise: promise.resolve()).value(), None, 'no value')
     settled = promise().resolve('settled')
-    is_deeply_ok([settled.result(), settled.result()], ['settled', 'settled'], 'settled, as many times as asked')
+    is_deeply_ok([settled.value(), settled.value()], ['settled', 'settled'], 'settled, as many times as asked')
 
     with warnings.catch_warnings(record=True) as warn:
         warnings.simplefilter('always')

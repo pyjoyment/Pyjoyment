@@ -131,10 +131,10 @@ promise into a future of the reactor. ::
         title = (await get_p('https://mojolicious.org')).res.dom().at('title').text
 
 Code that is not a coroutine, as a script, gets the same value or exception
-with :meth:`~Pyjo_Promise.result`, which runs the event loop until the promise
+with :meth:`~Pyjo_Promise.value`, which runs the event loop until the promise
 settles. ::
 
-    title = get_p('https://mojolicious.org').result().res.dom().at('title').text
+    title = get_p('https://mojolicious.org').value().res.dom().at('title').text
 
 Context variables
 -----------------
@@ -195,8 +195,6 @@ type Handler = Callable[..., Any]
 
 DEBUG = bool(os.environ.get('PYJO_PROMISE_DEBUG'))
 
-_HINT = 'a promise gives its value to await or to a callback of then'
-
 
 class _hybridmethod[**P, R]:
     """A method that is called on the class or on an object, as Perl's can be."""
@@ -211,32 +209,6 @@ class _hybridmethod[**P, R]:
 
         bound.__doc__ = self.__doc__
         return bound
-
-
-# Not in Mojolicious: the method result, whose attributes are those of the value that somebody has taken from the promise
-# itself, as result of a transaction of get_p without await, and give the hint of __getattr__ of the promise, which a
-# method would hide
-class _ResultMethod:
-    def __init__(self, func: Callable[[Any], Any]) -> None:
-        self.func = func
-
-    def __get__(self, obj: Any, owner: type | None = None) -> Any:
-        return self.func if obj is None else _BoundResult(self.func, obj)
-
-
-class _BoundResult:
-    def __init__(self, func: Callable[[Any], Any], promise: Any) -> None:
-        self._func = func
-        self._promise = promise
-
-    def __call__(self) -> Any:
-        return self._func(self._promise)
-
-    def __getattr__(self, name: str) -> Any:
-        message = f"method 'result' of '{type(self._promise).__name__}' object has no attribute '{name}'"
-        if not name.startswith('_'):
-            message += f', {_HINT}'
-        raise AttributeError(message, name=name, obj=self)
 
 
 class Pyjo_Promise(Pyjo.Base.object):
@@ -374,7 +346,7 @@ class Pyjo_Promise(Pyjo.Base.object):
         def __getattr__(self, name: str) -> Any:
             message = f"'{type(self).__name__}' object has no attribute '{name}'"
             if not name.startswith('_'):
-                message += f', {_HINT}'
+                message += ', a promise gives its value to await or to a callback of then'
             raise AttributeError(message, name=name, obj=self)
 
     # Whether something handles a rejection
@@ -623,44 +595,6 @@ class Pyjo_Promise(Pyjo.Base.object):
         """
         return Pyjo_Promise._settle(self_or_cls, 'resolve', value)
 
-    # Not in Mojolicious: the value of the promise for a caller that cannot await it, as result of a future of
-    # concurrent.futures, where wait returns nothing, as in Mojo
-    def result(self) -> Any:
-        """::
-
-            value = promise.result()
-
-        Wait for the promise as :meth:`wait` does, in a script or a function
-        that is not a coroutine, and return its value, a tuple of several
-        values, or ``None`` for none, or raise the exception it was rejected
-        with, or a :mod:`Pyjo.Exception` of the first reason, as ``await``
-        does. A promise that is pending while :attr:`ioloop` is running raises
-        a :class:`RuntimeError`, as it can only be awaited there. ::
-
-            # The value of a coroutine in a script
-            @Pyjo.Promise.coroutine
-            async def title(url):
-                tx = await ua.get_p(url)
-                return tx.res.dom().at('title').text
-
-            print(title('https://mojolicious.org').result())
-
-            # Give up after 5 seconds
-            tx = ua.get_p('https://mojolicious.org').timeout(5).result()
-        """
-        if not self._status:
-            if self.ioloop.is_running:
-                raise RuntimeError('A promise cannot be waited for in a running event loop, await it instead')
-            self.wait()
-        self._handled = True
-        results: tuple[Any, ...] = self._results or ()
-        if self._status == 'resolve':
-            return _result(results)
-        raise _exception(results)
-
-    if not TYPE_CHECKING:
-        result = _ResultMethod(result)
-
     def then(self, resolve: Handler | None = None, reject: Handler | None = None) -> 'Pyjo_Promise':
         """::
 
@@ -768,6 +702,42 @@ class Pyjo_Promise(Pyjo.Base.object):
         self.then(resolve, reject)
         return future
 
+    # Not in Mojolicious: the value of the promise for a caller that cannot await it, as result of a future of
+    # concurrent.futures, where wait returns nothing, as in Mojo; not named result, which a transaction has, so that the
+    # result of a request of get_p without await has the hint of __getattr__
+    def value(self) -> Any:
+        """::
+
+            value = promise.value()
+
+        Wait for the promise as :meth:`wait` does, in a script or a function
+        that is not a coroutine, and return its value, a tuple of several
+        values, or ``None`` for none, or raise the exception it was rejected
+        with, or a :mod:`Pyjo.Exception` of the first reason, as ``await``
+        does. A promise that is pending while :attr:`ioloop` is running raises
+        a :class:`RuntimeError`, as it can only be awaited there. ::
+
+            # The value of a coroutine in a script
+            @Pyjo.Promise.coroutine
+            async def title(url):
+                tx = await ua.get_p(url)
+                return tx.res.dom().at('title').text
+
+            print(title('https://mojolicious.org').value())
+
+            # Give up after 5 seconds
+            tx = ua.get_p('https://mojolicious.org').timeout(5).value()
+        """
+        if not self._status:
+            if self.ioloop.is_running:
+                raise RuntimeError('A promise cannot be waited for in a running event loop, await it instead')
+            self.wait()
+        self._handled = True
+        results: tuple[Any, ...] = self._results or ()
+        if self._status == 'resolve':
+            return _result(results)
+        raise _exception(results)
+
     def wait(self) -> None:
         """::
 
@@ -775,7 +745,7 @@ class Pyjo_Promise(Pyjo.Base.object):
 
         Start :attr:`ioloop` and stop it again once the promise has been
         fulfilled or rejected, does nothing when :attr:`ioloop` is already
-        running. It returns nothing and raises no reason, which :meth:`result`
+        running. It returns nothing and raises no reason, which :meth:`value`
         does.
         """
         if (loop := self.ioloop).is_running:

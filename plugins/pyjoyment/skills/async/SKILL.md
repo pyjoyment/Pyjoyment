@@ -239,11 +239,11 @@ app.start()
   without asyncio, where a promise works and a coroutine of asyncio does not.
 - A coroutine of asyncio awaits a promise of Pyjoyment, and
   `promise.to_future()` gives a future of asyncio.
-- `promise.result()` runs the event loop until the promise settles, in a
+- `promise.value()` runs the event loop until the promise settles, in a
   script, and returns its value or raises its exception, as `await` does;
   `promise.wait()` only waits, and returns `None` also when it was rejected. In
   an action or a coroutine of asyncio, as in `asyncio.run` or a notebook of
-  Jupyter, where the event loop runs already, `result()` raises a
+  Jupyter, where the event loop runs already, `value()` raises a
   `RuntimeError` and `wait()` returns at once, so they await.
 
 ## Mistakes
@@ -260,7 +260,7 @@ app.start()
   callback, cannot wait for the response in the event loop of asyncio that
   runs, and raises `RuntimeError: Blocking request in a running event loop`:
   await `get_p` instead.
-- A promise without `await`, `tx = c.ua().get_p(url)` and then `tx.result.json()`,
+- A promise without `await`, `tx = c.ua().get_p(url)` and then `tx.result`,
   fails with `a promise gives its value to await or to a callback of then`.
 - An `async def` action that ends without a response gets the template of its
   route rendered, `news.html.ep` for `get('/news')`, or `foo/bar.html.ep` for
