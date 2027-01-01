@@ -1,7 +1,7 @@
 Copyright and license
 =====================
 
-Copyright (C) 2014-2026, Piotr Roszatycki.
+Copyright (C) 2014-2027, Piotr Roszatycki.
 
 Based on Mojolicious: Copyright (C) 2008-2025, Sebastian Riedel and others.
 
