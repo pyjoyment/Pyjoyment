@@ -163,6 +163,7 @@ import Pyjo.Exception
 import Pyjo.IOLoop
 import Pyjo.Reactor
 
+from Pyjo.Reactor import _Interrupts  # pyright: ignore[reportPrivateUsage]
 from Pyjo.Util import warn
 
 import atexit
@@ -273,9 +274,10 @@ class Pyjo_Promise(Pyjo.Base.object):
         self._cancel = cancel
         self._cancelled = False
         self._debug: Pyjo.Exception.object | None = None
-        self._handled = False
+        self._is_handled = False
         self._ioloop: weakref.ref[Pyjo.IOLoop.object] | None = None
         self._reject: list[Handler] = []
+        self._rejection: _Rejection | None = None
         self._resolve: list[Handler] = []
         self._results: tuple[Any, ...] | None = None
         self._status = ''
@@ -341,17 +343,16 @@ class Pyjo_Promise(Pyjo.Base.object):
                 message += ', a promise gives its value to await or to a callback of then'
             raise AttributeError(message, name=name, obj=self)
 
-    def __del__(self) -> None:
-        if getattr(self, '_handled', True) or getattr(self, '_status', '') != 'reject' or self._results is None:
-            return
-        try:
-            warnings.warn(f'Unhandled rejected promise: {" ".join(str(r) for r in self._results)}', stacklevel=2)
-            if DEBUG and (debug := self._debug) is not None:
-                debug.message = '-- Destroyed promise\n'
-                debug.verbose = True
-                warn(debug.to_str())
-        except Exception:
-            pass
+    # Whether something handles a rejection
+    @property
+    def _handled(self) -> bool:
+        return self._is_handled
+
+    @_handled.setter
+    def _handled(self, value: bool) -> None:
+        self._is_handled = value
+        if (rejection := self._rejection) is not None:
+            rejection.handled = value
 
     @classmethod
     def all(cls, *promises: 'Pyjo_Promise') -> 'Pyjo_Promise':
@@ -713,9 +714,11 @@ class Pyjo_Promise(Pyjo.Base.object):
             done = True
             loop.stop()
 
-        self._finally(False, finish).catch(lambda *reason: None)
-        while not done:
-            loop.start()
+        # Not in Mojolicious: Ctrl-C waits until the promises of the wait are freed
+        with _Interrupts(loop.reactor, hold=True):
+            self._finally(False, finish).catch(lambda *reason: None)
+            while not done:
+                loop.start()
 
     # Not in Mojolicious: the value of the promise for a caller that cannot await it, as the for of Pyjo.Iterator, which
     # waits for it with the event loop, or fails in an event loop that runs already, where wait() returns at once
@@ -767,6 +770,8 @@ class Pyjo_Promise(Pyjo.Base.object):
             # failure that somebody should handle
             if status == 'reject' and isinstance(first, BaseException) and not isinstance(first, Exception):
                 promise._handled = promise._handled or isinstance(first, promise.ioloop.reactor.cancellations)
+            if status == 'reject':
+                promise._rejection = _Rejection(results, promise._handled, promise._debug)
 
             # Not in Mojolicious: nothing to cancel anymore, whose function may refer to the promise in a cycle
             promise._cancel = None
@@ -814,6 +819,28 @@ class Pyjo_Promise(Pyjo.Base.object):
             self._handled = False
 
         return then
+
+
+# Unlike Mojolicious: a rejection that nothing has handled is reported by an object that only a rejected promise has, where
+# Mojo::Promise has a DESTROY, as Python ignores what a signal handler raises in a __del__, which takes the Ctrl-C of a
+# program that frees one promise after another
+class _Rejection:
+    def __init__(self, reasons: tuple[Any, ...], handled: bool, debug: Pyjo.Exception.object | None) -> None:
+        self.reasons = reasons
+        self.handled = handled
+        self.debug = debug
+
+    def __del__(self) -> None:
+        if self.handled:
+            return
+        try:
+            warnings.warn(f'Unhandled rejected promise: {" ".join(str(r) for r in self.reasons)}', stacklevel=2)
+            if DEBUG and (debug := self.debug) is not None:
+                debug.message = '-- Destroyed promise\n'
+                debug.verbose = True
+                warn(debug.to_str())
+        except Exception:
+            pass
 
 
 # Not in Mojolicious: a decorator of a coroutine function, as Mojo's async sub

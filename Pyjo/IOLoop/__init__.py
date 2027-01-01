@@ -113,6 +113,7 @@ import Pyjo.IOLoop.Stream
 import Pyjo.Reactor
 
 from Pyjo.EventEmitter import _returned  # pyright: ignore[reportPrivateUsage]
+from Pyjo.Reactor import _Interrupts  # pyright: ignore[reportPrivateUsage]
 from Pyjo.Util import _call_hint, md5_sum, warn  # pyright: ignore[reportPrivateUsage]
 
 import atexit
@@ -521,7 +522,8 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
         """
         if self.is_running:
             Pyjo.Exception.object.throw('Pyjo.IOLoop already running')
-        self.reactor.one_tick()
+        with _Interrupts(self.reactor):
+            self.reactor.one_tick()
 
     @overload
     def recurring(self, after: float, cb: TimerCallback) -> str: ...
@@ -756,10 +758,16 @@ class Pyjo_IOLoop(Pyjo.EventEmitter.object):
             # Start event loop only if it is not running already
             if not Pyjo.IOLoop.is_running():
                 Pyjo.IOLoop.start()
+
+        ``Ctrl-C`` stops the event loop after the callback that runs, and
+        raises :class:`KeyboardInterrupt` then, and a second one raises it at
+        once, as with :func:`asyncio.run`, unless the program has set a handler
+        of ``INT`` of its own.
         """
         if self.is_running:
             Pyjo.Exception.object.throw('Pyjo.IOLoop already running')
-        self.reactor.start()
+        with _Interrupts(self.reactor):
+            self.reactor.start()
 
     def stop(self) -> None:
         """::

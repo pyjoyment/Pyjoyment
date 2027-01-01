@@ -134,6 +134,7 @@ import collections
 import concurrent.futures
 import contextvars
 import os
+import signal
 import sys
 import threading
 import types
@@ -627,6 +628,97 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
     # of what the reactor does, as the garbage collector runs a finalizer there
     def _wake(self) -> None:
         pass
+
+    # Not in Mojolicious: whether the reactor can stop for an INT where it is safe, which a reactor of another event loop
+    # leaves to it
+    def _interruptible(self) -> bool:
+        return False
+
+    # Not in Mojolicious: an INT that came while the reactor runs, from the handler of the signal, so in the middle of
+    # anything; true when the reactor will stop for it, false where KeyboardInterrupt can be raised at once
+    def _interrupt(self) -> bool:
+        return False
+
+    # The attribute that _interrupt sets, for the reactors that do not call the constructor of this class
+    _interrupted = False
+
+
+# Not in Mojolicious: the INT of Ctrl-C while an event loop runs. The default handler of Python raises KeyboardInterrupt
+# between any two instructions: in a finalizer, Python ignores it and the signal is lost, in a step of a coroutine it goes
+# into its task, which reports it as never retrieved, and inside asyncio it leaves a task that nothing runs anymore, which
+# the end of the program waits for. So as asyncio.Runner does, a handler of its own remembers the signal, and the
+# reactor stops for it before KeyboardInterrupt is raised here, where nothing else runs; a second INT raises it at once,
+# for a callback that blocks. Only the default handler is replaced, as the one of an application or a server knows
+# better, and only in the main thread, where Python runs the handlers. With hold, an INT waits for the end of the block
+# also before and after the event loop runs in it, while a promise and its coroutine are made and freed
+class _Interrupts:
+    # The blocks that run, one in another, as of a blocking request with a loop of its own in a callback
+    _running: 'list[_Interrupts]' = []
+
+    def __init__(self, reactor: Pyjo_Reactor, hold: bool = False) -> None:
+        self._reactor = reactor
+        self._hold = self._holding = hold
+        self._active = self._pending = False
+        # A child of a fork in a callback has the handler too, but does not run the event loop
+        self._pid = os.getpid()
+
+    def __enter__(self) -> None:
+        if threading.current_thread() is not threading.main_thread() or not self._reactor._interruptible():  # pyright: ignore[reportPrivateUsage]
+            return
+        handler = signal.getsignal(signal.SIGINT)
+        if handler is not _interrupted and handler is not signal.default_int_handler:
+            return
+        if self._hold and self._reactor.is_running:
+            return
+        self._active = self._holding = True
+        self._running.append(self)
+        if handler is not _interrupted:
+            try:
+                signal.signal(signal.SIGINT, _interrupted)
+            except ValueError:
+                # An interpreter of its own, as of concurrent.interpreters, has no signals
+                self._active = False
+                self._running.remove(self)
+                return
+
+        # An INT that came before the event loop runs, which would not stop for it
+        self._holding = self._hold
+        if any(block._holding and block._pending for block in self._running) or self._pending:
+            self._leave()
+            raise KeyboardInterrupt
+
+    def __exit__(
+        self, type: type[BaseException] | None, value: BaseException | None, traceback: types.TracebackType | None
+    ) -> None:
+        if not self._active:
+            return
+        self._leave()
+        if self._pending and not isinstance(value, KeyboardInterrupt):
+            raise KeyboardInterrupt
+
+    def _interrupt(self, signum: int, frame: types.FrameType | None) -> None:
+        if not self._pending and self._pid == os.getpid():
+            self._pending = self._reactor._interrupt() or self._holding  # pyright: ignore[reportPrivateUsage]
+            if self._pending:
+                return
+        signal.default_int_handler(signum, frame)
+
+    def _leave(self) -> None:
+        self._holding = True
+        self._running.remove(self)
+        if not self._hold:
+            self._reactor._interrupted = False  # pyright: ignore[reportPrivateUsage]
+
+        # The handler that a callback has set stays
+        if not self._running and signal.getsignal(signal.SIGINT) is _interrupted:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
+def _interrupted(signum: int, frame: types.FrameType | None) -> None:
+    if len(running := _Interrupts._running):  # pyright: ignore[reportPrivateUsage]
+        running[-1]._interrupt(signum, frame)  # pyright: ignore[reportPrivateUsage]
+    else:
+        signal.default_int_handler(signum, frame)
 
 
 # Not in Mojolicious: the cleanups of the finalizers that the garbage collector ran in the middle of what an event loop

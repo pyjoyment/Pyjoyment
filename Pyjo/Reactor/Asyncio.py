@@ -186,6 +186,24 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         if (self := ref()) is not None and self._run and (not self._running or not self._watching()):
             self._stop()
 
+    # An INT stops the loop from a callback of its own, with call_soon_threadsafe, which wakes the loop up too, as Python
+    # repeats the system call that a signal interrupts; the loop that ends before it does not stop the next one
+    def _interruptible(self) -> bool:
+        return True
+
+    def _interrupt(self) -> bool:
+        loop = self._loop
+        if not (self._run or self._one) or loop is None or loop.is_closed():
+            return False
+        self._interrupted = True
+        loop.call_soon_threadsafe(Pyjo_Reactor_Asyncio._weak_interrupt, weakref.ref(self))
+        return True
+
+    @staticmethod
+    def _weak_interrupt(ref: 'weakref.ref[Any]') -> None:
+        if (self := ref()) is not None and self._interrupted:
+            self.stop()
+
     def _close_loop(self) -> None:
         if (loop := self._own) is not None:
             _cancel(loop)

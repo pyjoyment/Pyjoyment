@@ -65,10 +65,12 @@ JavaScript, with the methods of :mod:`Pyjo.Collection`.
 
 import Pyjo.Base
 import Pyjo.Collection
+import Pyjo.IOLoop
 import Pyjo.Promise
 import Pyjo.String.Unicode
 
 from Pyjo.Collection import _call, _flatten, _str  # pyright: ignore[reportPrivateUsage]
+from Pyjo.Reactor import _Interrupts  # pyright: ignore[reportPrivateUsage]
 
 import builtins
 import collections
@@ -639,9 +641,12 @@ async def _to_async[T](source: collections.abc.Iterator[T]) -> AsyncIterator[T]:
 def _to_sync[T](source: AsyncIterator[T]) -> collections.abc.Iterator[T]:
     while True:
         try:
-            yield _wait(Pyjo.Promise.new(anext(source)))
+            # Ctrl-C waits until the coroutine has its promise, and until the promise is freed
+            with _Interrupts(Pyjo.IOLoop.singleton.reactor, hold=True):
+                value = _wait(Pyjo.Promise.new(anext(source)))
         except StopAsyncIteration:
             return
+        yield value
 
 
 # The value of a promise, which for waits for with the event loop
