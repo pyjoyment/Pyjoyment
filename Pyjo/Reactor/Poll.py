@@ -121,6 +121,8 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
         self._next_tick: collections.deque[tuple[TimerCallback, contextvars.Context]] = collections.deque()
         self._next_timer: str | None = None
         self._running = 0
+        # Not in Mojolicious: whether the callbacks of a tick may run, where an INT waits for the end of the tick
+        self._ticking = False
         self._timers: dict[str, _Timer] = {}
 
     def again(self, id: str, after: float | None = None) -> None:
@@ -191,10 +193,13 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
         """
         # Just one tick
         running = self._running
+        ticking = self._ticking
         if not running:
             self._running = 1
 
         try:
+            self._ticking = True
+
             # Wait for one event
             i = 0
             while not i and self._running:
@@ -212,9 +217,17 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
                 timeout = first - time.monotonic() if first is not None else 0.5
                 timeout = 0 if timeout <= 0 else int(timeout * 1000) + 1
 
+                # Not in Mojolicious: an INT ends the wait, where no callback runs, and one that came in a callback
+                # before it does not let it begin
+                self._ticking = False
+                if self._interrupted:
+                    raise KeyboardInterrupt
+
                 # I/O
                 if len(self._io):
-                    for fd, mode in _poll({fd: io['mode'] for fd, io in self._io.items()}, timeout):
+                    ready = _poll({fd: io['mode'] for fd, io in self._io.items()}, timeout)
+                    self._ticking = True
+                    for fd, mode in ready:
                         if mode & (_POLLIN | _POLLPRI | _POLLNVAL | _POLLHUP | _POLLERR):
                             if (io := self._io.get(fd)) is None:
                                 continue
@@ -228,6 +241,7 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
                 # Wait for timeout if poll can't be used
                 elif timeout:
                     time.sleep(timeout / 1000)
+                self._ticking = True
 
                 # Timers (time should not change in between timers)
                 now = time.monotonic()
@@ -251,6 +265,7 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
                         i += 1
                         context.run(self._try, 'Timer', cb)
         finally:
+            self._ticking = ticking
             if not running:
                 self._running = running
 
@@ -363,6 +378,15 @@ class Pyjo_Reactor_Poll(Pyjo.Reactor.object):
             id = md5_sum(f't{time.monotonic()}{random.random()}'.encode())
             if id not in self._timers:
                 return id
+
+    # A reactor of another distribution that waits in an event loop of its own in one_tick leaves the INT to it
+    def _interruptible(self) -> bool:
+        return type(self).one_tick is Pyjo_Reactor_Poll.one_tick
+
+    def _interrupt(self) -> bool:
+        if self._ticking:
+            self._interrupted = True
+        return self._ticking
 
     def _next(self) -> None:
         self._next_timer = None
