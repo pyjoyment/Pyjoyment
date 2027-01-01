@@ -209,6 +209,39 @@ with subtest('close_gracefully_p and once_p'):
     data.then(got.append).wait()
     is_deeply_ok(got, [b'Bye!'], 'written, then closed')
 
+with subtest('end, end_write and half_open'):
+    # Answer once the request has ended
+    stream, peer = pair()
+    stream.half_open = True
+    ok(stream.half_open, 'half-open')
+    stream.on('end', lambda stream: stream.write(b'Bye!').close_gracefully())
+    data = []
+    promise = peer.read_all_p()
+    peer.write(b'Hello!').end_write()
+    promise.then(data.append).wait()
+    is_deeply_ok(data, [b'Bye!'], 'event end')
+
+    # Answer the whole request
+    stream, peer = pair()
+
+    @Pyjo.Promise.coroutine
+    async def answer():
+        stream.half_open = True
+        request = await stream.read_all_p()
+        await stream.write_p(b'echo: ' + request)
+        stream.close_gracefully()
+
+    @Pyjo.Promise.coroutine
+    async def ask():
+        peer.write(b'Hello!').end_write()
+        reply = await peer.read_all_p()
+        return reply
+
+    answered = answer()
+    ask().then(data.append).wait()
+    answered.wait()
+    is_ok(data[1], b'echo: Hello!', 'the whole request')
+
 with subtest('read_all_p'):
     stream, peer = pair()
     promise = stream.read_all_p()

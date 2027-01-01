@@ -124,6 +124,19 @@ main().wait()
 """
     is_deeply_ok(run(code, b'hello'), (0, b'HELLO|end', ''), 'chunks until the end of the input, then a write')
     code = """
+import Pyjo.IOLoop.Stdio
+
+stdio = Pyjo.IOLoop.Stdio.new()
+stdio.on('end', lambda stdio: None)
+stdio.start()
+stdio.once_p('end').wait()
+stdio.once_p('end').wait()
+chunk = stdio.read_p().value()
+stdio.write_p(repr(chunk).encode()).wait()
+stdio.close()
+"""
+    is_deeply_ok(run(code, b''), (0, b'None', ''), 'read after the end of the input')
+    code = """
 import Pyjo.IOLoop.Messages, Pyjo.IOLoop.Stdio, Pyjo.Promise
 
 messages = Pyjo.IOLoop.Messages.new(Pyjo.IOLoop.Stdio.new())
