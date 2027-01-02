@@ -127,8 +127,7 @@ in the skill `deploy`.
   `await ua.get_p(...)` in an `async def` view of WSGI fails there with
   `Task got bad yield`.
 - An upload over 16 MiB is `413`, as gunicorn has no limit of the body and
-  Pyjoyment has: `app.max_request_size = 1073741824`, or `0` for none. Up to
-  Pyjoyment 0.7 the project gets it cut off, without an error.
+  Pyjoyment has: `app.max_request_size = 1073741824`, or `0` for none.
 - `Health` without `healthz=None` answers the `/healthz` of the project
   itself, before its routes.
 - A check with `connection.cursor()` alone keeps a connection that the
