@@ -133,11 +133,10 @@ plugin('Mount', {re.compile(r'/(?P<user>\w+)/blog(?P<path>/.*)?'): flask_app})
   expression of the whole path, with its group `path`, is exact.
 - `PYJO_REACTOR=Pyjo.Reactor.Poll` cannot run an ASGI application.
 - A body over `app.max_request_size` of the application that mounts, 16 MiB by
-  default, is `413` without a call of the mounted one; up to Pyjoyment 0.7 the
-  mounted one gets it cut off, without an error.
+  default, is `413` without a call of the mounted one.
 - On a route with the value `stream_request` of the stash, a mounted
   application of another framework is called at the end of the request, with the
-  whole body; up to Pyjoyment 0.7 it gets an empty one.
+  whole body.
 - `plugin('Health')` answers `/livez`, `/readyz` and `/healthz` before the
   routes, so a mounted application with a `/healthz` of its own, which its
   monitors request, loses it: `plugin('Health', healthz=None)`.

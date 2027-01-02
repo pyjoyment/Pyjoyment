@@ -209,11 +209,10 @@ and `python app.py eval -v 'app.home'` for its objects.
 
 A one-liner can print nothing, or a false result, and still exit with `0`:
 
-- `j` and `y` raise an exception for a document that is not valid, but `j` of
-  Pyjoyment 0.7.1 and older gives `None`, which is not printed.
 - An error of HTTP, as 404, is a response, not an exception, and its `json()`
   is the JSON of the error, or `None` for a page of HTML. A refused connection
-  or a timeout raises one.
+  or a timeout raises one, and so does `g(url).raise_for_status().json()` for an
+  error of HTTP, as `404 Not Found`.
 - A condition is printed as `False`. For the exit status of a script:
   `sys.exit(not g(sys.argv[1]).is_success)`.
 - No output means `None`: look at the keys, or at `res.code`, before

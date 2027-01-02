@@ -43,8 +43,8 @@ for href in dom.find('a[href]').map('attr', 'href').head(3):
 # The text of the items of a list, as one string
 print(dom.find('ul.items li').map('all_text').join(', '))
 
-# JSON, with a JSON Pointer into it
-api = ua.get(Pyjo.URL.new('/api/items').to_abs(tx.req.url)).result
+# JSON, with a JSON Pointer into it, where raise_for_status raises an exception for a response of an error too
+api = ua.get(Pyjo.URL.new('/api/items').to_abs(tx.req.url)).raise_for_status()
 print(api.json('/items/0/name'))
 ```
 
@@ -132,7 +132,9 @@ and output as bytes.
 
 - `tx.result` raises for an error of the connection, as a refused one or a
   timeout, but gives the response of an error of HTTP: check
-  `res.is_success` or `res.code`.
+  `res.is_success` or `res.code`, or take `tx.raise_for_status()`, which gives
+  the response of a success and raises a `Pyjo.Transaction.Error` otherwise, as
+  `GET https://example.com/missing: 404 Not Found`, with the response in `e.res`.
 - A user agent of `Pyjo.UserAgent.new()` follows no redirects by default:
   `max_redirects`. The singleton of the functions of the module follows ten.
 - A blocking request inside an application, `c.ua().get(url)` or
