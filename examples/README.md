@@ -39,6 +39,16 @@ it on <http://localhost:3000>:
 uv run python examples/pyjoyment/hello.py daemon
 ```
 
+The reverse proxy of `api_proxy.py` passes the queries of Prometheus on to its
+public demo, or to the API of `API_URL`, with the credentials of
+`API_AUTHORIZATION`, the whole value of the header `Authorization`:
+
+```sh
+API_URL=https://mimir.example.com/prometheus API_AUTHORIZATION='Bearer <token>' \
+  uv run python examples/pyjoyment/api_proxy.py daemon
+curl 'http://localhost:3000/api/v1/query?query=up'
+```
+
 A script that needs a library which Pyjoyment does not depend on, as the
 servers of `hello_world_uvicorn.py` and `hello_world_werkzeug.py` or the
 `dnspython` of `resolv_dns.py`, gets it from uv:
