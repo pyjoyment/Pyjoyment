@@ -5,10 +5,14 @@ from Pyjo.Loader import load_class
 from Pyjo.Test import *
 
 import asyncio
+import gc
 import os
 import signal
 import socket
+import sys
 import time
+import warnings
+import weakref
 
 
 # Unlike Mojolicious: skipped when PYJO_REACTOR names the reactor of another distribution, which runs the tests of
@@ -613,5 +617,53 @@ with subtest('Coroutine that needs the event loop of asyncio'):
     future, error = asyncio.run(main())
     like_ok(str(future), r'^Pyjo\.Reactor\.Poll cannot wait for <Future .*asyncio: .*Pyjo\.Reactor\.Asyncio', 'future')
     is_ok(error.__cause__, None, 'error in a loop of asyncio')
+
+# Not in Mojolicious: a promise of a coroutine is in no reference cycle, in which its unhandled rejection would be
+# reported only once the garbage collector runs
+with subtest('Promise of a coroutine is freed without the garbage collector'):
+    import Pyjo.Promise
+
+    async def returns():
+        return 'works'
+
+    async def raises():
+        raise Exception('Right away')
+
+    async def waits():
+        await Pyjo.Promise.timer(0.01)
+        return 'works'
+
+    async def waits_and_raises():
+        await Pyjo.Promise.timer(0.01)
+        raise Exception('Later')
+
+    def freed(func):
+        # The promise is made in a function, as a free-threaded Python frees a function made at the top level of a module
+        # only when its garbage collector runs
+        ref = weakref.ref(Pyjo.Promise.coroutine(func)())
+        Pyjo.Promise.timer(0.1).wait()
+        return ref() is None
+
+    if sys.implementation.name == 'pypy':
+        skip('PyPy frees objects only when its garbage collector runs', 1)
+    else:
+        gc.collect()
+        gc.disable()
+        try:
+            funcs = [(returns, None), (waits, None)]
+            # The traceback of Python 3.12 keeps the frames that called the coroutine, which refer to the promise
+            if sys.version_info >= (3, 13):
+                funcs += [(raises, 'Right away'), (waits_and_raises, 'Later')]
+            for func, message in funcs:
+                with warnings.catch_warnings(record=True) as warn:
+                    warnings.simplefilter('always')
+                    ok(freed(func), f'promise of {func.__name__} is freed')
+                is_deeply_ok(
+                    [str(w.message) for w in warn],
+                    [f'Unhandled rejected promise: {message}'] if message else [],
+                    'right warnings',
+                )
+        finally:
+            gc.enable()
 
 done_testing()
