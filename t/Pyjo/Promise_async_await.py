@@ -168,6 +168,11 @@ async def await_then_return_promise(method):
 
 
 @Pyjo.Promise.coroutine
+async def die_p():
+    raise Exception('Died right away\n')
+
+
+@Pyjo.Promise.coroutine
 async def reject_p():
     await Pyjo.Promise.reject('Rejected promise')
 
@@ -250,6 +255,19 @@ with subtest('Exception handling without "Unhandled rejected promise" warning'):
         reject_p().wait()
         collect()
         like_ok(' '.join(str(w.message) for w in warn), r'Unhandled rejected promise', 'unhandled promise')
+
+    with subtest('Exception before the first await'):
+        with warnings.catch_warnings(record=True) as warn:
+            warnings.simplefilter('always')
+            die_p()
+            # Not in Mojolicious: a reactor of an event loop runs the coroutine as a task, later
+            Pyjo.Promise.timer(0.1).wait()
+            collect()
+        like_ok(
+            ' '.join(str(w.message) for w in warn),
+            r'Unhandled rejected promise: Died right away',
+            'unhandled promise',
+        )
 
 with subtest('Runaway exception'):
     t.get_ok('/five').status_is(500).content_like(r'runaway too')

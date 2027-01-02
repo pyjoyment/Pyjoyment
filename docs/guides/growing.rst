@@ -619,5 +619,5 @@ wiki <https://github.com/mojolicious/mojo/wiki>`_, which contains a lot more
 documentation and examples by many different authors.
 
 Ported from `Mojolicious::Guides::Growing
-<https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojolicious/Guides/Growing.pod>`_
-of Mojolicious 9.49.
+<https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojolicious/Guides/Growing.pod>`_
+of Mojolicious 9.58.

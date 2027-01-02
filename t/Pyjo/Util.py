@@ -802,6 +802,7 @@ with subtest('network_contains'):
     ok(network_contains('::ffff:0:0/96', '::ffff:10.10.10.10'), 'v6 network contains addresss')
     ok(network_contains('::ffff:127.0.0.0/120', '::ffff:127.0.0.255'), 'v6 network contains addresss')
     ok(network_contains('::ffff:10.10.10.8/127', '::ffff:10.10.10.9'), 'v6 network contains addresss')
+    ok(network_contains('fc00::/7', 'fc00::c0:ff:ee'), 'v6 network contains addresss')
 
     ok(not network_contains('::1/0', '::'), 'v6 network does not contain address')
     ok(not network_contains('::1', '::2'), 'v6 network does not contain address')
@@ -825,6 +826,8 @@ with subtest('network_contains'):
     ok(not network_contains('::ffff:0:0/96', '::fffe:0a0a:0a0a'), 'v6 network does not contain address')
     ok(not network_contains('::ffff:127.0.0.0/120', '::ffff:127.0.1.255'), 'v6 network does not contain address')
     ok(not network_contains('::ffff:10.10.10.8/127', '::ffff:10.10.10.12'), 'v6 network does not contain address')
+    ok(not network_contains('fc00::/7', 'fc::c0:ff:ee'), 'v6 network does not contain address')
+    ok(not network_contains('fc00::/7', '::1'), 'v6 network does not contain address')
 
 with subtest('tablify'):
     is_ok(tablify([['f\r\no o\r\n', 'bar']]), 'fo o  bar\n', 'right result')

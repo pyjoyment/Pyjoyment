@@ -24,9 +24,9 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Util <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/Util.pm>`_
-and `Mojo::BaseUtil <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/BaseUtil.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::Util <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/Util.pm>`_
+and `Mojo::BaseUtil <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/BaseUtil.pm>`_
+of Mojolicious 9.58.
 
 Functions
 ---------

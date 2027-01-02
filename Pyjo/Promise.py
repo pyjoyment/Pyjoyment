@@ -817,7 +817,10 @@ class Pyjo_Promise(Pyjo.Base.object):
 
         reactor = self.ioloop.reactor
         run = reactor.run_subscriber if subscriber else reactor.run_coroutine
-        self._cancel = run(coro, resolve, lambda e: self.reject(e))
+        cancel = run(coro, resolve, lambda e: self.reject(e))
+        # A coroutine that has ended already has nothing to cancel
+        if self._results is None:
+            self._cancel = cancel
 
     def _defer(self) -> None:
         if (results := self._results) is None:

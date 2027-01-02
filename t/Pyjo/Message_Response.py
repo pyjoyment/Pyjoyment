@@ -812,6 +812,27 @@ with subtest('Parse HTTP 1.1 SSE response (one byte at a time)'):
             res.parse(bytes([char]))
         is_deeply_ok([event and event['text'] for event in events], [None, 'One', 'Two\nThree'], 'right events')
 
+with subtest('Parse HTTP 1.1 SSE response (different content types)'):
+
+    def parse(type):
+        res = Pyjo.Message.Response.new()
+        events = []
+        res.content.on('sse', lambda content, event: events.append(event))
+        res.parse(
+            b'HTTP/1.1 200 OK\x0d\x0aContent-Type: %s\x0d\x0aContent-Length: 11\x0d\x0a\x0d\x0adata: One\x0a\x0a' % type
+        )
+        return [res.content.is_sse, len(events), res.body]
+
+    for type in (
+        b'text/event-stream; charset=utf-8',
+        b'text/event-stream;charset=UTF-8',
+        b'text/event-stream ; foo=bar',
+        b'Text/Event-Stream',
+    ):
+        is_deeply_ok(parse(type), [True, 2, b''], f'{type.decode()} is SSE')
+    for type in b'text/event-streams', b'text/event-stream-foo', b'text/plain; foo=text/event-stream':
+        is_deeply_ok(parse(type), [False, 0, b'data: One\x0a\x0a'], f'{type.decode()} is not SSE')
+
 with subtest('Parse HTTP 1.1 gzip compressed SSE response'):
     compressed = gzip(b'data: One\x0a\x0adata: Two\x0a\x0a')
     res = Pyjo.Message.Response.new()
@@ -955,8 +976,7 @@ with subtest('Parse HTTP 1.1 chunked SSE response (parts of chunks)'):
     is_ok(len(events), 41, 'right number of events')
     is_ok(events[40]['text'], '39 ' + 'x' * 50, 'right event')
 
-# Unlike Mojolicious: the media type of a stream of events with parameters and in any case, as Starlette sends it, which
-# Mojo does not take for one
+# Not in Mojolicious: the parameters, as Starlette sends them, with each framing of the body
 with subtest('Parse HTTP 1.1 SSE response with parameters of its Content-Type'):
     event = b'data: one\x0a\x0a'
     for framing, body in (

@@ -374,57 +374,9 @@ class Pyjo_Reactor(Pyjo.EventEmitter.object):
             cancel()
         """
 
-        coroutines = self._coroutines
-        coroutines.add(coro)
-        # The context of contextvars of the coroutine, as of a task of asyncio
-        context = contextvars.copy_context()
-        # What the coroutine waits for, whose settling resumes it unless it was cancelled meanwhile
-        current: list[Any] = [None]
-
-        def step(error: BaseException | None = None) -> None:
-            current[0] = None
-            try:
-                waiting = context.run(coro.send, None) if error is None else context.run(coro.throw, error)
-            except StopIteration as e:
-                coroutines.discard(coro)
-                resolve(e.value)
-                return
-            except (Exception, CancelledError) as e:
-                coroutines.discard(coro)
-                reject(self.coroutine_error(e))
-                return
-            then = getattr(waiting, 'then', None)
-            if not callable(then):
-                coroutines.discard(coro)
-                coro.close()
-                # None is the bare yield of asyncio.sleep(0), and a future of asyncio has _asyncio_future_blocking
-                if waiting is None or hasattr(waiting, '_asyncio_future_blocking'):
-                    reject(
-                        TypeError(
-                            f'{type(self).__module__} cannot wait for {waiting!r}, as the coroutine waits in the '
-                            + f'event loop of asyncio: {_ASYNCIO_HINT}'
-                        )
-                    )
-                else:
-                    reject(TypeError(f'{type(self).__module__} cannot wait for {waiting!r}'))
-                return
-            current[0] = waiting
-
-            def resume(*values: Any) -> None:
-                if current[0] is waiting:
-                    step()
-
-            then(resume, resume)
-
-        def cancel() -> None:
-            if (waiting := current[0]) is None:
-                return
-            step(CancelledError())
-            if callable(canceller := getattr(waiting, 'cancel', None)):
-                canceller()
-
-        step()
-        return cancel
+        runner = _Runner(self, self._coroutines, coro, resolve, reject)
+        runner.step()
+        return runner.cancel
 
     # Not in Mojolicious: the coroutine of a subscriber, which Mojo runs as an async sub, at once
     def run_subscriber(
@@ -792,6 +744,74 @@ def _file(module: types.ModuleType | None) -> str | None:
     # As it is, as the frames of its code have it
     file = getattr(module, '__file__', None)
     return file if isinstance(file, str) else None
+
+
+# Not in Mojolicious: a coroutine that run_coroutine of the base class runs, in no reference cycle once it has ended, so
+# that its promise is freed with the last reference, and its rejection that nothing handles is reported then, or once the
+# garbage collector runs on Python 3.12, whose traceback keeps the frames that called the coroutine
+class _Runner:
+    def __init__(
+        self,
+        reactor: Pyjo_Reactor,
+        coroutines: set[Coroutine[Any, Any, Any] | Generator[Any, Any, Any]],
+        coro: Coroutine[Any, Any, Any],
+        resolve: Callable[[Any], Anything],
+        reject: Callable[[Any], Anything],
+    ) -> None:
+        self.reactor = reactor
+        self.coroutines = coroutines
+        self.coro = coro
+        self.resolve = resolve
+        self.reject = reject
+        # The context of contextvars of the coroutine, as of a task of asyncio
+        self.context = contextvars.copy_context()
+        # What the coroutine waits for, whose settling resumes it unless it was cancelled meanwhile
+        self.waiting: Any = None
+        coroutines.add(coro)
+
+    def cancel(self) -> None:
+        if (waiting := self.waiting) is None:
+            return
+        self.step(CancelledError())
+        if callable(canceller := getattr(waiting, 'cancel', None)):
+            canceller()
+
+    def step(self, error: BaseException | None = None) -> None:
+        coro, module = self.coro, type(self.reactor).__module__
+        self.waiting = None
+        try:
+            waiting = self.context.run(coro.send, None) if error is None else self.context.run(coro.throw, error)
+        except StopIteration as e:
+            self.coroutines.discard(coro)
+            self.resolve(e.value)
+            return
+        except (Exception, CancelledError) as e:
+            self.coroutines.discard(coro)
+            # The traceback starts in the coroutine, as the frame of this method refers to the promise
+            self.reject(self.reactor.coroutine_error(e.with_traceback(e.__traceback__ and e.__traceback__.tb_next)))
+            return
+        then = getattr(waiting, 'then', None)
+        if not callable(then):
+            self.coroutines.discard(coro)
+            coro.close()
+            # None is the bare yield of asyncio.sleep(0), and a future of asyncio has _asyncio_future_blocking
+            if waiting is None or hasattr(waiting, '_asyncio_future_blocking'):
+                self.reject(
+                    TypeError(
+                        f'{module} cannot wait for {waiting!r}, as the coroutine waits in the '
+                        + f'event loop of asyncio: {_ASYNCIO_HINT}'
+                    )
+                )
+            else:
+                self.reject(TypeError(f'{module} cannot wait for {waiting!r}'))
+            return
+        self.waiting = waiting
+
+        def resume(*values: Any) -> None:
+            if self.waiting is waiting:
+                self.step()
+
+        then(resume, resume)
 
 
 # What the base class gives to await: it waits for the promise itself

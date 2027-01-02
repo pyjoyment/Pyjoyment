@@ -9,4 +9,4 @@
   %= password_field('pass')
   <br>
   %= submit_button('Login')
-% end)
+% end, method='POST')

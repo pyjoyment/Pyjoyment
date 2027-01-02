@@ -493,10 +493,14 @@ with subtest('Form validation'):
         t.get_ok('/?user=sri').status_is(200).text_like('html body', re.compile(r'Thank you sri\.'))
         t.get_ok('/?user=SRI').status_is(200).element_exists('input.field-with-error[name="user"][value="SRI"]')
         t.element_exists('label.field-with-error[for="user"]')
-        t.get_ok('/?user=sri&pass=s3cr3tpass&pass_again=s3cr3tpass').status_is(200).text_like('body', r'Thank you')
-        t.get_ok('/?user=sri&pass=s3cr3tpass&pass_again=other').status_is(200)
+        # The form does not send the passwords in the URL
+        t.element_exists('form[action="/"][method="POST"]')
+        form = {'user': 'sri', 'pass': 's3cr3tpass', 'pass_again': 's3cr3tpass'}
+        t.post_ok('/', form=form).status_is(200).text_like('body', r'Thank you')
+        t.post_ok('/', form=form | {'pass_again': 'other'}).status_is(200)
         t.element_exists('input.field-with-error[name="pass_again"]')
-        t.get_ok('/?user=sri&pass=short').status_is(200).element_exists('input.field-with-error[name="pass"]')
+        t.post_ok('/', form={'user': 'sri', 'pass': 'short'}).status_is(200)
+        t.element_exists('input.field-with-error[name="pass"]')
 
 with subtest('Adding form validation checks'):
     with rendering('range_check') as t:

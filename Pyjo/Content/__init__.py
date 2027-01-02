@@ -111,8 +111,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Content <https://github.com/mojolicious/mojo/blob/v9.57/lib/Mojo/Content.pm>`_
-of Mojolicious 9.57.
+Ported from `Mojo::Content <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/Content.pm>`_
+of Mojolicious 9.58.
 """
 
 import Pyjo.Asset.Memory
@@ -581,8 +581,6 @@ class Pyjo_Content(Pyjo.EventEmitter.object):
         Note that this method is **EXPERIMENTAL** and may change without
         warning!
         """
-        # Unlike Mojolicious: the media type without its parameters and in any case (RFC 9110 8.3.1), as Starlette and PHP
-        # send it with a charset, where Mojo compares the whole header and gives no events of such a stream
         return (self.headers.content_type or '').partition(';')[0].strip().lower() == 'text/event-stream'
 
     def leftovers(self) -> bytes:
