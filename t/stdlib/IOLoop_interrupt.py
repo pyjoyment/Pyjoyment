@@ -138,10 +138,15 @@ with subtest('A promise'):
     ok(signal.getsignal(signal.SIGINT) is signal.default_int_handler, 'handler of before')
 
 with subtest('An event loop in a callback of another'):
-    if isinstance(Pyjo.IOLoop.singleton.reactor, Pyjo.Reactor.Asyncio.object):
-        skip('asyncio does not nest event loops', 2)
+    inner = Pyjo.IOLoop.new()
+    running = []
+    Pyjo.IOLoop.timer(0, lambda loop: (running.append(inner.is_running), loop.stop()))
+    Pyjo.IOLoop.start()
+
+    # As the one of asyncio, which is running for every reactor of the thread
+    if running[0]:
+        skip('the reactor does not nest event loops', 2)
     else:
-        inner = Pyjo.IOLoop.new()
         inner.timer(0, interrupt)
         inner.timer(60, lambda loop: None)
         events = []
@@ -219,7 +224,7 @@ with subtest('A thread'):
 
 with subtest('A reactor that waits in an event loop of its own'):
 
-    class Own(type(Pyjo.IOLoop.singleton.reactor)):
+    class Own(Pyjo.Reactor.Poll.object):
         def _interruptible(self):
             return False
 
