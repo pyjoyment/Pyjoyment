@@ -48,8 +48,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::UserAgent::CookieJar <https://github.com/mojolicious/mojo/blob/v9.56/lib/Mojo/UserAgent/CookieJar.pm>`_
-of Mojolicious 9.56.
+Ported from `Mojo::UserAgent::CookieJar <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/UserAgent/CookieJar.pm>`_
+of Mojolicious 9.58.
 
 Classes
 -------
@@ -343,8 +343,6 @@ class Pyjo_UserAgent_CookieJar(Pyjo.Base.object):
         # wide characters
         content = str(Pyjo.File.path(file).slurp('UTF-8'))
 
-        # Unlike Mojolicious: a line may end with CRLF, as curl and http.cookiejar write the file on Windows, where Mojo
-        # keeps the carriage return in the value of the cookie
         for line in split(r'\r?\n', content):
             # Prefix used by curl for HttpOnly cookies
             line = line or ''
@@ -353,8 +351,6 @@ class Pyjo_UserAgent_CookieJar(Pyjo.Base.object):
             if line.startswith('#'):
                 continue
 
-            # Unlike Mojolicious: the empty value of a cookie at the end of the line is a field, where Mojo's split
-            # leaves it out and the cookie with it
             values = [value or '' for value in split('\t', line, -1)]
             if len(values) != 7:
                 continue

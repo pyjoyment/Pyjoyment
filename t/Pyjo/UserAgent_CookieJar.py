@@ -8,6 +8,7 @@ from Pyjo.File import curfile, tempdir
 from Pyjo.Test import *
 
 import os
+import subprocess
 import sys
 import time
 
@@ -550,6 +551,12 @@ with subtest('Load cookies from Netscape cookies.txt file'):
         jar.file = cookies_dir.child('missing.txt').to_str()
         is_deeply_ok(jar.load().all(), [], 'no cookies')
 
+    with subtest('Windows line endings'):
+        tmp = tempdir()
+        file = tmp.child('windows.txt').spew(b'example.com\tFALSE\t/\tFALSE\t0\ta\tb\x0d\x0a')
+        jar = Pyjo.UserAgent.CookieJar.new(file=file.to_str()).load()
+        is_ok(jar.all()[0].value, 'b', 'right value')
+
     with subtest('Load file created by curl'):
         jar = Pyjo.UserAgent.CookieJar.new()
         jar.file = cookies_dir.child('curl.txt').to_str()
@@ -608,6 +615,19 @@ with subtest('Load cookies from Netscape cookies.txt file'):
         is_ok(cookies[5].secure, False, 'not secure')
         is_ok(cookies[5].httponly, False, 'not HttpOnly')
         is_ok(cookies[5].host_only, True, 'does not allow subdomains')
+
+    with subtest('Load file without any other modules'):
+        code = (
+            'import sys, Pyjo.UserAgent.CookieJar as CookieJar; '
+            'print(len(CookieJar.new(file=sys.argv[1]).load().all()), end="")'
+        )
+        result = subprocess.run(
+            [sys.executable, '-c', code, cookies_dir.child('curl.txt').to_str()],
+            env=dict(os.environ, PYTHONPATH=os.pathsep.join(path for path in sys.path if path)),
+            capture_output=True,
+            text=True,
+        )
+        is_ok(result.stdout, '6', 'right number of cookies')
 
 with subtest('Save cookies to Netscape cookies.txt file'):
     tmp = tempdir()
@@ -692,6 +712,14 @@ with subtest('Save cookies to Netscape cookies.txt file'):
         is_ok(cookies[0].path, '/', 'right path')
         ok(not cookies[0].expires, 'does not expire')
         is_ok(len(cookies), 1, 'no more cookies')
+
+    with subtest('Empty value'):
+        file = tmp.child('empty_value.txt')
+        jar = Pyjo.UserAgent.CookieJar.new(file=file.to_str())
+        jar.add(Pyjo.Cookie.Response.new(domain='example.com', path='/', name='a', value='')).save()
+        cookies = jar.empty().load().all()
+        is_ok(cookies[0].name, 'a', 'right name')
+        is_ok(cookies[0].value, '', 'right value')
 
 with subtest('Stringify cookies in Netscape format'):
     with subtest('Session cookies'):
