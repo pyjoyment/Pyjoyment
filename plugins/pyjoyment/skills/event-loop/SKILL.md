@@ -135,7 +135,10 @@ main().wait()
 - `ChildProcess` runs a program with its standard input, output and error as
   streams that the event loop reads, `spawn(args)` with the events `spawn`,
   `exit` and `close`, or `run_p(args, input=b'...')`; it needs pipes that the
-  event loop watches, which Windows does not have.
+  event loop watches, which Windows does not have. A program that fails is not
+  an error of `run_p`, whose `code` tells it: `run_p(args, check=True)`, since
+  Pyjoyment 0.8.0, raises a `Pyjo.IOLoop.ChildProcess.Error`, with `code`,
+  `signal`, `out` and `err`, in its place.
 - `Pyjo.IOLoop.subprocess().run_p(function)` runs a function of Python in a
   fork of the process, for what blocks.
 

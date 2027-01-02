@@ -1,4 +1,5 @@
 import Pyjo.File
+import Pyjo.IOLoop.ChildProcess
 
 from Pyjo.Test import *
 
@@ -45,12 +46,22 @@ with subtest('Promises and coroutines'):
 
 with subtest('Processes and UDP'):
     if sys.platform == 'win32':
-        skip('Windows has no pipes that the event loop watches', 3)
+        skip('Windows has no pipes that the event loop watches', 5)
     else:
         stdout, stderr, status = run('processes.py')
         is_ok(status, 0, 'success')
         is_ok(stdout, '0 from the child\npong ping\n', 'child and datagram')
         unlike_ok(stderr, r'ResourceWarning', 'nothing left open')
+
+        # What the skill says of a program that fails
+        args = [sys.executable, '-c', 'import sys; print("out"); sys.exit(3)']
+        is_ok(Pyjo.IOLoop.ChildProcess.new().run_p(args).value()[0], 3, 'exit code')
+        error = None
+        try:
+            Pyjo.IOLoop.ChildProcess.new().run_p(args, check=True).value()
+        except Pyjo.IOLoop.ChildProcess.Error as e:
+            error = e
+        is_deeply_ok([error.code, error.signal, error.out.strip()], [3, None, b'out'], 'exception')
 
 with subtest('An HTTP server without the framework'):
     stdout, stderr, status = run('daemon.py')

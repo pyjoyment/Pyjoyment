@@ -165,7 +165,8 @@ app.start()
 - `Pyjo.Steps` runs a coroutine that awaits a `Request` of a transaction, a
   `Command` of a program, `Command(['hostname'])`, with `env=` and
   `timeout=`, which gives its exit code, output and error, a `Sleep` of
-  seconds, and the `Steps` of another coroutine.
+  seconds, and the `Steps` of another coroutine. `check=True`, since Pyjoyment
+  0.8.0, raises an exception for a program that fails, as `git: exit code 128`.
 - `Steps(fetch(ua, url)).run(ua)` runs them blocking in a script, with
   `ua.start`, `subprocess.run` and `time.sleep`; `run_p(ua)` gives a promise
   and runs them with `start_p`, `Pyjo.IOLoop.ChildProcess` and a timer, which
@@ -173,7 +174,8 @@ app.start()
 - An error of a connection or a program that cannot be run is a
   `Pyjo.Exception` that `await` raises in the coroutine, which catches it as
   any exception; a response with an error status is not an error, the
-  transaction gives it, as `tx.res.code` above.
+  transaction gives it, as `tx.res.code` above, unless `tx.raise_for_status()`
+  takes the response.
 - `Request(tx, ua)` starts a transaction with a user agent of its own, as one
   whose event `start` adds credentials; the user agent of `run` or `run_p` is
   the default.
