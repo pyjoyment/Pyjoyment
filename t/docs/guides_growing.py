@@ -76,6 +76,8 @@ with subtest('Testing'):
 with subtest('Final prototype'):
     stage(home, 'prototype')
     prove(home, 't/login.py')
+    # The form does not send the password in the URL
+    like_ok(run(home, 'myapp.py', 'get', '/').stdout, re.compile(r'<form action="/" method="POST">'), 'POST')
 
 with subtest('State keeping'):
     app = Pyjoyment.new()
@@ -153,7 +155,9 @@ with subtest('Controller class, application class and templates'):
 with subtest('Script'):
     # $ rm myapp.py
     Pyjo.File.path(home, 'myapp.py').remove()
-    like_ok(run(home, '-m', 'MyApp', 'get', '/').stdout, re.compile(r'<form action="/"'), 'python -m MyApp')
+    like_ok(
+        run(home, '-m', 'MyApp', 'get', '/').stdout, re.compile(r'<form action="/" method="POST">'), 'python -m MyApp'
+    )
 
 with subtest('Simplified tests'):
     prove(home, 't/login.py')

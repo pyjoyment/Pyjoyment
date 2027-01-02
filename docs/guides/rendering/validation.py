@@ -24,7 +24,7 @@ __DATA__
       %= label_for('pass_again', 'Password again (equal to the value above)')
       <br>
       %= password_field('pass_again', id='pass_again')
-    % end)
+    % end, method='POST')
   </body>
 </html>
 
@@ -38,7 +38,7 @@ from Pyjoyment.Lite import *
 import re
 
 
-@get('/', 'index')
+@any('/', 'index')
 def index(c):
 
     # Check if parameters have been submitted

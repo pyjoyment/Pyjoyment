@@ -14,7 +14,7 @@ __DATA__
   %= password_field('pass')
   <br>
   %= submit_button('Login')
-% end)
+% end, method='POST')
 
 @@ protected.html.ep
 % layout('default')
