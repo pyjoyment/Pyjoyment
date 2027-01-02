@@ -217,6 +217,24 @@ with subtest('Ordered next_tick'):
     reactor.start()
     is_deeply_ok(result, list(range(1, 11)), 'right result')
 
+    with subtest('Exception'):
+        result = []
+        cb = reactor.on('error', lambda reactor, e: result.append(e))
+
+        def next_tick_die_cb(reactor):
+            raise Exception('works!\n')
+
+        def still_running_cb(reactor):
+            result.append('still running')
+            reactor.stop()
+
+        reactor.next_tick(next_tick_die_cb)
+        reactor.next_tick(still_running_cb)
+        reactor.start()
+        like_ok(str(result[0]), r'works!', 'right error')
+        is_ok(result[1], 'still running', 'right result')
+        reactor.unsubscribe('error', cb)
+
 with subtest('Reset while watchers are active'):
     writable = 0
 

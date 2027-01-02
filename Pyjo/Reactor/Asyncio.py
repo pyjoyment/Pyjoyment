@@ -76,8 +76,8 @@ See also
 
 :mod:`Pyjoyment`, https://mojolicious.org.
 
-Ported from `Mojo::Reactor::Poll <https://github.com/mojolicious/mojo/blob/v9.49/lib/Mojo/Reactor/Poll.pm>`_
-of Mojolicious 9.49.
+Ported from `Mojo::Reactor::Poll <https://github.com/mojolicious/mojo/blob/v9.58/lib/Mojo/Reactor/Poll.pm>`_
+of Mojolicious 9.58.
 """
 
 import Pyjo.Exception
@@ -795,7 +795,7 @@ class Pyjo_Reactor_Asyncio(Pyjo.Reactor.object):
         self._next_timer = None
         while len(self._next_tick):
             cb, context = self._next_tick.popleft()
-            context.run(cb, self)
+            context.run(self._try, 'Next tick', cb)
 
     # A handle is ready
     def _ready(self, fd: int, writable: bool) -> None:
