@@ -67,6 +67,18 @@ A whole web application of ``Pyjoyment.Lite``:
        :code: python
 
 
+Reverse proxy of an API
+~~~~~~~~~~~~~~~~~~~~~~~
+
+A proxy that adds the credentials of an API, so that they stay out of its
+clients, and passes on only some of its endpoints, here the queries of
+Prometheus. The response streams to the client as it comes, and the compression
+is the one that the client asks for:
+
+    .. include:: ../examples/pyjoyment/api_proxy.py
+       :code: python
+
+
 JSON-RPC
 ~~~~~~~~
 
