@@ -257,14 +257,17 @@ with subtest('Exception handling without "Unhandled rejected promise" warning'):
         like_ok(' '.join(str(w.message) for w in warn), r'Unhandled rejected promise', 'unhandled promise')
 
     with subtest('Exception before the first await'):
-        with warnings.catch_warnings(record=True) as warn:
+        # Not in Mojolicious: the standard error too, where the context-aware warnings of a free-threaded build go from a
+        # callback of the event loop, as below for a subscriber
+        shown = io.StringIO()
+        with warnings.catch_warnings(record=True) as warn, contextlib.redirect_stderr(shown):
             warnings.simplefilter('always')
             die_p()
             # Not in Mojolicious: a reactor of an event loop runs the coroutine as a task, later
             Pyjo.Promise.timer(0.1).wait()
             collect()
         like_ok(
-            ' '.join(str(w.message) for w in warn),
+            ' '.join([*(str(w.message) for w in warn), shown.getvalue()]),
             r'Unhandled rejected promise: Died right away',
             'unhandled promise',
         )
