@@ -24,8 +24,12 @@ big = b'x' * 3_000_000
 
 def tcp():
     listen = socket.create_server(('127.0.0.1', 0))
-    peer = socket.create_connection(listen.getsockname())
+    # Buffers of a fixed size, as the ones that the system tunes grow to several megabytes on a busy machine
+    peer = socket.socket()
+    peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+    peer.connect(listen.getsockname())
     handle, _ = listen.accept()
+    handle.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
     listen.close()
     handle.setblocking(False)
     return handle, peer
