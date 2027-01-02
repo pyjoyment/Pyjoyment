@@ -165,8 +165,8 @@ app.start()
 - `Pyjo.Steps` runs a coroutine that awaits a `Request` of a transaction, a
   `Command` of a program, `Command(['hostname'])`, with `env=` and
   `timeout=`, which gives its exit code, output and error, a `Sleep` of
-  seconds, and the `Steps` of another coroutine. `check=True`, since Pyjoyment
-  0.8.0, raises an exception for a program that fails, as `git: exit code 128`.
+  seconds, and the `Steps` of another coroutine. `check=True` raises an
+  exception for a program that fails, as `git: exit code 128`.
 - `Steps(fetch(ua, url)).run(ua)` runs them blocking in a script, with
   `ua.start`, `subprocess.run` and `time.sleep`; `run_p(ua)` gives a promise
   and runs them with `start_p`, `Pyjo.IOLoop.ChildProcess` and a timer, which
@@ -267,10 +267,8 @@ app.start()
 - An `async def` action that ends without a response gets the template of its
   route rendered, `news.html.ep` for `get('/news')`, or `foo/bar.html.ep` for
   `foo#bar` of a full application, with the values that it has put into the
-  stash. Before Pyjoyment 0.8.0 the template was rendered at the first `await`,
-  without these values, unless `c.render_later()` came before it. A function
-  that is not `async def` is not waited for: one that renders in a callback, and
-  has a template, calls `c.render_later()`.
+  stash. A function that is not `async def` is not waited for: one that renders
+  in a callback, and has a template, calls `c.render_later()`.
 
   ```python
   @get('/news')
@@ -292,9 +290,9 @@ app.start()
   Events, or a ping of a WebSocket, while the stream waits, for a proxy with
   an idle timeout of its own.
 - A loop of `c.write_sse` over the stream of a model fills the memory when the
-  client is slow: `await c.stream_sse(events())`, since Pyjoyment 0.8, writes
-  the strings and the events of an async generator one after another, finishes
-  the response, and closes the generator when the client goes away.
+  client is slow: `await c.stream_sse(events())` writes the strings and the
+  events of an async generator one after another, finishes the response, and
+  closes the generator when the client goes away.
 - An action of a whole request waits for the end of its body. One that reads
   the body as it arrives, as an upload counted or stored piece by piece, or a
   stream of a client, has the value `stream_request` of the stash of its
